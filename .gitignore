@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+# シミュレータの出力（再生成できる）
+simulator/out/
+*.log
+*.npz
+# ビルド成果物
+rpi-tagd/uwb-tagd
+rpi-tagd/uwb-probe
+*.o
+# 取得したドライバ（ライセンス上リポジトリに含めない）
+rpi-tagd/third_party/*
+!rpi-tagd/third_party/README.md

@@ -1,0 +1,15 @@
+# CoRE-Positioning-System
+
+CoRE向けのUWB位置測位システム（ダウンリンクTDoA＋基準点補正、位置の計算は測位サーバ）。
+
+| ディレクトリ | 内容 |
+|---|---|
+| `simulator/` | 物理シミュレータと測位サーバの実装（Python）。パケット仕様どおりのバイト列を生成・解析し、TDoA・基準点補正・EKF・Anchor座標の校正を検証する |
+| `rpi-tagd/` | Tag・基準点（Raspberry Pi）のデーモン（C）。UWBの受信データをUDPでサーバへ送る |
+
+設計資料（設計メモ・パケット仕様・立ち上げ計画）は claude.ai のプロジェクト「CoRE-Positioning-System」の `design/` にある。
+
+## ハードウェア
+- Anchor: M5 Stamp UWB（QM33120W）＋ Tab5 ×4〜6（ネットワークなし）
+- Tag: Stamp UWB ＋ Raspberry Pi ×10（6GHz帯Wi-Fi）
+- 基準点: Stamp UWB ＋ Raspberry Pi ×1
