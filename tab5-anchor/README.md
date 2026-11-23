@@ -1,0 +1,89 @@
+# tab5-anchor — Anchor（M5Stack Tab5 ＋ Stamp UWB）のファームウェア
+
+ESP-IDF v5.4 以降、ターゲット ESP32-P4。ドライバはリポジトリ直下の `uwbdrv/`（自作）を使います。
+
+## 動作（packet-spec v0.2.1 の 2章・4章）
+- **マスター（ID 0）**: 自分のクロックで 50ms ごとに送信する
+- **それ以外**: マスターのパケットを受信した時刻 R から、`R + (自分のID − マスターのID) × 4ms` に送信する
+  （チップの遅延送信を使うので、送信時刻はホストの処理時間に左右されない）
+- 送信していない間は常に受信し、ほかのAnchorのパケットの受信時刻を記録して、自分のパケットに入れる
+- 送信の 1.5ms 前に受信を止めて送信を予約し、送信が終わったらすぐ受信に戻る
+- **マスターが見えなくなったら**、(3 + 自分のID) スーパーフレーム後に自分がマスターになる。
+  より小さいIDのマスターが見えたら譲る（Anchor 0 が復帰すれば、Anchor 0 に戻る）
+- Anchorにネットワークはない。状態は、パケットの flags（マスター・同期外れ）と cfg_ver で、Tag経由でサーバに伝わる
+
+## 配線（仮のピンアサイン、M5-Bus。`idf.py menuconfig` → UWB Anchor で変更できる）
+| Stamp UWB | Tab5 | M5-Bus のピン |
+|---|---|---|
+| MOSI | G18 | 7 |
+| MISO | G19 | 9 |
+| CLK | G5 | 11 |
+| CSn | G16（仮） | 2 |
+| IRQ | G17（仮） | 4 |
+| RSTn | G45（仮） | 8 |
+| WAKEUP | G47（仮） | 23 |
+| 電源 | 5V（28）→ 高PSRR LDO → 3.3V | |
+| GND | GND（1, 3, 5） | |
+
+- **M5-Bus の 5V は EXT5V_EN で切り替わる**。出ていない場合はテスターで確認し、BSP 側で有効にする必要がある（未確認）
+- Stamp UWB のモジュールはポールの先端（1.5m）に置き、Tab5 本体（画面・バッテリー）から離す
+
+## ビルドと書き込み
+```bash
+. $IDF_PATH/export.sh
+idf.py set-target esp32p4
+idf.py build flash monitor
+```
+- 画面ありのビルドは、部品レジストリから `espressif/m5stack_tab5`（BSP・LVGL）を取得します（初回はネット接続が必要）
+- 画面なしでビルドする場合:
+  ```bash
+  IDF_COMPONENT_MANAGER=0 idf.py -DANCHOR_NO_UI=1 build
+  ```
+
+## 設定（NVS に保存。初回は menuconfig の初期値）
+USB のシリアルコンソール（`idf.py monitor`）で操作します。
+```
+anchor> show                 設定と状態
+anchor> stats                送受信の統計（Anchorごとの受信レート・電力）
+anchor> set id 2             ID を変更（0〜11）
+anchor> set tx_ant 16400     送信アンテナ遅延（校正値）
+anchor> set rx_ant 16400     受信アンテナ遅延
+anchor> set code 9           プリアンブルコード（全ノード共通）
+anchor> save                 保存して再起動
+```
+画面ありのビルドでは、画面の「ID −／ID ＋」と「SAVE & REBOOT」でも ID を変えられます。
+
+画面とログ（5秒ごと）には、役割（MASTER/slave）、同期の状態、送信レート、間に合わなかった回数、
+Anchorごとの受信レートと第1到来波の電力が出ます。
+
+## ホストPCでの検証（実機なし）
+```bash
+make -C test        # 4台分のファームのコアを、クロックのずれ・電波の伝搬つきで同時に動かす
+```
+`test/sim_anchors.c` は、本物の `anchor_core.c` と `uwbdrv` を4台分、モックのチップ上で動かします。
+Tag と基準点の受信データを uwb-tagd と同じ形式で書き出し、`simulator/` の測位サーバで再生して評価します。
+
+2026-11-24 の結果（雑音なし、30秒、途中でマスターを8秒間止めて復帰）:
+- 送信時刻が 4ms のスロットに乗っている（ずれは 99% で 0.4µs 以内）
+- マスター停止中は Anchor 1 が引き継ぎ、Anchor 0 の復帰後に戻る。送信の遅れ・見送りは 0 回
+- Tag の位置誤差は 3か所とも最大 4mm（雑音なしなので、計算と時刻の扱いが正しいことの確認）
+- Anchor間 DS-TWR の距離は、6ペアすべて真値との差 0.5mm 以内
+
+## 構成
+```
+main/anchor_core.c   Anchor の動作（プラットフォームに依存しない。ホストでテストできる）
+main/uwb_hal_esp.c   SPI・GPIO・IRQ（ESP-IDF）
+main/settings.c      設定の保存（NVS）
+main/console_cmds.c  シリアルコンソール
+main/main.c          タスク（UWB: コア1・高優先度、統計: 1秒ごと）
+components/anchor_ui 画面（LVGL、BSP）。ない場合は何も表示しない
+components/uwbdrv    リポジトリ直下の uwbdrv を取り込む
+test/                ホストPCでの複数台シミュレーション
+```
+
+## 未確認・注意
+- **実機では未確認**（ドライバ・ファームとも）。画面なしのビルドは ESP-IDF v5.4.2 で警告なしで通ることを確認済み
+- **画面（anchor_ui）のコードはビルド未確認**（作業環境から部品レジストリに接続できなかったため）。
+  LVGL 9 と BSP の標準API（`bsp_display_start` など）で書いてある
+- 仮のピン（CS・IRQ・RST・WAKEUP）は、回路図で他の機能と衝突しないか確認してから確定する
+- 送信電力はチップの既定値のまま

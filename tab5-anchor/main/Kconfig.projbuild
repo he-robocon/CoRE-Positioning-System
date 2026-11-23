@@ -1,0 +1,47 @@
+menu "UWB Anchor"
+
+    menu "Stamp UWB の接続（M5-Bus）"
+        config ANCHOR_PIN_MOSI
+            int "MOSI"
+            default 18
+        config ANCHOR_PIN_MISO
+            int "MISO"
+            default 19
+        config ANCHOR_PIN_SCLK
+            int "SCLK"
+            default 5
+        config ANCHOR_PIN_CS
+            int "CSn（仮）"
+            default 16
+        config ANCHOR_PIN_IRQ
+            int "IRQ（仮）"
+            default 17
+        config ANCHOR_PIN_RST
+            int "RSTn（仮）"
+            default 45
+        config ANCHOR_PIN_WAKEUP
+            int "WAKEUP（仮）。-1 で未接続"
+            default 47
+        config ANCHOR_SPI_SLOW_HZ
+            int "初期化中のSPIクロック [Hz]"
+            default 2000000
+        config ANCHOR_SPI_FAST_HZ
+            int "通常時のSPIクロック [Hz]"
+            default 16000000
+    endmenu
+
+    menu "初期値（NVSに保存がないときに使う）"
+        config ANCHOR_DEFAULT_ID
+            int "Anchor ID（0〜11、スロット番号）"
+            range 0 11
+            default 0
+        config ANCHOR_DEFAULT_ANT_DELAY
+            int "アンテナ遅延 [tick]"
+            default 16385
+        config ANCHOR_DEFAULT_PREAMBLE_CODE
+            int "プリアンブルコード（9〜12）"
+            range 9 12
+            default 9
+    endmenu
+
+endmenu

@@ -10,3 +10,10 @@ rpi-tagd/uwb-tagd
 rpi-tagd/uwb-probe
 *.o
 uwbdrv/test/test_dw3k
+# Tab5（ESP-IDF）
+tab5-anchor/build/
+tab5-anchor/sdkconfig
+tab5-anchor/sdkconfig.old
+tab5-anchor/managed_components/
+tab5-anchor/test/sim_anchors
+tab5-anchor/test/out/
