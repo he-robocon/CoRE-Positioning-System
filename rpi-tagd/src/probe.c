@@ -1,47 +1,56 @@
-/* uwb-probe: Qorvoドライバなしで、配線と電源の確認だけをするツール（フェーズ0-3）
+/* uwb-probe: Stamp UWB の立ち上げ・試験用ツール
  *
- *   1. RSTn を Low にしてリセット
- *   2. SPI（低速）で DEV_ID レジスタ（0x00:0x00）を読む（短縮アドレス・フルアドレスの2通り）
- *   3. IRQ・RSTn の状態を表示
- *
- * DW3000系の DEV_ID は上位16bitが 0xDECA。これが読めれば、SPIの配線・電源・CSは正しい。
+ *   uwb-probe [-c 設定] id            リセットして DEV_ID を読むだけ（ドライバを使わない配線確認）
+ *   uwb-probe [-c 設定] init          ドライバで初期化・PHY設定まで行い、OTP値・校正結果を表示
+ *   uwb-probe [-c 設定] rx [秒]        受信したフレームを表示し、Anchorごとの受信数をまとめる
+ *   uwb-probe [-c 設定] tx [Hz] [回数] [anchor_id]
+ *                                     Anchorパケット（マスター）を遅延送信で定期的に送る
+ *                                     （Tab5のファーム開発時に、RPiを仮のAnchorにする）
  */
+#include <getopt.h>
+#include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "config.h"
+#include "dw3k_regs.h"
 #include "gpio.h"
+#include "report.h"
 #include "spi.h"
+#include "uwb_hw.h"
+
+static volatile sig_atomic_t g_stop = 0;
+static void on_sig(int s) { (void)s; g_stop = 1; }
+
+static double now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+}
 
 static uint32_t le32(const uint8_t *b) { return b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24; }
 
-int main(int argc, char **argv)
+/* ---- id: ドライバなしで DEV_ID を読む ---------------------------------- */
+static int cmd_id(const cfg_t *cfg)
 {
-    cfg_t cfg;
-    cfg_defaults(&cfg);
-    if (argc > 1 && cfg_load(&cfg, argv[1]) < 0)
-        return 2;
-    cfg_print(&cfg);
-
     gpio_line_t rst, irq;
-    if (gpio_open_output(&rst, cfg.gpio_chip, (unsigned)cfg.pin_rst, 0, "uwb-probe-rst") < 0)
+    if (gpio_open_output(&rst, cfg->gpio_chip, (unsigned)cfg->pin_rst, 0, "uwb-probe-rst") < 0)
         return 1;
     usleep(2000);
     gpio_close(&rst);
-    gpio_open_input(&rst, cfg.gpio_chip, (unsigned)cfg.pin_rst, "uwb-probe-rst");
+    gpio_open_input(&rst, cfg->gpio_chip, (unsigned)cfg->pin_rst, "uwb-probe-rst");
     usleep(5000);
-    if (gpio_open_input(&irq, cfg.gpio_chip, (unsigned)cfg.pin_irq, "uwb-probe-irq") < 0)
+    if (gpio_open_input(&irq, cfg->gpio_chip, (unsigned)cfg->pin_irq, "uwb-probe-irq") < 0)
         return 1;
-
     spi_dev_t spi;
-    if (spi_open(&spi, cfg.spi_dev, cfg.spi_slow_hz) < 0)
+    if (spi_open(&spi, cfg->spi_dev, cfg->spi_slow_hz) < 0)
         return 1;
-
-    uint8_t id[4] = { 0 };
-    uint8_t h_short[1] = { 0x00 };            /* 読み出し・短縮アドレス・ベース0 */
-    uint8_t h_full[2] = { 0x40, 0x00 };       /* 読み出し・フルアドレス 0x00:0x00 */
+    uint8_t id[4] = { 0 }, h_short[1] = { 0x00 }, h_full[2] = { 0x40, 0x00 };
     int ok = 1;
     for (int t = 0; t < 3; t++) {
         spi_read(&spi, h_short, 1, id, 4);
@@ -54,12 +63,175 @@ int main(int argc, char **argv)
         usleep(10000);
     }
     if (ok)
-        printf("OK: DW3000系のチップを検出しました（RIDTAG=0xDECA）\n");
+        printf("OK: DW3000系のチップを検出しました\n");
     else
-        printf("NG: 0xDECAxxxx が読めません。配線（MOSI/MISO/CLK/CS）、電源、spi_dev、SPIの有効化（raspi-config）を確認してください\n"
+        printf("NG: 0xDECAxxxx が読めません。配線（MOSI/MISO/CLK/CS）、電源、spi_dev、SPIの有効化を確認してください\n"
                "    0x00000000 → MISO未接続 or 電源なし / 0xffffffff → MISOが浮いている or CS違い\n");
     spi_close(&spi);
     gpio_close(&rst);
     gpio_close(&irq);
     return ok ? 0 : 1;
+}
+
+/* ---- init ---------------------------------------------------------------- */
+static int open_configured(uwb_hw_t *h, const cfg_t *cfg)
+{
+    if (uwb_hw_open(h, cfg) < 0 || uwb_hw_configure(h) < 0) {
+        uwb_hw_close(h);
+        return -1;
+    }
+    return 0;
+}
+
+static int cmd_init(const cfg_t *cfg)
+{
+    uwb_hw_t h = { 0 };
+    if (open_configured(&h, cfg) < 0) {
+        printf("NG: 初期化に失敗しました\n");
+        return 1;
+    }
+    uwb_hw_print_info(&h);
+    uint32_t ss = dw3k_sys_state(&h.dw);
+    printf("SYS_STATE=0x%08x (PMSC=0x%02x)  SYS_STATUS=0x%012llx\n", ss, (ss >> 16) & 0xFF,
+           (unsigned long long)dw3k_status(&h.dw));
+    uint32_t t0 = dw3k_sys_time_hi(&h.dw);
+    usleep(100000);
+    uint32_t t1 = dw3k_sys_time_hi(&h.dw);
+    double hz = (double)(uint32_t)(t1 - t0) * 256.0 / 0.1;
+    printf("システム時刻の進み: %.4g tick/s（期待値 6.39e10。PLLで動いていれば近い値になる）\n", hz);
+    printf("OK: 初期化と PHY 設定（ch%d, code %d）が完了しました\n", cfg->channel, cfg->preamble_code);
+    uwb_hw_close(&h);
+    return 0;
+}
+
+/* ---- rx ------------------------------------------------------------------ */
+static int cmd_rx(const cfg_t *cfg, double dur)
+{
+    uwb_hw_t h = { 0 };
+    if (open_configured(&h, cfg) < 0)
+        return 1;
+    dw3k_clear_status(&h.dw, DW3K_ST_ALL_RX);
+    dw3k_rx_enable(&h.dw);
+    unsigned cnt[256] = { 0 }, other = 0, errs = 0, total = 0;
+    double fp_sum[256] = { 0 };
+    double t0 = now_s();
+    uint8_t buf[128];
+    while (!g_stop && (dur <= 0 || now_s() - t0 < dur)) {
+        uint64_t ts;
+        dw3k_diag_t dg;
+        int n = dw3k_rx_read(&h.dw, buf, sizeof buf, &ts, &dg);
+        if (n == 0) {
+            usleep(200);
+            continue;
+        }
+        if (n < 0) {
+            errs++;
+            continue;
+        }
+        dw3k_rx_enable(&h.dw);
+        total++;
+        if (n >= 9 + 11 + 2 && buf[9] == 0x01) {
+            uint8_t aid = buf[9 + 2], seq = buf[9 + 3], fl = buf[9 + 9];
+            cnt[aid]++;
+            fp_sum[aid] += dg.fp_pwr;
+            printf("%9.3f  anchor=%u seq=%3u%s ts=%010llx  fp=%6.1f rx=%6.1f dBm  len=%d\n", now_s() - t0, aid, seq,
+                   (fl & 1) ? "(M)" : "   ", (unsigned long long)ts, dg.fp_pwr, dg.rx_pwr, n);
+        } else {
+            other++;
+            printf("%9.3f  その他のフレーム len=%d ts=%010llx fp=%.1f\n", now_s() - t0, n, (unsigned long long)ts,
+                   dg.fp_pwr);
+        }
+    }
+    double el = now_s() - t0;
+    printf("\n--- %.1f 秒間: 受信 %u（Anchor以外 %u）、受信エラー %u ---\n", el, total, other, errs);
+    for (int i = 0; i < 256; i++)
+        if (cnt[i])
+            printf("  Anchor %d: %u 回（%.1f Hz）、第1到来波の電力 平均 %.1f dBm\n", i, cnt[i], cnt[i] / el,
+                   fp_sum[i] / cnt[i]);
+    uwb_hw_close(&h);
+    return 0;
+}
+
+/* ---- tx ------------------------------------------------------------------ */
+static int cmd_tx(const cfg_t *cfg, double hz, long count, int anchor_id)
+{
+    uwb_hw_t h = { 0 };
+    if (open_configured(&h, cfg) < 0)
+        return 1;
+    const uint64_t period = (uint64_t)llround(DW3K_TICK_HZ / hz);
+    uint64_t at = ((uint64_t)dw3k_sys_time_hi(&h.dw) << 8) + (uint64_t)(0.005 * DW3K_TICK_HZ);
+    long sent = 0, late = 0;
+    double t_next = now_s();
+    for (long k = 0; !g_stop && (count <= 0 || k < count); k++) {
+        at &= DW3K_TS_MASK;
+        uint64_t tx_ts = ((at & ~(uint64_t)(DW3K_DX_RES - 1)) + cfg->tx_ant_delay) & DW3K_TS_MASK;
+        /* 802.15.4 ヘッダ（FCS はチップが付ける）＋ Anchorパケット（受信記録なし） */
+        uint8_t f[9 + 11];
+        f[0] = 0x41; f[1] = 0x88; f[2] = (uint8_t)k;
+        f[3] = 0xE2; f[4] = 0xC0; f[5] = 0xFF; f[6] = 0xFF;
+        f[7] = (uint8_t)(0x1000 + anchor_id); f[8] = (uint8_t)((0x1000 + anchor_id) >> 8);
+        uint8_t *p = f + 9;
+        p[0] = TYPE_ANCHOR; p[1] = 1; p[2] = (uint8_t)anchor_id; p[3] = (uint8_t)k;
+        for (int i = 0; i < 5; i++)
+            p[4 + i] = (uint8_t)(tx_ts >> (8 * i));
+        p[9] = ANCHOR_FLAG_MASTER; p[10] = 0;
+        dw3k_tx_prepare(&h.dw, f, sizeof f);
+        int r = dw3k_tx_delayed(&h.dw, at);
+        if (r == DW3K_ERR_TX_LATE) {
+            late++;
+            at = ((uint64_t)dw3k_sys_time_hi(&h.dw) << 8) + (uint64_t)(0.005 * DW3K_TICK_HZ);   /* 再同期 */
+            continue;
+        }
+        uint64_t got = 0;
+        for (int i = 0; i < 2000 && !dw3k_tx_done(&h.dw, &got); i++)
+            usleep(50);
+        sent++;
+        if (sent <= 5 || sent % 100 == 0)
+            printf("送信 %ld: seq=%u tx_ts=%010llx（埋め込み値 %010llx）\n", sent, (unsigned)(uint8_t)k,
+                   (unsigned long long)got, (unsigned long long)tx_ts);
+        at += period;
+        t_next += 1.0 / hz;
+        double w = t_next - now_s() - 0.002;   /* 送信時刻の約2ms前に次を準備する */
+        if (w > 0)
+            usleep((useconds_t)(w * 1e6));
+    }
+    printf("送信 %ld 回、間に合わなかった %ld 回\n", sent, late);
+    uwb_hw_close(&h);
+    return 0;
+}
+
+static void usage(void)
+{
+    fprintf(stderr, "usage: uwb-probe [-c 設定ファイル] id | init | rx [秒] | tx [Hz] [回数] [anchor_id]\n");
+}
+
+int main(int argc, char **argv)
+{
+    cfg_t cfg;
+    cfg_defaults(&cfg);
+    int opt;
+    while ((opt = getopt(argc, argv, "c:h")) != -1) {
+        if (opt == 'c') {
+            if (cfg_load(&cfg, optarg) < 0)
+                return 2;
+        } else {
+            usage();
+            return opt == 'h' ? 0 : 2;
+        }
+    }
+    const char *cmd = optind < argc ? argv[optind] : "id";
+    signal(SIGINT, on_sig);
+    signal(SIGTERM, on_sig);
+    cfg_print(&cfg);
+    if (!strcmp(cmd, "id"))
+        return cmd_id(&cfg);
+    if (!strcmp(cmd, "init"))
+        return cmd_init(&cfg);
+    if (!strcmp(cmd, "rx"))
+        return cmd_rx(&cfg, optind + 1 < argc ? atof(argv[optind + 1]) : 0);
+    if (!strcmp(cmd, "tx"))
+        return cmd_tx(&cfg, optind + 1 < argc ? atof(argv[optind + 1]) : 20.0,
+                      optind + 2 < argc ? atol(argv[optind + 2]) : 0, optind + 3 < argc ? atoi(argv[optind + 3]) : 0);
+    usage();
+    return 2;
 }

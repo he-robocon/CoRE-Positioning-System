@@ -136,7 +136,7 @@ int main(int argc, char **argv)
     if (udp_open(&app) < 0)
         return 1;
 
-    radio_t *radio = cfg.radio == RADIO_FAKE ? radio_fake_open(&cfg) : radio_qorvo_open(&cfg);
+    radio_t *radio = cfg.radio == RADIO_FAKE ? radio_fake_open(&cfg) : radio_dw3k_open(&cfg);
     if (!radio)
         return 1;
 

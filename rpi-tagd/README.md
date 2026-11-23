@@ -24,22 +24,24 @@ Stamp UWB（QM33120W）で Anchor パケットを受信し続け、受信時刻�
 ## ビルド
 ```bash
 sudo apt install build-essential
-make                      # uwb-tagd（疑似無線のみ）と uwb-probe
-# Qorvoドライバを third_party/ に置いたら（third_party/README.md 参照）
-make RADIO_QORVO=1 DRIVER_DIR=third_party/dw3000
+make            # uwb-tagd と uwb-probe（ドライバ ../uwbdrv も一緒にビルド）
+make test       # ドライバのモックテスト（実機不要）
 ```
-外部ライブラリは不要です（GPIOはカーネルのuAPI v2を直接使うので、libgpiod のバージョンに依存しません）。
+外部ライブラリは不要です。ドライバは自作の `uwbdrv/`（DW3000系のレジスタを直接操作）を使います。
+GPIOはカーネルのuAPI v2を直接使うので、libgpiod のバージョンにも依存しません。
 
-## 1. 配線の確認（フェーズ0-3）: uwb-probe
-Qorvoドライバなしで、リセットしてから DEV_ID を読みます。
+## 1. 立ち上げ: uwb-probe
+順番に確認していきます（`-c` で設定ファイルを渡せます）。
 ```bash
-./uwb-probe uwb-tagd.conf.example
-# DEV_ID: short=0xdeca03xx full=0xdeca03xx  RSTn=1 IRQ=0
-# OK: DW3000系のチップを検出しました
+./uwb-probe id          # ① 配線: リセットして DEV_ID（0xDECAxxxx）を読むだけ。ドライバを使わない
+./uwb-probe init        # ② 初期化: OTP値・PLLロック・受信機の校正結果・システム時刻の進みを表示
+./uwb-probe rx 10       # ③ 受信: 10秒間、受信したフレームとAnchorごとの受信数・電力を表示
+./uwb-probe tx 20       # ④ 送信: 仮のAnchor（マスター）として20Hzで送る（Tab5のファーム開発用）
 ```
-- `0x00000000` → MISO未接続か電源なし
-- `0xffffffff` → MISOが浮いている、CSが違う
-- short と full が違う → SPIのクロックが速すぎる／配線が長い
+- `id` が NG のとき: `0x00000000` → MISO未接続か電源なし、`0xffffffff` → MISOが浮いている・CSが違う、
+  short と full が違う → SPIのクロックが速すぎる・配線が長い
+- `init` で「PLLがロックしない」「受信機の校正に失敗」と出たら、電源（リップル）を疑う
+- `init` のシステム時刻の進みが 6.39e10 tick/s に近ければ、PLLで正常に動いている
 
 ## 2. 動かす
 ```bash
@@ -80,8 +82,8 @@ python3 tools/fake_feed.py --log ../simulator/out/raw.log --all --base-port 4720
 src/main.c          イベントループ、バッチ化（マスター受信 or タイムアウトで送信）、統計
 src/report.c        UWBフレームの解析、UDP報告の組み立て（packet-spec 5章）
 src/radio.h         無線の抽象化
-src/radio_qorvo.c   実機（Qorvoドライバ）。常時受信 → IRQ → 読み出し → 再受信
-src/qorvo_compat.h  ドライバのバージョン差の吸収（要確認）
+src/radio_dw3k.c    実機（自作ドライバ uwbdrv）。常時受信 → IRQ → 読み出し → 再受信
+src/uwb_hw.c        SPI・GPIO・リセットと、ドライバ用のHAL
 src/radio_fake.c    疑似無線（UDPで受け取る）
 src/gpio.c, spi.c   GPIO（uAPI v2）と spidev
 src/probe.c         uwb-probe
@@ -90,7 +92,8 @@ tools/fake_feed.py  試験用のフレーム送信
 ```
 
 ## 未確認・要調整
-- `radio_qorvo.c` は Qorvo の DW3000 API を前提に書いてあり、**本物のドライバではまだビルドしていません**（スタブのヘッダで型の確認のみ）。ドライバが手に入ったら `qorvo_compat.h` を合わせる
-- 受信電力の式（DW3000ユーザーマニュアル、PRF 64MHz で A=121.7）が QM33 でも同じか
+- ドライバ（`uwbdrv/`）は **QM33120W の実機ではまだ動かしていません**（モックでの手順確認のみ）。
+  `uwb-probe id → init → rx` の順で確認する
+- 受信電力の式（DW3000 の A=121.7）が QM33 でも同じか
 - `cir_q` は暫定（`255 - 12×(rx_pwr − fp_pwr)`）
 - ダブルバッファ受信は未使用（4ms間隔なら不要の見込み）

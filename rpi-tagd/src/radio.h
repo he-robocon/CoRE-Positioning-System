@@ -1,4 +1,4 @@
-/* 無線の抽象化。実機（Qorvoドライバ）と疑似（UDPで流し込み）の2つのバックエンドがある。 */
+/* 無線の抽象化。実機（自作ドライバ dw3k）と疑似（UDPで流し込み）の2つのバックエンドがある。 */
 #pragma once
 #include <stdint.h>
 
@@ -32,7 +32,7 @@ struct radio {
     radio_stats_t stats;
 };
 
-radio_t *radio_qorvo_open(const cfg_t *cfg);
+radio_t *radio_dw3k_open(const cfg_t *cfg);
 radio_t *radio_fake_open(const cfg_t *cfg);
 
 static inline uint8_t radio_cir_q(float fp, float rx)

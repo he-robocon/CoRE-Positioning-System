@@ -10,7 +10,7 @@ server_host = 192.168.10.2
 server_port = 47100
 
 # ---- 無線 ----
-radio = qorvo              # qorvo（実機） | fake（試験用：UDPで疑似フレームを受け取る）
+radio = dw3k               # dw3k（実機、自作ドライバ） | fake（試験用：UDPで疑似フレームを受け取る）
 fake_listen_port = 47201
 
 # ---- SPI・GPIO（仮のピンアサイン、BCM番号） ----

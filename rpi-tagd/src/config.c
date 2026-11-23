@@ -12,7 +12,7 @@ void cfg_defaults(cfg_t *c)
     c->node_id = 1;
     snprintf(c->server_host, sizeof c->server_host, "192.168.10.2");
     c->server_port = 47100;
-    c->radio = RADIO_QORVO;
+    c->radio = RADIO_DW3K;
     c->fake_listen_port = 47200;
     snprintf(c->spi_dev, sizeof c->spi_dev, "/dev/spidev0.0");
     c->spi_slow_hz = 2000000;
@@ -69,9 +69,9 @@ int cfg_load(cfg_t *c, const char *path)
             else if (!strcmp(v, "ref")) c->node_type = NODE_REF;
             else fprintf(stderr, "%s:%d: node_type は tag か ref\n", path, ln), err = 1;
         } else if (!strcmp(k, "radio")) {
-            if (!strcmp(v, "qorvo")) c->radio = RADIO_QORVO;
+            if (!strcmp(v, "dw3k") || !strcmp(v, "qorvo")) c->radio = RADIO_DW3K;
             else if (!strcmp(v, "fake")) c->radio = RADIO_FAKE;
-            else fprintf(stderr, "%s:%d: radio は qorvo か fake\n", path, ln), err = 1;
+            else fprintf(stderr, "%s:%d: radio は dw3k か fake\n", path, ln), err = 1;
         }
         S(server_host); S(spi_dev); S(gpio_chip);
         I(node_id); I(server_port); I(fake_listen_port); I(spi_slow_hz); I(spi_fast_hz);
@@ -95,7 +95,7 @@ void cfg_print(const cfg_t *c)
             "        spi=%s (%u/%u Hz) gpio=%s irq=%d rst=%d wakeup=%d\n"
             "        ch=%d code=%d rx_ant_delay=%u flush=%dms\n",
             c->node_type == NODE_REF ? "ref" : "tag", c->node_id, c->server_host, c->server_port,
-            c->radio == RADIO_FAKE ? "fake" : "qorvo", c->spi_dev, c->spi_slow_hz, c->spi_fast_hz,
+            c->radio == RADIO_FAKE ? "fake" : "dw3k", c->spi_dev, c->spi_slow_hz, c->spi_fast_hz,
             c->gpio_chip, c->pin_irq, c->pin_rst, c->pin_wakeup, c->channel, c->preamble_code,
             c->rx_ant_delay, c->flush_timeout_ms);
 }

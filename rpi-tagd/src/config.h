@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 enum { NODE_TAG = 0, NODE_REF = 1 };
-enum { RADIO_QORVO = 0, RADIO_FAKE = 1 };
+enum { RADIO_DW3K = 0, RADIO_FAKE = 1 };
 
 typedef struct {
     /* ノード */
@@ -12,7 +12,7 @@ typedef struct {
     char server_host[128];
     int  server_port;
     /* 無線のバックエンド */
-    int  radio;                /* qorvo | fake */
+    int  radio;                /* dw3k | fake */
     int  fake_listen_port;     /* fake: 疑似フレームを受け取るUDPポート */
     /* SPI・GPIO（仮のピンアサイン：BCM番号） */
     char spi_dev[64];
