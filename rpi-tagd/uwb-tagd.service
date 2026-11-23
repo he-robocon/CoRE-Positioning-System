@@ -1,0 +1,16 @@
+[Unit]
+Description=UWB tag daemon (CoRE positioning)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/uwb-tagd -c /etc/uwb-tagd.conf
+Restart=always
+RestartSec=1
+# 受信処理の遅延を減らす
+Nice=-10
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=50
+
+[Install]
+WantedBy=multi-user.target
