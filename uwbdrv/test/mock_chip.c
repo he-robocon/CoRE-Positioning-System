@@ -81,7 +81,7 @@ static void on_write(mock_chip_t *m, uint8_t file, uint16_t sub, const uint8_t *
 static void fast_cmd(mock_chip_t *m, uint8_t cmd)
 {
     m->fast_cmds[m->n_fast++ % 64] = cmd;
-    if (cmd == DW3K_CMD_RX && m->rxq_len) {
+    if (cmd == DW3K_CMD_RX && m->rxq_len && !m->external_air) {
         memcpy(regp(m, 0x12, 0), m->rxq_frame, (size_t)m->rxq_len);
         put(m, DW3K_RX_FINFO, (uint32_t)m->rxq_len, 4);
         put(m, DW3K_RX_TIME, m->rxq_ts, 5);
@@ -100,6 +100,8 @@ static void fast_cmd(mock_chip_t *m, uint8_t cmd)
         put(m, DW3K_SYS_STATUS, get(m, DW3K_SYS_STATUS, 6) | DW3K_ST_ALL_TX, 6);
         m->tx_len = (int)(get(m, DW3K_TX_FCTRL, 2) & 0x3FF);
     }
+    if (m->hook_fast)
+        m->hook_fast(m, cmd);
 }
 
 int mock_xfer(void *ctx, const uint8_t *hdr, size_t hlen, uint8_t *data, size_t len, bool write)
@@ -132,6 +134,8 @@ int mock_xfer(void *ctx, const uint8_t *hdr, size_t hlen, uint8_t *data, size_t 
         m->errors++;
         return -1;
     }
+    if (!w && m->hook_before_read)
+        m->hook_before_read(m, DW3K_REG(file, sub));
     if (w) {
         uint8_t old[16] = {0};
         memcpy(old, regp(m, file, sub), len < 16 ? len : 16);

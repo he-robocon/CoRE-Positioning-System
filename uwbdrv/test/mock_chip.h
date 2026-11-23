@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef struct {
+typedef struct mock_chip {
     uint8_t  mem[32][512];      /* レジスタファイル × サブアドレス（バッファは先頭から127B） */
     uint32_t otp[128];
     uint64_t sys_time;
@@ -16,6 +16,11 @@ typedef struct {
     uint16_t last_write_reg;
     bool     spi_fast;
     uint64_t elapsed_us;
+    /* 時間・電波のシミュレーション用フック（NULLなら使わない） */
+    void *user;
+    void (*hook_before_read)(struct mock_chip *m, uint16_t reg);
+    void (*hook_fast)(struct mock_chip *m, uint8_t cmd);
+    bool external_air;          /* true: 高速コマンドRXで rxq を使わない */
 } mock_chip_t;
 
 void mock_init(mock_chip_t *m);
