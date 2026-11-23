@@ -1,0 +1,54 @@
+# 測位サーバの設定（サーバが「知っている」値）
+# シミュレータはこの値を「公称値」として読み、scenario.yaml の誤差を加えたものを真値として使う。
+
+cfg_ver: 1
+
+timing:
+  superframe_s: 0.050      # 20Hz
+  slot_s: 0.004
+
+# Anchorの座標 [m]（測量値）。原点はフィールド左下（赤サイド側）、x=長辺方向、y=短辺方向
+anchors:
+  - {id: 0, pos: [-0.30, -0.30, 1.50]}
+  - {id: 1, pos: [12.30, -0.30, 1.50]}
+  - {id: 2, pos: [12.30,  8.30, 1.50]}
+  - {id: 3, pos: [-0.30,  8.30, 1.50]}
+  - {id: 4, pos: [ 6.00, -0.30, 1.50]}   # 長辺の中央（6台構成のとき）
+  - {id: 5, pos: [ 6.00,  8.30, 1.50]}
+
+reference:
+  id: 100
+  pos: [-0.30, 4.00, 1.00]
+
+# Tagごとの設定（antenna_z は巻尺で測った値）
+tags:
+  - {id: 1,  robot: "赤1", antenna_z: 0.60}
+  - {id: 2,  robot: "赤2", antenna_z: 0.45}
+  - {id: 3,  robot: "赤3", antenna_z: 0.80}
+  - {id: 4,  robot: "赤4", antenna_z: 0.35}
+  - {id: 5,  robot: "赤5", antenna_z: 1.00}
+  - {id: 6,  robot: "青1", antenna_z: 0.60}
+  - {id: 7,  robot: "青2", antenna_z: 0.50}
+  - {id: 8,  robot: "青3", antenna_z: 0.75}
+  - {id: 9,  robot: "青4", antenna_z: 0.40}
+  - {id: 10, robot: "青5", antenna_z: 0.90}
+
+solver:
+  reference_correction: true
+  bias_ema: 0.02             # 基準点バイアスの平滑化係数（20Hz×6ペアで更新、時定数 約1秒）
+  bias_min_samples: 20       # これ未満のペアは補正しない
+  alpha_ema: 0.3             # クロック比の平滑化係数
+  meas_sigma_m: 0.08         # TDoA 1本あたりの雑音（距離換算）
+  nlos_db_threshold: 6.0     # fp_pwr と rx_pwr の差がこれ以上ならNLOSの疑い
+  nlos_sigma_scale: 4.0      # NLOSの疑いがある測定の雑音を何倍にするか
+  gate_chi2: 9.0             # NIS（1自由度）のゲート。これを超えたら棄却
+  accel_sigma: 4.0           # EKFのプロセス雑音（加速度 [m/s^2]）
+  output_hz: 5.0
+  reinit_after_rejects: 25
+
+# Anchor間DS-TWRによる座標の校正（run_sim.py --calibrate）
+calibration:
+  min_samples: 50            # ペアごとに必要なDS-TWRの回数
+  prior_pos_sigma_m: 0.15    # 測量値の不確かさ（巻尺・目測レベル）
+  prior_delay_sigma_m: 0.05  # Anchorのアンテナ遅延の校正残差
+  move_alert_m: 0.05         # 運用中にペア距離がこれ以上変わったら「Anchorが動いた」と警告（未実装）

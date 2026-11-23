@@ -1,0 +1,36 @@
+# シミュレーションのシナリオ（真値の世界）。公称の幾何は server.yaml から読み込む。
+
+duration_s: 60.0
+seed: 1
+num_anchors: 6              # 4 にすると id 0〜3 だけを使う
+field: [12.0, 8.0]
+
+noise:
+  toa_sigma_m: 0.05             # 受信タイムスタンプ1回あたりの雑音（距離換算）
+  clock_ppm_sigma: 10.0         # 各ノードのクロックの初期周波数ずれ [ppm]
+  clock_rw_ppm_per_sqrt_s: 0.02 # 周波数のランダムウォーク
+  ant_delay_err_sigma_m: 0.05   # Anchorの送信・受信アンテナ遅延の校正残差（距離換算、サーバは知らない）
+  tag_ant_delay_err_sigma_m: 0.05
+  anchor_survey_sigma_m: 0.02   # Anchor座標の測量誤差
+  ref_survey_sigma_m: 0.02
+  tag_height_err_sigma_m: 0.03  # 巻尺で測ったTag高さの誤差
+  link_loss: 0.02               # UWBパケットの取りこぼし率（見通しあり）
+  udp_loss: 0.01
+  udp_latency_ms: [2.0, 15.0]   # 一様分布
+
+nlos:
+  robot_body_radius_m: 0.30     # 他のロボットの胴体の半径（この範囲を通る経路は遮られる候補）
+  robot_body_extra_h_m: 0.05    # 胴体の高さ = そのロボットのアンテナ高さ + この値
+  bias_mean_m: 0.40             # NLOS時の正の距離バイアス（指数分布の平均）
+  extra_loss: 0.25              # NLOS時の追加の取りこぼし率
+  fp_drop_db: [6.0, 15.0]       # NLOS時に第1到来波の電力が下がる量（一様分布）
+  # フィールド内の構造物（線分＋高さ）。高さはルール未確認の仮の値
+  obstacles:
+    - {name: "6 中央構造物", p0: [5.16, 3.20], p1: [6.93, 4.86], height: 0.50}
+    - {name: "7 青側", p0: [10.20, 6.80], p1: [10.20, 7.80], height: 1.00}
+    - {name: "7 赤側", p0: [1.80, 0.20], p1: [1.80, 1.20], height: 1.00}
+
+motion:
+  speed_range: [0.5, 2.0]       # 各ロボットの巡航速度 [m/s]
+  accel_max: 3.0                # [m/s^2]
+  margin_m: 0.4                 # フィールド端からの余白
