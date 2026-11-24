@@ -250,6 +250,10 @@ int main(int argc, char **argv)
     bool started[N_ANCHOR] = { false };
     int tag_seg = 0;
     bool master_off_done = false, master_on_done = false;
+    /* 画面・ログの「同期」表示（st.synced）が正しいか: スレーブが同期と判定されている時間の割合。
+     * マスターを止めている間と、再開後 2 秒は数えない */
+    double sync_t[N_ANCHOR] = { 0 }, sync_ok[N_ANCHOR] = { 0 }, last_poll[N_ANCHOR] = { 0 };
+    bool last_synced[N_ANCHOR] = { false };
 
     while (g_t < SIM_END) {
         /* 次のイベント */
@@ -320,12 +324,25 @@ int main(int argc, char **argv)
                 anchor_init(&a->core, &a->dw, &ac);
                 started[i] = true;
             }
+            bool counted = i > 0 && last_poll[i] > 3.0 && (last_poll[i] < MASTER_OFF_T || last_poll[i] > MASTER_ON_T + 2.0);
+            if (counted) {
+                sync_t[i] += g_t - last_poll[i];
+                if (last_synced[i])
+                    sync_ok[i] += g_t - last_poll[i];
+            }
             uint32_t us = anchor_poll(&a->core);
+            last_poll[i] = g_t;
+            last_synced[i] = a->core.st.synced;
             a->wake = g_t + us * 1e-6;
         }
     }
     for (int r = 0; r < N_RX; r++)
         flush_rx(&R[r]);
+    snprintf(path, sizeof path, "%s/sync_display.txt", out);
+    FILE *fs = fopen(path, "w");
+    for (int i = 1; i < N_ANCHOR; i++)
+        fprintf(fs, "%d %.6f\n", i, sync_t[i] > 0 ? sync_ok[i] / sync_t[i] : 0.0);
+    fclose(fs);
     fclose(g_log);
     fclose(g_tx_csv);
 

@@ -209,7 +209,10 @@ uint32_t anchor_poll(anchor_t *a)
     }
     a->st.is_master = a->is_master;
     a->st.master_id = a->master_id;
-    a->st.synced = a->is_master || a->sf_without_master == 0;
+    /* 同期の表示: 自分が送信すると sf_without_master は 1 になり、マスターを受信すると 0 に戻る。
+     * 「0 のときだけ同期」だと、送信からマスター受信までの大半の時間が「外れている」になる（2026-11-24 実機）。
+     * 1 までは、直近のスーパーフレームでマスターを受信できている */
+    a->st.synced = a->is_master || a->sf_without_master <= 1;
 
     /* 次に呼ぶまでの待ち時間: 送信準備の 2.5ms 前までは長めに、それ以降は細かく */
     int64_t until = rem - (int64_t)a->lead_ticks;

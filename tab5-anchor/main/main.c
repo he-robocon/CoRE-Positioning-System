@@ -14,6 +14,7 @@
 #include "dw3k.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
@@ -97,12 +98,21 @@ static void uwb_task(void *arg)
 static void stats_task(void *arg)
 {
     anchor_stats_t prev = { 0 };
+    /* 周期は xTaskDelayUntil で 1 秒に保ち、レートは実際の経過時間で割る
+     * （以前は画面の更新の時間だけ周期が延び、20Hz が 22Hz と出ていた。2026-11-24 実機） */
+    TickType_t wake = xTaskGetTickCount();
+    int64_t prev_us = esp_timer_get_time();
     for (int n = 0;; n++) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        xTaskDelayUntil(&wake, pdMS_TO_TICKS(1000));
+        int64_t now_us = esp_timer_get_time();
+        float dt = (float)(now_us - prev_us) * 1e-6f;
+        prev_us = now_us;
+        if (dt <= 0.0f)
+            dt = 1.0f;
         anchor_stats_t s = s_anchor.st;   /* 読むだけ（多少ずれても表示用なので問題ない） */
-        g_app.tx_rate_hz = (float)(s.tx_ok - prev.tx_ok);
+        g_app.tx_rate_hz = (float)(s.tx_ok - prev.tx_ok) / dt;
         for (int i = 0; i < ANCHOR_MAX_IDS; i++)
-            g_app.rx_rate_hz[i] = (float)(s.rx_anchor[i] - prev.rx_anchor[i]);
+            g_app.rx_rate_hz[i] = (float)(s.rx_anchor[i] - prev.rx_anchor[i]) / dt;
         g_app.stats = s;
         prev = s;
         anchor_ui_update(&g_app);

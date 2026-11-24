@@ -73,6 +73,12 @@ st = srv.anchor_status
 print("     Anchorの監視:", {k: v for k, v in sorted(st.items())})
 
 # ---- 3. Anchor間 DS-TWR ----
+print("[同期の表示（画面・ログの SYNC OK）]")
+for line in open(os.path.join(out, "sync_display.txt")):
+    aid, ratio = line.split()
+    ratio = float(ratio)
+    check(ratio > 0.95, f"A{aid}: マスターが見えている間、同期と表示される時間 {ratio*100:.1f}%")
+
 print("[Anchor間 DS-TWR]")
 d = srv.twr.pair_distances(min_samples=20)
 check(len(d) == 6, f"6ペアの距離が得られた（{len(d)} ペア）")
