@@ -1,0 +1,115 @@
+# 実機を受け取った日のチェックリスト（Anchor 4台 ＋ RPi 1台）
+
+目的: ドライバとファームの **実機で未確認の値** を1日で確かめ、`fieldtest/PROCEDURE.md`（精度試験）に進める状態にする。
+上から順に進め、各項目の「合格」を満たしたら次へ。結果は最後の記録表に書き残す（ドライバの修正に使う）。
+
+所要時間の目安: 2〜3時間（ビルド環境ができていれば）
+
+---
+
+## 0. 準備（実機がなくてもできる）
+- [ ] サーバ PC でリポジトリを最新にし、`make -C rpi-tagd test` と `python3 fieldtest/test_fieldtest.py` が通る
+- [ ] Tab5 のビルド環境（ESP-IDF v5.4.2）で `idf.py set-target esp32p4 && idf.py build` が **画面ありで** 通る
+      （部品レジストリから `espressif/m5stack_tab5` を取得できるネットワークで行う）
+- [ ] 実際の配線を確認し、ピンの設定を合わせる
+  - Tab5: `idf.py menuconfig` → UWB Anchor → Stamp UWB の接続（M5-Bus）（既定: MOSI 18 / MISO 19 / SCLK 5 / CS 16 / IRQ 17 / RST 45 / WAKEUP 47）
+  - RPi: `uwb-tagd.conf` の `spi_dev` / `pin_irq` / `pin_rst` / `pin_wakeup`（既定: spidev0.0 / 25 / 24 / 23）
+- [ ] テスター、USB-C ケーブル ×4、Anchor を並べる机（最初は 2〜5 m 間隔で机の上でよい）
+
+## 1. 電源（テスター）
+| 確認 | 合格 |
+|---|---|
+| [ ] Stamp UWB の 3.3V（RPi・Tab5 とも） | 3.2〜3.4 V |
+| [ ] Tab5 の M5-Bus 5V が出ている（EXT5V_EN） | 4.8〜5.2 V。出ていなければ BSP で EXT5V を有効にする |
+| [ ] （あれば）オシロで 3.3V のリップル | ≤ 12 mVpp |
+
+## 2. RPi 単体
+```bash
+sudo raspi-config nonint do_spi 0          # SPI を有効化（再起動）
+cd rpi-tagd && make
+./uwb-probe -c my.conf id                  # ① 配線
+./uwb-probe -c my.conf init                # ② 初期化
+```
+| 確認 | 合格 | だめなとき |
+|---|---|---|
+| [ ] `id` の DEV_ID | `0xDECAxxxx` が3回とも同じ | `0x00000000`: MISO・電源 / `0xffffffff`: CS・MISO / ばらつく: `spi_slow_hz` を下げる |
+| [ ] DEV_ID の model（`(id>>8)&0xFF`） | 0x03（DW3000系）。**違う値なら記録表に書く** | ドライバの型番チェックの修正が必要 |
+| [ ] `init` が OK | PLL ロック・PGF 校正が成功 | 電源のリップル、RSTn のピン |
+| [ ] OTP の LDO / BIAS / XTAL | 0 でない | 0 なら工場校正なし。既定値で動くが、クロックのずれが大きくなりうる |
+| [ ] システム時刻の進み | 6.39e10 tick/s 付近 | PLL が外部クロックで動いていない |
+
+## 3. Tab5 単体（4台それぞれ）
+```bash
+idf.py -p /dev/ttyACM0 flash monitor
+```
+| 確認 | 合格 |
+|---|---|
+| [ ] 起動ログ `UWB初期化OK: DEV_ID=...` | 4台とも。DEV_ID・XTAL・PGF の値を記録表に書く |
+| [ ] 画面が横向きで表示される | 上下逆なら menuconfig → UWB Anchor 画面 → 回転を 270° に |
+| [ ] コンソール `set id N` → `save`（A0〜A3） | 再起動後 `show` で id が正しい |
+| [ ] 1台だけ（A0）電源を入れて画面を見る | MASTER、TX RATE 約 20 Hz、LATE TX 0 |
+
+## 4. A0 ↔ RPi（1対1）
+```bash
+./uwb-probe -c my.conf check 10 1          # A0 だけ電源を入れた状態で
+```
+`check` は配線・初期化・IRQ・受信を順に調べ、`[PASS] / [WARN] / [FAIL]` と最後に `RESULT` を出す。
+
+| 確認 | 合格 | だめなとき |
+|---|---|---|
+| [ ] RESULT | FAIL 0 | 下の項目を見る |
+| [ ] IRQ was high for … frames | ほぼ全フレーム | 0 なら IRQ のピン違い（uwb-tagd が動かない） |
+| [ ] A0 rate | ≥ 18 Hz | 距離・向き・チャンネル／プリアンブルコードの一致 |
+| [ ] A0 rx power | -105〜-40 dBm。**距離 1 m / 3 m / 10 m で値を記録表に書く** | 外れていれば受信電力の式（A=121.7）の見直し |
+| [ ] A0 rx-fp | ≤ 6 dB（見通し） | 大きいと NLOS と誤判定される → 式か閾値の見直し |
+| [ ] A0 clock offset | ±40 ppm 以内 | 大きいなら XTAL トリムを疑う |
+| [ ] 逆方向: `./uwb-probe -c my.conf tx 20 0 7`（RPi を仮の Anchor 7 にする）→ A0 の `stats` | Anchor 7 を約 20 Hz で受信 | |
+
+## 5. Anchor 4台 ↔ RPi
+4台を机の上で 2〜5 m 間隔に置き、A0 → A1 → A2 → A3 の順に電源を入れる。
+```bash
+./uwb-probe -c my.conf check 30 4
+```
+| 確認 | 合格 |
+|---|---|
+| [ ] Anchor seen | 4 / 4 |
+| [ ] Master | 1台（A0） |
+| [ ] 各 Anchor の rate | ≥ 18 Hz |
+| [ ] slot timing error（A1〜A3） | ±5 µs 以内（タイムスロットがずれていない） |
+| [ ] hears … other anchors | 約 3（Anchor 同士が届いている。アンテナ遅延の校正に必要） |
+| [ ] 各 Tab5 の画面 | SLAVE / SYNC OK、NEIGHBORS に他の3台、LATE TX 0 |
+| [ ] A0 の電源を切る | 数百 ms 以内に A1 が MASTER になり、`check` でも Master 1台。A0 を戻すと A0 に戻る |
+
+## 6. デーモンとサーバ
+```bash
+# サーバ PC
+python3 server/live_server.py --config server.yaml
+# RPi
+./uwb-tagd -c my.conf -v
+```
+| 確認 | 合格 |
+|---|---|
+| [ ] ダッシュボード ANCHORS | 4/4、全台約 20 Hz |
+| [ ] RECEIVERS の T1 | 約 20 Hz、UDP LOSS < 2 % |
+| [ ] ANCHOR PAIRS | 6、MOVED 0 |
+| [ ] Tag の位置 | 机の上の大まかな位置に出る（座標を設定していなければずれていてよい） |
+| [ ] 6GHz Wi-Fi で iperf3 を流しながら | 受信レート・UDP LOSS が変わらない |
+| [ ] `sudo make install && sudo systemctl enable --now uwb-tagd` | 再起動後も自動で送信が始まる |
+
+ここまでできたら、`fieldtest/PROCEDURE.md` の精度試験（アンテナ遅延の校正 → 静止点）に進む。
+
+---
+
+## 記録表（ドライバ・ファームの修正に使う）
+| 項目 | RPi | A0 | A1 | A2 | A3 |
+|---|---|---|---|---|---|
+| DEV_ID | | | | | |
+| OTP XTAL | | | | | |
+| OTP LDO / BIAS が 0 でないか | | | | | |
+| PGF RESI / RESQ | | | | | |
+| clock offset vs RPi [ppm] | — | | | | |
+| rx power @1 m / 3 m / 10 m [dBm] | — | | | | |
+| rx-fp @3 m [dB] | — | | | | |
+| 技適マーク・番号 | | | | | |
+
+気になった挙動（再起動が必要だった、特定の Anchor だけ LATE TX が出る、など）も書いておく。

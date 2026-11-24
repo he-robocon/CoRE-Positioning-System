@@ -24,3 +24,6 @@ __pycache__/
 fieldtest/sim_session/
 fieldtest/eval_*/
 fieldtest/antenna_delay.yaml
+rpi-tagd/test/test_check
+rpi-tagd/test/frames_*.txt
+rpi-tagd/test/sim/

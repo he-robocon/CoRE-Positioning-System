@@ -18,11 +18,18 @@ all: uwb-tagd uwb-probe
 uwb-tagd: src/main.c src/report.c src/radio_fake.c src/radio_dw3k.c $(COMMON) $(HDRS)
 	$(CC) $(CFLAGS) -o $@ src/main.c src/report.c src/radio_fake.c src/radio_dw3k.c $(COMMON) $(LDLIBS)
 
-uwb-probe: src/probe.c $(COMMON) $(HDRS)
-	$(CC) $(CFLAGS) -o $@ src/probe.c $(COMMON) $(LDLIBS)
+uwb-probe: src/probe.c src/check_eval.c $(COMMON) $(HDRS)
+	$(CC) $(CFLAGS) -o $@ src/probe.c src/check_eval.c $(COMMON) $(LDLIBS)
 
-test:
+# uwb-probe check の判定部分を、シミュレータの受信データで試す（実機不要）
+test/test_check: test/test_check.c src/check_eval.c src/check_eval.h
+	$(CC) $(CFLAGS) -o $@ test/test_check.c src/check_eval.c $(LDLIBS)
+
+test: test/test_check
 	$(MAKE) -C $(DRV) test
+	python3 ../fieldtest/simulate_session.py --out test/sim >/dev/null
+	python3 tools/log_to_frames.py test/sim/session.log --node 1 --out test/frames_t1.txt
+	./test/test_check test/frames_t1.txt
 
 install: all
 	install -m 755 uwb-tagd uwb-probe /usr/local/bin/
@@ -31,6 +38,6 @@ install: all
 	systemctl daemon-reload
 
 clean:
-	rm -f uwb-tagd uwb-probe
+	rm -f uwb-tagd uwb-probe test/test_check test/frames_*.txt; rm -rf test/sim
 
 .PHONY: all test install clean

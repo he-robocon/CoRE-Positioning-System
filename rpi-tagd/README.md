@@ -36,11 +36,13 @@ GPIOはカーネルのuAPI v2を直接使うので、libgpiod のバージョン
 ./uwb-probe id          # ① 配線: リセットして DEV_ID（0xDECAxxxx）を読むだけ。ドライバを使わない
 ./uwb-probe init        # ② 初期化: OTP値・PLLロック・受信機の校正結果・システム時刻の進みを表示
 ./uwb-probe rx 10       # ③ 受信: 10秒間、受信したフレームとAnchorごとの受信数・電力を表示
+./uwb-probe check 30 4  # ⑤ 自己診断: ①〜③と IRQ・スロット・クロック・受信電力を調べて PASS/WARN/FAIL を出す
 ./uwb-probe tx 20       # ④ 送信: 仮のAnchor（マスター）として20Hzで送る（Tab5のファーム開発用）
 ```
 - `id` が NG のとき: `0x00000000` → MISO未接続か電源なし、`0xffffffff` → MISOが浮いている・CSが違う、
   short と full が違う → SPIのクロックが速すぎる・配線が長い
 - `init` で「PLLがロックしない」「受信機の校正に失敗」と出たら、電源（リップル）を疑う
+- `check` の判定部分は `make test` でシミュレータの受信データを使って試せる（実機不要）。当日の流れは `../fieldtest/BRINGUP_CHECKLIST.md`
 - `init` のシステム時刻の進みが 6.39e10 tick/s に近ければ、PLLで正常に動いている
 
 ## 2. 動かす

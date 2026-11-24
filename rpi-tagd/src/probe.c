@@ -3,6 +3,9 @@
  *   uwb-probe [-c 設定] id            リセットして DEV_ID を読むだけ（ドライバを使わない配線確認）
  *   uwb-probe [-c 設定] init          ドライバで初期化・PHY設定まで行い、OTP値・校正結果を表示
  *   uwb-probe [-c 設定] rx [秒]        受信したフレームを表示し、Anchorごとの受信数をまとめる
+ *   uwb-probe [-c 設定] check [秒] [Anchor数]
+ *                                     実機を受け取った日の自己診断。配線・チップ・初期化・IRQ・
+ *                                     受信（レート・電力・マスター・スロット・クロック）を順に調べて PASS/WARN/FAIL を出す
  *   uwb-probe [-c 設定] tx [Hz] [回数] [anchor_id]
  *                                     Anchorパケット（マスター）を遅延送信で定期的に送る
  *                                     （Tab5のファーム開発時に、RPiを仮のAnchorにする）
@@ -16,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "check_eval.h"
 #include "config.h"
 #include "dw3k_regs.h"
 #include "gpio.h"
@@ -152,6 +156,139 @@ static int cmd_rx(const cfg_t *cfg, double dur)
     return 0;
 }
 
+/* ---- check: 自己診断 -------------------------------------------------------- */
+static uint32_t raw_dev_id(const cfg_t *cfg, int *stable)
+{
+    gpio_line_t rst;
+    if (gpio_open_output(&rst, cfg->gpio_chip, (unsigned)cfg->pin_rst, 0, "uwb-probe-rst") < 0)
+        return 0;
+    usleep(2000);
+    gpio_close(&rst);
+    usleep(5000);
+    spi_dev_t spi;
+    if (spi_open(&spi, cfg->spi_dev, cfg->spi_slow_hz) < 0)
+        return 0;
+    uint8_t id[4] = { 0 }, h_short[1] = { 0x00 }, h_full[2] = { 0x40, 0x00 };
+    uint32_t first = 0;
+    *stable = 1;
+    for (int t = 0; t < 5; t++) {
+        spi_read(&spi, h_short, 1, id, 4);
+        uint32_t a = le32(id);
+        spi_read(&spi, h_full, 2, id, 4);
+        uint32_t b = le32(id);
+        if (t == 0)
+            first = a;
+        if (a != first || b != first)
+            *stable = 0;
+    }
+    spi_close(&spi);
+    return first;
+}
+
+static int cmd_check(const cfg_t *cfg, double dur, int expect)
+{
+    chk_t *c = calloc(1, sizeof *c);
+    chk_init(c, expect, 4.0);
+    FILE *o = stdout;
+    printf("\n== 1. SPI / wiring ==\n");
+    int stable = 0;
+    uint32_t id = raw_dev_id(cfg, &stable);
+    if ((id >> 16) != 0xDECA) {
+        chk_line(c, o, CHK_FAIL, "DEV_ID 0x%08x (expected 0xDECAxxxx)", id);
+        printf("       -> 0x00000000: MISO open or no power / 0xffffffff: MISO floating or wrong CS (spi_dev=%s)\n",
+               cfg->spi_dev);
+        printf("\nRESULT: FAIL (stopped at step 1)\n");
+        free(c);
+        return 1;
+    }
+    chk_line(c, o, CHK_PASS, "DEV_ID 0x%08x read over SPI", id);
+    chk_line(c, o, stable ? CHK_PASS : CHK_WARN, "DEV_ID stable over 10 reads%s",
+             stable ? "" : " -> lower spi_slow_hz or shorten the wires");
+    unsigned model = (id >> 8) & 0xFF;
+    chk_line(c, o, model == 0x03 ? CHK_PASS : CHK_WARN, "Model 0x%02x ver %u rev %u%s", model, (id >> 4) & 0xF, id & 0xF,
+             model == 0x03 ? " (DW3000 family)" : " (unknown: note this value, the driver may need a change)");
+
+    printf("\n== 2. Init / calibration ==\n");
+    uwb_hw_t h = { 0 };
+    if (uwb_hw_open(&h, cfg) < 0) {
+        chk_line(c, o, CHK_FAIL, "Driver init failed (see the message above)");
+        printf("       -> PLL / PGF failures usually mean power supply ripple. RSTn pin = GPIO%d\n", cfg->pin_rst);
+        printf("\nRESULT: FAIL (stopped at step 2)\n");
+        free(c);
+        return 1;
+    }
+    chk_line(c, o, CHK_PASS, "Driver init (PLL lock, PGF calibration RESI=0x%08x RESQ=0x%08x)", h.dw.pgf_resi,
+             h.dw.pgf_resq);
+    if (uwb_hw_configure(&h) < 0) {
+        chk_line(c, o, CHK_FAIL, "PHY configure failed (ch%d code %d)", cfg->channel, cfg->preamble_code);
+        uwb_hw_close(&h);
+        free(c);
+        printf("\nRESULT: FAIL (stopped at step 2)\n");
+        return 1;
+    }
+    chk_line(c, o, CHK_PASS, "PHY configured (ch%d, code %d, 6.8 Mbps)", cfg->channel, cfg->preamble_code);
+    chk_line(c, o, h.dw.otp_ldo_lo && h.dw.otp_bias ? CHK_PASS : CHK_WARN, "OTP LDO/BIAS trim %s",
+             h.dw.otp_ldo_lo && h.dw.otp_bias ? "present" : "missing (defaults used)");
+    chk_line(c, o, h.dw.otp_xtal ? CHK_PASS : CHK_WARN, "OTP crystal trim 0x%02x%s", h.dw.otp_xtal,
+             h.dw.otp_xtal ? "" : " (missing, default 0x2E used: clock offset may be larger)");
+    double t0 = now_s();
+    uint32_t s0 = dw3k_sys_time_hi(&h.dw);
+    usleep(500000);
+    uint32_t s1 = dw3k_sys_time_hi(&h.dw);
+    double t1 = now_s();
+    double rate = (double)(uint32_t)(s1 - s0) * 256.0 / (t1 - t0);
+    double ppm = (rate / DW3K_TICK_HZ - 1.0) * 1e6;
+    chk_line(c, o, fabs(ppm) < 200 ? CHK_PASS : fabs(ppm) < 2000 ? CHK_WARN : CHK_FAIL,
+             "System clock %.5g tick/s (%+.0f ppm vs 6.38976e10, host timing included)", rate, ppm);
+
+    printf("\n== 3. IRQ pin (GPIO%d) ==\n", cfg->pin_irq);
+    dw3k_set_irq_mask(&h.dw, DW3K_ST_RXFCG | DW3K_ST_RX_ERR);
+    dw3k_clear_status(&h.dw, DW3K_ST_ALL_RX);
+    usleep(1000);
+    int idle = gpio_get(&h.irq);
+    chk_line(c, o, idle == 0 ? CHK_PASS : CHK_WARN, "IRQ idle level %d (expected 0)", idle);
+
+    printf("\n== 4. Receiving anchors for %.0f s ==\n", dur);
+    dw3k_rx_enable(&h.dw);
+    unsigned frames = 0, irq_hi = 0;
+    uint8_t buf[160];
+    double r0 = now_s();
+    while (!g_stop && now_s() - r0 < dur) {
+        int lvl = gpio_get(&h.irq);
+        uint64_t ts;
+        dw3k_diag_t dg;
+        int n = dw3k_rx_read(&h.dw, buf, sizeof buf, &ts, &dg);
+        if (n == 0) {
+            usleep(200);
+            continue;
+        }
+        dw3k_rx_enable(&h.dw);
+        if (n < 0) {
+            chk_add_error(c);
+            continue;
+        }
+        frames++;
+        irq_hi += lvl == 1;
+        if (n >= 9 + 11 + 2)
+            chk_add(c, ts, dg.fp_pwr, dg.rx_pwr, buf + 9, (size_t)(n - 9 - 2));
+        else
+            c->other++;
+    }
+    double el = now_s() - r0;
+    if (frames)
+        chk_line(c, o, irq_hi >= frames * 9 / 10 ? CHK_PASS : irq_hi ? CHK_WARN : CHK_FAIL,
+                 "IRQ was high for %u / %u received frames%s", irq_hi, frames,
+                 irq_hi ? "" : " -> IRQ pin not connected or wrong pin_irq (uwb-tagd needs it)");
+    chk_report(c, el, o);
+    uwb_hw_close(&h);
+
+    printf("\nRESULT: %s  (PASS %d, WARN %d, FAIL %d)\n", c->n_fail ? "FAIL" : c->n_warn ? "PASS with warnings" : "PASS",
+           c->n_pass, c->n_warn, c->n_fail);
+    int rc = c->n_fail ? 1 : 0;
+    free(c);
+    return rc;
+}
+
 /* ---- tx ------------------------------------------------------------------ */
 static int cmd_tx(const cfg_t *cfg, double hz, long count, int anchor_id)
 {
@@ -202,7 +339,7 @@ static int cmd_tx(const cfg_t *cfg, double hz, long count, int anchor_id)
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: uwb-probe [-c 設定ファイル] id | init | rx [秒] | tx [Hz] [回数] [anchor_id]\n");
+    fprintf(stderr, "usage: uwb-probe [-c 設定ファイル] id | init | check [秒] [Anchor数] | rx [秒] | tx [Hz] [回数] [anchor_id]\n");
 }
 
 int main(int argc, char **argv)
@@ -227,6 +364,9 @@ int main(int argc, char **argv)
         return cmd_id(&cfg);
     if (!strcmp(cmd, "init"))
         return cmd_init(&cfg);
+    if (!strcmp(cmd, "check"))
+        return cmd_check(&cfg, optind + 1 < argc ? atof(argv[optind + 1]) : 10.0,
+                         optind + 2 < argc ? atoi(argv[optind + 2]) : 4);
     if (!strcmp(cmd, "rx"))
         return cmd_rx(&cfg, optind + 1 < argc ? atof(argv[optind + 1]) : 0);
     if (!strcmp(cmd, "tx"))
