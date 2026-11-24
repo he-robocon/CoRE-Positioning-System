@@ -34,9 +34,10 @@ lvobj/%.o: $(LVGL_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@$(CC) -O1 -c $(LVFLAGS) -I$(dir $(LVGL_DIR)) -I$(LVGL_DIR) $< -o $@
 
-ui_render: ui_render.c ../components/anchor_ui/anchor_ui_view.c ../components/anchor_ui/anchor_ui.h $(LV_OBJS)
+UI_FONTS := $(wildcard ../components/anchor_ui/fonts/*.c)
+ui_render: ui_render.c ../components/anchor_ui/anchor_ui_view.c ../components/anchor_ui/anchor_ui.h $(UI_FONTS) $(LV_OBJS)
 	$(CC) $(CFLAGS) $(LVFLAGS) -I$(LVGL_DIR) -I../main -I$(ROOT)/uwbdrv -I../components/anchor_ui -o $@ \
-	    ui_render.c ../components/anchor_ui/anchor_ui_view.c $(LV_OBJS) -lm
+	    ui_render.c ../components/anchor_ui/anchor_ui_view.c $(UI_FONTS) $(LV_OBJS) -lm
 
 ui: ui_render
 	mkdir -p $(OUT)

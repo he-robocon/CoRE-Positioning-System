@@ -1,116 +1,169 @@
-/* Tab5 Anchor の画面（LVGL 9）。BSP に依存しないので、ホストPCでも描画できる。
+/* Tab5 Anchor の画面（LVGL 9、横長 1280×720）。BSP に依存しないので、ホストPCでも描画できる。
  *
- * 縦長（720×1280）:
- *   ┌ UWB ANCHOR ··········· [● SYNCED] [⚙] ┐   ヘッダ: 状態のピルと設定ボタン
- *   │ ┌ (A2)  ANCHOR                      ┐ │   ヒーローカード: ID のバッジ、役割、補足
- *   │ │       Slave                       │ │
- *   │ │       Following A0 · seq 137      │ │
- *   │ └───────────────────────────────────┘ │
- *   │ [TX RATE 20Hz] [LATE 0] [RX ERRORS 1] │   指標カード ×3
- *   │ NEIGHBORS                             │
- *   │ [● A0   20 Hz ▂▄▆█  -71.8 dBm]        │   ほかの Anchor（受信レートのバーと電波の強さ）
- *   │ ...                                   │
- *   └ DEV 0xDECA0302 · CODE 9 · ANT ...     ┘
- * 横長（1280×720）では、左にヒーローと指標、右に一覧を並べる。
- * 設定（ID の変更・保存）は、歯車ボタンで下から出るシートで行う。
- * LVGL の標準フォントは日本語を含まないので、画面の表示は英語。
+ * デザインは CoRE の大会ツール（Auto Referee・審判パネル・フィールドビュー）に合わせた:
+ * 濃紺の背景、角丸のカード、状態色で塗ったバナーとチップ、光るフィールド図。
+ *
+ *  ┌ ▌UWB Anchor  Node A2 ······ [スレーブ] [同期: OK] [UWB: 接続] ┐
+ *  ├──────────────────────── 状態色のライン ──────────────────────┤
+ *  │ ┌ フィールド ──────────┐ ┌ A0 に同期して動作中 ─────────────┐ │
+ *  │ │   A3 ●────────● A2   │ │ [送信 20Hz] [送信の遅れ 0] [受信エラー 3] │
+ *  │ │    │  ⟋(⑥)   │     │ │ 受信中の Anchor                  3 台 │
+ *  │ │   A0 ●────────◎ A1   │ │ (A0) Anchor 0 [マスター] [20 Hz] [▂▄▆█]│
+ *  │ └──────────────────────┘ └──────────────────────────────────┘ │
+ *  └ DEV 0xDECA0302 / コード 9 / アンテナ遅延 ...          [⚙ 設定] ┘
+ *
+ * 日本語は Noto Sans CJK JP から必要な文字だけを抜き出したフォント（fonts/）を使う。
+ * 文字を増やしたら fonts/gen_fonts.py を実行し直すこと。
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "anchor_ui.h"
 
-/* ---- 色 ---- */
-#define C_BG      0x0B0F14
-#define C_CARD    0x151B23
-#define C_BORDER  0x232B36
-#define C_TEXT    0xE6EDF3
-#define C_MUTED   0x8B98A5
-#define C_ACCENT  0x4F8CFF
-#define C_TEAL    0x2EC4B6
-#define C_GREEN   0x2ECC71
-#define C_AMBER   0xF5A524
-#define C_RED     0xF25F5C
-#define C_TRACK   0x2A3340
+LV_FONT_DECLARE(jp_16);
+LV_FONT_DECLARE(jp_20);
+LV_FONT_DECLARE(jp_24b);
+LV_FONT_DECLARE(jp_32b);
+LV_FONT_DECLARE(num_56b);
 
-#define MARGIN 32
-#define GAP    16
+/* ---- 色（CoRE のツールに合わせる） ---- */
+#define C_BG      0x0B0F17
+#define C_PANEL   0x111722
+#define C_CARD    0x161D29
+#define C_BORDER  0x2A3342
+#define C_TEXT    0xF2F5F9
+#define C_MUTED   0x8D99AB
+#define C_DIM     0x5D6878
+#define C_ORANGE  0xF39C12
+#define C_GREEN   0x1E7A45
+#define C_GREEN_L 0x3DDC84
+#define C_AMBER   0xFFB31A
+#define C_AMBER_D 0x5A3C00
+#define C_RED     0x9E2A35
+#define C_RED_L   0xFF5A5F
+#define C_BLUE    0x5B7CFF
+#define C_FIELD   0xA9C1FF
+#define C_GRID    0x1E2946
+#define C_TRACK   0x2A3342
+#define C_INK     0x1A1200
+
+#define W 1280
+#define H 720
 
 static app_state_t *s_app;
-static bool s_land;
-static int s_w, s_h;
 
-static lv_obj_t *o_pill, *o_pill_dot, *l_pill;
-static lv_obj_t *o_badge, *l_badge, *l_role, *l_sub;
-static lv_obj_t *l_metric_val[3], *l_metric_unit[3];
-static lv_obj_t *l_nb_title, *l_nb_empty;
+/* ヘッダ */
+static lv_obj_t *l_node, *o_chip[3], *l_chip[3], *o_line;
+/* バナー・指標 */
+static lv_obj_t *o_banner, *l_banner;
+static lv_obj_t *o_tile[3], *l_tile_cap[3], *l_tile_val[3], *l_tile_unit[3];
+static lv_obj_t *l_nb_count, *l_nb_empty;
 static struct {
-    lv_obj_t *card, *dot, *name, *tag, *rate, *bar, *sig[4], *dbm;
+    lv_obj_t *card, *badge, *badge_l, *name, *tag, *rate_box, *rate, *sig[4], *dbm;
 } s_row[ANCHOR_MAX_IDS];
-static lv_obj_t *l_footer;
-static lv_obj_t *o_sheet_bg, *l_sheet_id, *l_sheet_note;
+/* フィールド図 */
+#define MAP_IDS 6
+static lv_obj_t *o_node[MAP_IDS], *l_node_id[MAP_IDS], *o_link[MAP_IDS], *o_link_glow[MAP_IDS];
+static lv_point_precise_t s_link_pts[MAP_IDS][2];
+static int s_fx, s_fy;   /* フィールド左下（0,0）の画面座標（パネル内） */
+#define S_PX 40          /* 1m あたりの画素数 */
+/* フッタ・設定 */
+static lv_obj_t *l_footer, *o_modal, *l_set_id, *l_set_note;
 
 /* ---------------------------------------------------------------------- */
-static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg, int radius)
+static lv_obj_t *box(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, int r)
 {
-    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_t *o = lv_obj_create(p);
     lv_obj_remove_style_all(o);
     lv_obj_set_pos(o, x, y);
     lv_obj_set_size(o, w, h);
     lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(o, radius, 0);
+    lv_obj_set_style_radius(o, r, 0);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     return o;
 }
 
-static lv_obj_t *card(lv_obj_t *parent, int x, int y, int w, int h)
+static void outline(lv_obj_t *o, uint32_t col, int wdt)
 {
-    lv_obj_t *o = box(parent, x, y, w, h, C_CARD, 24);
-    lv_obj_set_style_border_width(o, 1, 0);
-    lv_obj_set_style_border_color(o, lv_color_hex(C_BORDER), 0);
-    return o;
+    lv_obj_set_style_border_color(o, lv_color_hex(col), 0);
+    lv_obj_set_style_border_width(o, wdt, 0);
 }
 
-static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *f, uint32_t color, int x, int y, const char *s)
+static lv_obj_t *text(lv_obj_t *p, const lv_font_t *f, uint32_t col, int x, int y, const char *s)
 {
-    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_t *l = lv_label_create(p);
     lv_obj_set_style_text_font(l, f, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(col), 0);
     lv_obj_set_pos(l, x, y);
     lv_label_set_text(l, s);
     return l;
 }
 
-static lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg, const char *label,
-                        const lv_font_t *f, lv_event_cb_t cb)
+static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, uint32_t border, const char *s,
+                        lv_event_cb_t cb)
 {
-    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_t *b = lv_button_create(p);
     lv_obj_remove_style_all(b);
     lv_obj_set_pos(b, x, y);
     lv_obj_set_size(b, w, h);
     lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(b, h / 2, 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_70, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(b, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(b, 10, 0);
+    if (border)
+        outline(b, border, 2);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *l = lv_label_create(b);
-    lv_obj_set_style_text_font(l, f, 0);
+    lv_obj_set_style_text_font(l, &jp_24b, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
-    lv_label_set_text(l, label);
+    lv_label_set_text(l, s);
     lv_obj_center(l);
     return b;
 }
 
-/* ---- 設定シート ---- */
-static void sheet_refresh(void)
+static void glow(lv_obj_t *o, uint32_t col, int width)
 {
-    lv_label_set_text_fmt(l_sheet_id, "%u", s_app->pending.anchor_id);
-    lv_obj_align(l_sheet_id, LV_ALIGN_TOP_MID, 0, 186);
-    bool changed = s_app->pending.anchor_id != s_app->settings.anchor_id;
-    lv_label_set_text(l_sheet_note, changed ? "Takes effect after reboot" : "Current ID");
+    lv_obj_set_style_shadow_color(o, lv_color_hex(col), 0);
+    lv_obj_set_style_shadow_width(o, width, 0);
+    lv_obj_set_style_shadow_spread(o, 1, 0);
+    lv_obj_set_style_shadow_opa(o, LV_OPA_60, 0);
 }
-static void on_gear(lv_event_t *e) { anchor_ui_view_show_settings(true); }
+
+static lv_obj_t *polyline(lv_obj_t *p, const lv_point_precise_t *pts, int n, uint32_t col, int w, lv_opa_t opa)
+{
+    lv_obj_t *l = lv_line_create(p);
+    lv_line_set_points(l, pts, (uint32_t)n);
+    lv_obj_set_style_line_color(l, lv_color_hex(col), 0);
+    lv_obj_set_style_line_width(l, w, 0);
+    lv_obj_set_style_line_opa(l, opa, 0);
+    lv_obj_set_style_line_rounded(l, true, 0);
+    return l;
+}
+
+/* フィールド座標 [m] → パネル内の画面座標 */
+static lv_point_precise_t fpt(double x, double y)
+{
+    lv_point_precise_t p = { (lv_value_precise_t)(s_fx + x * S_PX), (lv_value_precise_t)(s_fy - y * S_PX) };
+    return p;
+}
+
+/* ID ごとの想定位置（packet-spec の配置: 四隅 → 長辺の中央） */
+static const double k_anchor_pos[MAP_IDS][2] = {
+    { -0.3, -0.3 }, { 12.3, -0.3 }, { 12.3, 8.3 }, { -0.3, 8.3 }, { 6.0, -0.3 }, { 6.0, 8.3 },
+};
+
+/* ---- 設定（モーダル） ---- */
+static void set_refresh(void)
+{
+    lv_label_set_text_fmt(l_set_id, "%u", s_app->pending.anchor_id);
+    lv_obj_align(l_set_id, LV_ALIGN_TOP_MID, 0, 140);
+    lv_label_set_text(l_set_note, s_app->pending.anchor_id != s_app->settings.anchor_id
+                                      ? "保存して再起動すると反映されます" : "現在の ID");
+    lv_obj_align(l_set_note, LV_ALIGN_TOP_MID, 0, 232);
+}
+static void on_open(lv_event_t *e) { anchor_ui_view_show_settings(true); }
 static void on_cancel(lv_event_t *e)
 {
     s_app->pending = s_app->settings;
@@ -120,241 +173,415 @@ static void on_minus(lv_event_t *e)
 {
     if (s_app->pending.anchor_id > 0)
         s_app->pending.anchor_id--;
-    sheet_refresh();
+    set_refresh();
 }
 static void on_plus(lv_event_t *e)
 {
     if (s_app->pending.anchor_id < ANCHOR_MAX_IDS - 1)
         s_app->pending.anchor_id++;
-    sheet_refresh();
+    set_refresh();
 }
 static void on_save(lv_event_t *e) { app_save_and_reboot(); }
 
 void anchor_ui_view_show_settings(bool show)
 {
     if (show) {
-        sheet_refresh();
-        lv_obj_remove_flag(o_sheet_bg, LV_OBJ_FLAG_HIDDEN);
+        set_refresh();
+        lv_obj_remove_flag(o_modal, LV_OBJ_FLAG_HIDDEN);
     } else {
-        lv_obj_add_flag(o_sheet_bg, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(o_modal, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
-static void build_sheet(void)
+static void build_modal(void)
 {
-    o_sheet_bg = box(lv_layer_top(), 0, 0, s_w, s_h, 0x000000, 0);
-    lv_obj_set_style_bg_opa(o_sheet_bg, LV_OPA_60, 0);
-    lv_obj_add_flag(o_sheet_bg, LV_OBJ_FLAG_CLICKABLE);   /* 背面への操作を止める */
-    const int sw = s_land ? 640 : s_w, sh = 520;
-    lv_obj_t *sh_ = box(o_sheet_bg, (s_w - sw) / 2, s_h - sh, sw, sh + 40, C_CARD, 40);
-    lv_obj_set_style_border_width(sh_, 1, 0);
-    lv_obj_set_style_border_color(sh_, lv_color_hex(C_BORDER), 0);
-    lv_obj_t *grip = box(sh_, sw / 2 - 40, 16, 80, 8, C_TRACK, 4);
-    (void)grip;
-    text(sh_, &lv_font_montserrat_36, C_TEXT, 40, 44, "Settings");
-    lv_obj_t *cap = text(sh_, &lv_font_montserrat_20, C_MUTED, 0, 120, "ANCHOR ID");
-    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 120);
-    button(sh_, sw / 2 - 230, 160, 110, 110, C_TRACK, LV_SYMBOL_MINUS, &lv_font_montserrat_36, on_minus);
-    l_sheet_id = text(sh_, &lv_font_montserrat_48, C_TEXT, 0, 170, "0");
-    lv_obj_set_style_transform_scale(l_sheet_id, 384, 0);   /* 1.5倍 */
-    lv_obj_set_style_transform_pivot_x(l_sheet_id, LV_PCT(50), 0);
-    lv_obj_set_style_transform_pivot_y(l_sheet_id, LV_PCT(50), 0);
-    button(sh_, sw / 2 + 120, 160, 110, 110, C_TRACK, LV_SYMBOL_PLUS, &lv_font_montserrat_36, on_plus);
-    l_sheet_note = text(sh_, &lv_font_montserrat_20, C_MUTED, 0, 290, "");
-    lv_obj_align(l_sheet_note, LV_ALIGN_TOP_MID, 0, 290);
-    const int bw = (sw - 2 * 40 - GAP) / 2;
-    button(sh_, 40, 360, bw, 96, C_TRACK, "Cancel", &lv_font_montserrat_28, on_cancel);
-    button(sh_, 40 + bw + GAP, 360, bw, 96, C_ACCENT, "Save & Reboot", &lv_font_montserrat_28, on_save);
-    lv_obj_add_flag(o_sheet_bg, LV_OBJ_FLAG_HIDDEN);
+    o_modal = box(lv_layer_top(), 0, 0, W, H, 0x000000, 0);
+    lv_obj_set_style_bg_opa(o_modal, LV_OPA_70, 0);
+    lv_obj_add_flag(o_modal, LV_OBJ_FLAG_CLICKABLE);
+    const int mw = 680, mh = 470;
+    lv_obj_t *m = box(o_modal, (W - mw) / 2, (H - mh) / 2, mw, mh, C_PANEL, 16);
+    outline(m, C_BORDER, 1);
+    box(m, 32, 30, 6, 36, C_ORANGE, 3);
+    text(m, &jp_32b, C_TEXT, 52, 28, "設定");
+    /* Anchor ID のグループ（Auto Referee の「スタンドアロン設定」の枠に合わせる） */
+    lv_obj_t *g = box(m, 32, 90, mw - 64, 180, C_PANEL, 10);
+    outline(g, C_BORDER, 1);
+    text(g, &jp_20, C_MUTED, 20, 12, "Anchor ID（スロット番号）");
+    const int cx = (mw - 64) / 2;
+    button(g, cx - 66 - 16 - 90, 50, 90, 90, C_CARD, C_BORDER, LV_SYMBOL_MINUS, on_minus);
+    lv_obj_t *v = box(g, cx - 66, 50, 132, 90, C_BG, 10);
+    outline(v, C_FIELD, 2);
+    button(g, cx + 66 + 16, 50, 90, 90, C_CARD, C_BORDER, LV_SYMBOL_PLUS, on_plus);
+    l_set_id = text(m, &num_56b, C_TEXT, 0, 140, "0");
+    l_set_note = text(m, &jp_16, C_MUTED, 0, 232, "");
+    text(m, &jp_16, C_DIM, 32, 288, "アンテナ遅延などは、シリアルコンソールの set / save で変更します");
+    const int bw = (mw - 64 - 16) / 2;
+    button(m, 32, mh - 32 - 72, bw, 72, C_CARD, C_BORDER, "キャンセル", on_cancel);
+    button(m, 32 + bw + 16, mh - 32 - 72, bw, 72, C_ORANGE, 0, "保存して再起動", on_save);
+    lv_obj_add_flag(o_modal, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* ---- フィールド図 ---- */
+static void build_map(lv_obj_t *scr)
+{
+    lv_obj_t *p = box(scr, 24, 104, 552, 556, C_PANEL, 14);
+    outline(p, C_BORDER, 1);
+    text(p, &jp_24b, C_TEXT, 24, 18, "フィールド");
+    text(p, &jp_16, C_ORANGE, 160, 26, "ANCHOR MAP");
+
+    s_fx = 36;
+    s_fy = 92 + 8 * S_PX + 16;
+    /* 1m ごとのグリッド */
+    static lv_point_precise_t grid[20][2];
+    int gi = 0;
+    for (int x = 1; x < 12; x++, gi++) {
+        grid[gi][0] = fpt(x, 0);
+        grid[gi][1] = fpt(x, 8);
+        polyline(p, grid[gi], 2, C_GRID, 1, LV_OPA_COVER);
+    }
+    for (int y = 1; y < 8; y++, gi++) {
+        grid[gi][0] = fpt(0, y);
+        grid[gi][1] = fpt(12, y);
+        polyline(p, grid[gi], 2, C_GRID, 1, LV_OPA_COVER);
+    }
+    /* 陣地（赤: 左、青: 右。点対称） */
+    static lv_point_precise_t zr1[7], zr2[5], zb1[7], zb2[5];
+    const double z1[7][2] = { { 0, 8 }, { 2.5, 8 }, { 2.5, 6.8 }, { 1.25, 6.8 }, { 1.25, 4.4 }, { 0, 4.4 }, { 0, 8 } };
+    const double z2[5][2] = { { 0, 2.4 }, { 1.6, 2.4 }, { 1.6, 0 }, { 0, 0 }, { 0, 2.4 } };
+    for (int i = 0; i < 7; i++) {
+        zr1[i] = fpt(z1[i][0], z1[i][1]);
+        zb1[i] = fpt(12 - z1[i][0], 8 - z1[i][1]);
+    }
+    for (int i = 0; i < 5; i++) {
+        zr2[i] = fpt(z2[i][0], z2[i][1]);
+        zb2[i] = fpt(12 - z2[i][0], 8 - z2[i][1]);
+    }
+    polyline(p, zr1, 7, C_RED_L, 2, LV_OPA_70);
+    polyline(p, zr2, 5, C_RED_L, 2, LV_OPA_70);
+    polyline(p, zb1, 7, C_BLUE, 2, LV_OPA_80);
+    polyline(p, zb2, 5, C_BLUE, 2, LV_OPA_80);
+    /* フィールドの外枠（光らせる） */
+    lv_obj_t *f = box(p, s_fx, s_fy - 8 * S_PX, 12 * S_PX, 8 * S_PX, C_PANEL, 2);
+    lv_obj_set_style_bg_opa(f, LV_OPA_TRANSP, 0);
+    outline(f, C_FIELD, 2);
+    glow(f, C_BLUE, 28);
+    lv_obj_set_style_shadow_opa(f, LV_OPA_40, 0);
+    /* 中央の構造物（⑥）と壁際（⑦） */
+    static lv_point_precise_t c6[2], s7a[2], s7b[2];
+    c6[0] = fpt(5.16, 3.2);
+    c6[1] = fpt(6.93, 4.86);
+    polyline(p, c6, 2, C_AMBER, 18, LV_OPA_20);
+    polyline(p, c6, 2, C_AMBER, 3, LV_OPA_COVER);
+    s7a[0] = fpt(1.8, 0.2);
+    s7a[1] = fpt(1.8, 1.2);
+    s7b[0] = fpt(10.2, 6.8);
+    s7b[1] = fpt(10.2, 7.8);
+    polyline(p, s7a, 2, C_FIELD, 4, LV_OPA_70);
+    polyline(p, s7b, 2, C_FIELD, 4, LV_OPA_70);
+
+    /* 自分 → 受信中の Anchor の線（あとで更新） */
+    for (int i = 0; i < MAP_IDS; i++) {
+        s_link_pts[i][0] = s_link_pts[i][1] = fpt(k_anchor_pos[i][0], k_anchor_pos[i][1]);
+        o_link_glow[i] = polyline(p, s_link_pts[i], 2, C_AMBER, 14, LV_OPA_20);
+        o_link[i] = polyline(p, s_link_pts[i], 2, C_AMBER, 4, LV_OPA_90);
+        lv_obj_add_flag(o_link_glow[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(o_link[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    /* Anchor のノード */
+    for (int i = 0; i < MAP_IDS; i++) {
+        lv_point_precise_t c = fpt(k_anchor_pos[i][0], k_anchor_pos[i][1]);
+        o_node[i] = box(p, (int)c.x - 14, (int)c.y - 14, 28, 28, C_TRACK, LV_RADIUS_CIRCLE);
+        outline(o_node[i], C_BG, 3);
+        bool top = k_anchor_pos[i][1] > 4;
+        l_node_id[i] = text(p, &jp_20, C_MUTED, (int)c.x - 14, top ? (int)c.y - 46 : (int)c.y + 20, "");
+    }
+    /* 凡例 */
+    const int ly = 498;
+    const struct { uint32_t c; const char *t; } leg[4] = {
+        { C_GREEN_L, "受信中" }, { C_AMBER, "弱い" }, { C_TRACK, "未受信" }, { C_ORANGE, "自分" } };
+    int lx = 24;
+    for (int k = 0; k < 4; k++) {
+        box(p, lx, ly + 6, 16, 16, leg[k].c, LV_RADIUS_CIRCLE);
+        lv_obj_t *l = text(p, &jp_16, C_MUTED, lx + 24, ly + 2, leg[k].t);
+        lv_obj_update_layout(l);
+        lx += 24 + lv_obj_get_width(l) + 28;
+    }
+    text(p, &jp_16, C_DIM, 24, 526, "位置は ID からの想定（四隅 → 長辺の中央）");
 }
 
 /* ---- 本体 ---- */
 void anchor_ui_view_build(lv_display_t *disp, app_state_t *app)
 {
+    (void)disp;
     s_app = app;
-    s_w = lv_display_get_horizontal_resolution(disp);
-    s_h = lv_display_get_vertical_resolution(disp);
-    s_land = s_w > s_h;
     lv_obj_t *scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_hex(C_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
     /* ヘッダ */
-    text(scr, &lv_font_montserrat_20, C_MUTED, MARGIN, 44, "UWB ANCHOR");
-    button(scr, s_w - MARGIN - 64, 32, 64, 48, C_CARD, LV_SYMBOL_SETTINGS, &lv_font_montserrat_24, on_gear);
-    o_pill = box(scr, s_w - MARGIN - 64 - GAP - 200, 32, 200, 48, C_CARD, 24);
-    lv_obj_set_style_border_width(o_pill, 1, 0);
-    o_pill_dot = box(o_pill, 22, 18, 12, 12, C_GREEN, LV_RADIUS_CIRCLE);
-    l_pill = text(o_pill, &lv_font_montserrat_20, C_TEXT, 46, 12, "");
-
-    /* 左列（縦長では全幅） */
-    const int col_w = s_land ? 600 : s_w - 2 * MARGIN;
-    const int top = 104;
-    lv_obj_t *hero = card(scr, MARGIN, top, col_w, 260);
-    o_badge = box(hero, 32, 40, 180, 180, C_ACCENT, LV_RADIUS_CIRCLE);
-    l_badge = text(o_badge, &lv_font_montserrat_48, 0xFFFFFF, 0, 0, "");
-    lv_obj_center(l_badge);
-    text(hero, &lv_font_montserrat_20, C_MUTED, 248, 56, "ANCHOR");
-    l_role = text(hero, &lv_font_montserrat_48, C_TEXT, 248, 86, "");
-    l_sub = text(hero, &lv_font_montserrat_20, C_MUTED, 248, 160, "");
-    lv_label_set_long_mode(l_sub, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(l_sub, col_w - 248 - 24);
-
-    const char *caps[3] = { "TX RATE", "LATE TX", "RX ERRORS" };
-    const int mw = (col_w - 2 * GAP) / 3, my = top + 260 + GAP;
+    box(scr, 24, 22, 6, 40, C_ORANGE, 3);
+    lv_obj_t *title = text(scr, &jp_32b, C_TEXT, 44, 20, "UWB Anchor");
+    lv_obj_update_layout(title);
+    l_node = text(scr, &jp_32b, C_ORANGE, 44 + lv_obj_get_width(title) + 20, 20, "");
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *m = card(scr, MARGIN + i * (mw + GAP), my, mw, 150);
-        text(m, &lv_font_montserrat_20, C_MUTED, 24, 24, caps[i]);
-        l_metric_val[i] = text(m, &lv_font_montserrat_48, C_TEXT, 24, 62, "");
-        l_metric_unit[i] = text(m, &lv_font_montserrat_20, C_MUTED, 0, 84, "");
+        o_chip[i] = box(scr, W - 24 - (3 - i) * 196 + 16, 14, 180, 56, C_CARD, 10);
+        l_chip[i] = text(o_chip[i], &jp_24b, C_TEXT, 0, 0, "");
+    }
+    o_line = box(scr, 0, 84, W, 3, C_GREEN_L, 0);
+    glow(o_line, C_GREEN_L, 20);
+
+    build_map(scr);
+
+    /* 右側: バナー・指標・一覧 */
+    const int rx = 600, rw = W - 24 - rx;
+    o_banner = box(scr, rx, 104, rw, 72, C_GREEN, 10);
+    l_banner = text(o_banner, &jp_32b, C_TEXT, 24, 0, "");
+
+    const char *caps[3] = { "送信レート", "送信の遅れ", "受信エラー" };
+    const int tw = (rw - 2 * 16) / 3;
+    for (int i = 0; i < 3; i++) {
+        o_tile[i] = box(scr, rx + i * (tw + 16), 192, tw, 120, C_CARD, 12);
+        outline(o_tile[i], C_BORDER, 1);
+        l_tile_cap[i] = text(o_tile[i], &jp_20, C_MUTED, 20, 12, caps[i]);
+        l_tile_val[i] = text(o_tile[i], &num_56b, C_TEXT, 20, 42, "");
+        l_tile_unit[i] = text(o_tile[i], &jp_20, C_MUTED, 0, 72, "");
     }
 
-    /* ほかの Anchor の一覧 */
-    const int nx = s_land ? MARGIN + col_w + 2 * GAP : MARGIN;
-    const int nw = s_land ? s_w - nx - MARGIN : col_w;
-    const int ny = s_land ? top : my + 150 + 2 * GAP;
-    l_nb_title = text(scr, &lv_font_montserrat_20, C_MUTED, nx, ny, "NEIGHBORS");
-    l_nb_empty = text(scr, &lv_font_montserrat_24, C_MUTED, nx, ny + 44, "No anchors received yet");
+    text(scr, &jp_20, C_MUTED, rx, 330, "受信中の Anchor");
+    l_nb_count = text(scr, &jp_20, C_MUTED, rx + rw - 60, 330, "");
+    l_nb_empty = text(scr, &jp_24b, C_DIM, rx, 380, "まだ受信していません");
     for (int i = 0; i < ANCHOR_MAX_IDS; i++) {
-        lv_obj_t *c = card(scr, nx, ny + 40 + i * 100, nw, 88);
+        lv_obj_t *c = box(scr, rx, 366, rw, 72, C_CARD, 12);
+        outline(c, C_BORDER, 1);
         s_row[i].card = c;
-        s_row[i].dot = box(c, 24, 34, 20, 20, C_GREEN, LV_RADIUS_CIRCLE);
-        s_row[i].name = text(c, &lv_font_montserrat_28, C_TEXT, 60, 14, "");
-        /* マスターの印（小さなピル） */
-        s_row[i].tag = box(c, 112, 18, 64, 24, C_ACCENT, 12);
-        lv_obj_t *tl = text(s_row[i].tag, &lv_font_montserrat_14, 0xFFFFFF, 0, 0, "MASTER");
+        s_row[i].badge = box(c, 14, 10, 52, 52, C_TRACK, LV_RADIUS_CIRCLE);
+        s_row[i].badge_l = text(s_row[i].badge, &jp_24b, C_TEXT, 0, 0, "");
+        s_row[i].name = text(c, &jp_24b, C_TEXT, 84, 0, "");
+        s_row[i].tag = box(c, 210, 0, 96, 32, C_ORANGE, 16);
+        lv_obj_t *tl = text(s_row[i].tag, &jp_16, C_INK, 0, 0, "マスター");
         lv_obj_center(tl);
-        lv_obj_add_flag(s_row[i].tag, LV_OBJ_FLAG_HIDDEN);
-        s_row[i].rate = text(c, &lv_font_montserrat_20, C_MUTED, 60, 50, "");
-        /* 受信レートのバー（20Hz で満タン） */
-        s_row[i].bar = lv_bar_create(c);
-        lv_obj_remove_style_all(s_row[i].bar);
-        lv_obj_set_pos(s_row[i].bar, 200, 40);
-        lv_obj_set_size(s_row[i].bar, nw - 200 - 250, 8);
-        lv_obj_set_style_bg_color(s_row[i].bar, lv_color_hex(C_TRACK), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(s_row[i].bar, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_radius(s_row[i].bar, 4, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(s_row[i].bar, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
-        lv_obj_set_style_bg_opa(s_row[i].bar, LV_OPA_COVER, LV_PART_INDICATOR);
-        lv_obj_set_style_radius(s_row[i].bar, 4, LV_PART_INDICATOR);
-        lv_bar_set_range(s_row[i].bar, 0, 20);
-        /* 電波の強さ（4本） */
-        for (int k = 0; k < 4; k++) {
-            int bh = 10 + 8 * k;
-            s_row[i].sig[k] = box(c, nw - 220 + k * 14, 62 - bh, 9, bh, C_TRACK, 2);
-        }
-        s_row[i].dbm = text(c, &lv_font_montserrat_20, C_MUTED, nw - 150, 32, "");
+        s_row[i].rate_box = box(c, rw - 330, 8, 150, 56, C_BG, 10);
+        s_row[i].rate = text(s_row[i].rate_box, &jp_24b, C_GREEN_L, 0, 0, "");
+        for (int k = 0; k < 4; k++)
+            s_row[i].sig[k] = box(c, rw - 160 + k * 13, 30, 9, 10, C_TRACK, 2);
+        s_row[i].dbm = text(c, &jp_16, C_MUTED, rw - 100, 0, "");
         lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
     }
-    l_footer = text(scr, &lv_font_montserrat_14, C_MUTED, MARGIN, s_h - MARGIN - 18, "");
-    build_sheet();
+
+    /* フッタ */
+    l_footer = text(scr, &jp_16, C_MUTED, 24, 684, "");
+    button(scr, W - 24 - 180, 670, 180, 44, C_CARD, C_BORDER, LV_SYMBOL_SETTINGS "  設定", on_open);
+
+    build_modal();
     anchor_ui_view_update(app);
 }
 
-static int sig_bars(float dbm)
+static void chip(int i, const char *s, uint32_t bg, uint32_t border, uint32_t fg)
 {
-    return dbm > -75 ? 4 : dbm > -82 ? 3 : dbm > -89 ? 2 : 1;
+    lv_label_set_text(l_chip[i], s);
+    lv_obj_set_style_text_color(l_chip[i], lv_color_hex(fg), 0);
+    lv_obj_set_style_bg_color(o_chip[i], lv_color_hex(bg), 0);
+    outline(o_chip[i], border, border == bg ? 0 : 2);
+    lv_obj_center(l_chip[i]);
+}
+
+static uint32_t quality_color(float hz)
+{
+    return hz >= 18 ? C_GREEN_L : hz >= 5 ? C_AMBER : C_RED_L;
 }
 
 void anchor_ui_view_update(const app_state_t *app)
 {
     const anchor_stats_t *s = &app->stats;
-    const uint8_t id = app->settings.anchor_id;
-    uint32_t pill_col, badge_col;
-    const char *pill;
-    if (!app->uwb_ok) {
-        pill = "ERROR";
-        pill_col = badge_col = C_RED;
-    } else if (s->synced) {
-        pill = "SYNCED";
-        pill_col = C_GREEN;
-        badge_col = s->is_master ? C_ACCENT : C_TEAL;
-    } else {
-        pill = "SEARCHING";
-        pill_col = badge_col = C_AMBER;
-    }
-    lv_label_set_text(l_pill, pill);
-    lv_obj_set_style_text_color(l_pill, lv_color_hex(pill_col), 0);
-    lv_obj_set_style_border_color(o_pill, lv_color_hex(pill_col), 0);
-    lv_obj_set_style_bg_color(o_pill_dot, lv_color_hex(pill_col), 0);
+    const int me = app->settings.anchor_id;
+    char t[128];
 
-    lv_obj_set_style_bg_color(o_badge, lv_color_hex(badge_col), 0);
-    lv_label_set_text_fmt(l_badge, "A%u", id);
-    lv_obj_center(l_badge);
+    /* ---- ヘッダ ---- */
+    lv_label_set_text_fmt(l_node, "Node A%d", me);
+    uint32_t line_col;
     if (!app->uwb_ok) {
-        lv_label_set_text(l_role, "Not ready");
-        const char *e = "Initializing UWB...";
+        chip(0, "---", C_CARD, C_BORDER, C_MUTED);
+        chip(1, "同期: ---", C_CARD, C_BORDER, C_MUTED);
+        chip(2, "UWB: エラー", C_RED, C_RED, C_TEXT);
+        line_col = C_RED_L;
+    } else {
+        if (s->is_master)
+            chip(0, LV_SYMBOL_OK " マスター", 0x3A2606, C_ORANGE, C_ORANGE);
+        else
+            chip(0, "スレーブ", C_CARD, C_BORDER, C_TEXT);
+        if (s->synced)
+            chip(1, "同期: OK", C_GREEN, C_GREEN, C_TEXT);
+        else
+            chip(1, "同期: 探索中", C_AMBER_D, C_AMBER_D, C_AMBER);
+        chip(2, "UWB: 接続", C_GREEN, C_GREEN, C_TEXT);
+        line_col = s->synced ? C_GREEN_L : C_AMBER;
+    }
+    lv_obj_set_style_bg_color(o_line, lv_color_hex(line_col), 0);
+    lv_obj_set_style_shadow_color(o_line, lv_color_hex(line_col), 0);
+
+    /* ---- バナー ---- */
+    uint32_t bcol = C_GREEN;
+    if (!app->uwb_ok) {
+        const char *e = "UWB を初期化しています…";
         switch (app->uwb_err_code) {
-        case DW3K_ERR_SPI: e = "SPI / GPIO error"; break;
-        case DW3K_ERR_NO_DEVICE: e = "UWB chip not found. Check wiring and power."; break;
-        case DW3K_ERR_RCINIT: e = "Chip did not start. Check reset and power."; break;
-        case DW3K_ERR_PLL: e = "PLL did not lock. Check power supply."; break;
-        case DW3K_ERR_PGF_CAL: e = "RX calibration failed. Check power supply."; break;
+        case DW3K_ERR_SPI: e = "UWB エラー: SPI / GPIO の初期化に失敗"; break;
+        case DW3K_ERR_NO_DEVICE: e = "UWB エラー: チップが見つかりません"; break;
+        case DW3K_ERR_RCINIT: e = "UWB エラー: チップが起動しません"; break;
+        case DW3K_ERR_PLL: e = "UWB エラー: PLL がロックしません"; break;
+        case DW3K_ERR_PGF_CAL: e = "UWB エラー: 受信機の校正に失敗"; break;
         default: break;
         }
-        lv_label_set_text(l_sub, e);
+        snprintf(t, sizeof t, "%s", e);
+        bcol = app->uwb_err_code ? C_RED : C_CARD;
     } else if (s->is_master) {
-        lv_label_set_text(l_role, "Master");
-        lv_label_set_text_fmt(l_sub, "Sets the timing for all anchors\nseq %u", s->seq);
-    } else if (s->master_id >= 0) {
-        lv_label_set_text(l_role, "Slave");
-        lv_label_set_text_fmt(l_sub, "%s A%d\nseq %u", s->synced ? "Following" : "Lost", s->master_id, s->seq);
+        snprintf(t, sizeof t, "マスターとして動作中");
+    } else if (s->synced) {
+        snprintf(t, sizeof t, "A%d に同期して動作中", s->master_id);
     } else {
-        lv_label_set_text(l_role, "Waiting");
-        lv_label_set_text(l_sub, "Looking for a master...");
+        snprintf(t, sizeof t, "マスターを探しています…");
+        bcol = C_AMBER_D;
     }
+    lv_label_set_text(l_banner, t);
+    lv_obj_set_style_bg_color(o_banner, lv_color_hex(bcol), 0);
+    lv_obj_align(l_banner, LV_ALIGN_LEFT_MID, 24, 0);
 
-    /* 指標 */
-    char v[16];
-    snprintf(v, sizeof v, "%.0f", app->tx_rate_hz);
-    lv_label_set_text(l_metric_val[0], app->uwb_ok ? v : "-");
-    lv_label_set_text(l_metric_unit[0], app->uwb_ok ? "Hz" : "");
-    lv_label_set_text_fmt(l_metric_val[1], "%lu", (unsigned long)(s->tx_late + s->tx_skipped));
-    lv_label_set_text_fmt(l_metric_val[2], "%lu", (unsigned long)s->rx_err);
-    lv_obj_set_style_text_color(l_metric_val[1], lv_color_hex(s->tx_late + s->tx_skipped ? C_AMBER : C_TEXT), 0);
+    /* ---- 指標（LVGL の printf は小数非対応なので snprintf で整形） ---- */
+    unsigned long late = (unsigned long)(s->tx_late + s->tx_skipped);
+    snprintf(t, sizeof t, "%.0f", app->tx_rate_hz);
+    lv_label_set_text(l_tile_val[0], app->uwb_ok ? t : "-");
+    lv_label_set_text(l_tile_unit[0], app->uwb_ok ? "Hz" : "");
+    lv_label_set_text_fmt(l_tile_val[1], "%lu", late);
+    lv_label_set_text(l_tile_unit[1], "回");
+    lv_label_set_text_fmt(l_tile_val[2], "%lu", (unsigned long)s->rx_err);
+    lv_label_set_text(l_tile_unit[2], "回");
     for (int i = 0; i < 3; i++) {
-        lv_obj_update_layout(l_metric_val[i]);
-        lv_obj_set_x(l_metric_unit[i], 24 + lv_obj_get_width(l_metric_val[i]) + 8);
+        /* 問題があるタイルは黄色で塗る（審判パネルのカウントダウンと同じ見せ方） */
+        bool warn = (i == 0 && app->uwb_ok && app->tx_rate_hz < 18) || (i == 1 && late > 0);
+        lv_obj_set_style_bg_color(o_tile[i], lv_color_hex(warn ? C_AMBER : C_CARD), 0);
+        lv_obj_set_style_text_color(l_tile_val[i], lv_color_hex(warn ? C_INK : C_TEXT), 0);
+        lv_obj_set_style_text_color(l_tile_cap[i], lv_color_hex(warn ? 0x3A2A00 : C_MUTED), 0);
+        lv_obj_set_style_text_color(l_tile_unit[i], lv_color_hex(warn ? 0x3A2A00 : C_MUTED), 0);
+        lv_obj_update_layout(l_tile_val[i]);
+        lv_obj_set_x(l_tile_unit[i], 20 + lv_obj_get_width(l_tile_val[i]) + 8);
     }
 
-    /* 一覧 */
+    /* ---- 一覧 ---- */
     int n = 0;
+    for (int i = 0; i < ANCHOR_MAX_IDS; i++)
+        n += (s->rx_anchor[i] && i != me);
+    const bool big = n <= 3;
+    const int rh = big ? 80 : 50, gap = big ? 12 : 6;
+    int k = 0;
     for (int i = 0; i < ANCHOR_MAX_IDS; i++) {
         lv_obj_t *c = s_row[i].card;
-        if (!s->rx_anchor[i] || i == id) {
+        if (!s->rx_anchor[i] || i == me) {
             lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
         lv_obj_remove_flag(c, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_y(c, lv_obj_get_y(l_nb_title) + 40 + n * 100);
-        n++;
+        lv_obj_set_y(c, 366 + k * (rh + gap));
+        lv_obj_set_height(c, rh);
+        k++;
+        const int cw = lv_obj_get_width(c);
         float hz = app->rx_rate_hz[i];
-        uint32_t col = hz >= 18 ? C_GREEN : hz >= 5 ? C_AMBER : C_RED;
-        lv_obj_set_style_bg_color(s_row[i].dot, lv_color_hex(col), 0);
-        /* LVGL の printf は浮動小数点に対応していないので、snprintf で整形する */
-        char t[24];
-        lv_label_set_text_fmt(s_row[i].name, "A%d", i);
+        uint32_t qc = quality_color(hz);
+        const int bd = rh - 20;
+        lv_obj_set_size(s_row[i].badge, bd, bd);
+        lv_obj_set_pos(s_row[i].badge, 14, 10);
+        lv_obj_set_style_bg_color(s_row[i].badge, lv_color_hex(s->master_id == i ? C_ORANGE : 0x2B3A55), 0);
+        lv_label_set_text_fmt(s_row[i].badge_l, "A%d", i);
+        lv_obj_set_style_text_font(s_row[i].badge_l, big ? &jp_24b : &jp_16, 0);
+        lv_obj_set_style_text_color(s_row[i].badge_l, lv_color_hex(s->master_id == i ? C_INK : C_TEXT), 0);
+        lv_obj_center(s_row[i].badge_l);
+        lv_label_set_text_fmt(s_row[i].name, "Anchor %d", i);
+        lv_obj_align(s_row[i].name, LV_ALIGN_LEFT_MID, 14 + bd + 18, 0);
         if (s->master_id == i)
             lv_obj_remove_flag(s_row[i].tag, LV_OBJ_FLAG_HIDDEN);
         else
             lv_obj_add_flag(s_row[i].tag, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_align(s_row[i].tag, LV_ALIGN_LEFT_MID, 14 + bd + 18 + 140, 0);
+        /* 受信レート（審判パネルの「ピットイン」ボタンのような枠） */
+        lv_obj_set_size(s_row[i].rate_box, 150, rh - 16);
+        lv_obj_set_pos(s_row[i].rate_box, cw - 330, 8);
+        outline(s_row[i].rate_box, qc, 2);
+        lv_obj_set_style_bg_color(s_row[i].rate_box, lv_color_hex(qc == C_GREEN_L ? 0x10231A : 0x2A2008), 0);
         snprintf(t, sizeof t, "%.0f Hz", hz);
         lv_label_set_text(s_row[i].rate, t);
-        lv_bar_set_value(s_row[i].bar, hz > 20 ? 20 : (int32_t)hz, LV_ANIM_OFF);
-        lv_obj_set_style_bg_color(s_row[i].bar, lv_color_hex(col), LV_PART_INDICATOR);
-        int bars = hz > 0 ? sig_bars(s->fp_pwr[i]) : 0;
-        for (int k = 0; k < 4; k++)
-            lv_obj_set_style_bg_color(s_row[i].sig[k], lv_color_hex(k < bars ? C_TEXT : C_TRACK), 0);
-        snprintf(t, sizeof t, "%.1f dBm", s->fp_pwr[i]);
+        lv_obj_set_style_text_color(s_row[i].rate, lv_color_hex(qc), 0);
+        lv_obj_center(s_row[i].rate);
+        /* 電波の強さ（4本） */
+        float dbm = s->fp_pwr[i];
+        int bars = hz <= 0 ? 0 : dbm > -75 ? 4 : dbm > -82 ? 3 : dbm > -89 ? 2 : 1;
+        const int base = rh / 2 + (big ? 16 : 12), step = big ? 8 : 6, h0 = big ? 10 : 6;
+        for (int b = 0; b < 4; b++) {
+            int bh = h0 + step * b;
+            lv_obj_set_pos(s_row[i].sig[b], cw - 160 + b * 13, base - bh);
+            lv_obj_set_height(s_row[i].sig[b], bh);
+            lv_obj_set_style_bg_color(s_row[i].sig[b], lv_color_hex(b < bars ? C_TEXT : C_TRACK), 0);
+        }
+        snprintf(t, sizeof t, "%.1f dBm", dbm);
         lv_label_set_text(s_row[i].dbm, t);
+        lv_obj_align(s_row[i].dbm, LV_ALIGN_LEFT_MID, cw - 100, 0);
     }
+    lv_label_set_text_fmt(l_nb_count, "%d 台", n);
     if (n)
         lv_obj_add_flag(l_nb_empty, LV_OBJ_FLAG_HIDDEN);
     else
         lv_obj_remove_flag(l_nb_empty, LV_OBJ_FLAG_HIDDEN);
 
-    lv_label_set_text_fmt(l_footer, "DEV 0x%08lX    CODE %u    ANT %u/%u    CFG %u",
+    /* ---- フィールド図 ---- */
+    for (int i = 0; i < MAP_IDS; i++) {
+        bool heard = s->rx_anchor[i] && app->rx_rate_hz[i] > 0;
+        uint32_t col = i == me ? C_ORANGE : heard ? quality_color(app->rx_rate_hz[i]) : C_TRACK;
+        bool shown = i == me || s->rx_anchor[i] || i < 4;
+        if (shown) {
+            lv_obj_remove_flag(o_node[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(l_node_id[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(o_node[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(l_node_id[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_obj_set_style_bg_color(o_node[i], lv_color_hex(col), 0);
+        int sz = i == me ? 40 : 28;
+        lv_point_precise_t c = fpt(k_anchor_pos[i][0], k_anchor_pos[i][1]);
+        lv_obj_set_size(o_node[i], sz, sz);
+        lv_obj_set_pos(o_node[i], (int)c.x - sz / 2, (int)c.y - sz / 2);
+        if (i == me || heard)
+            glow(o_node[i], col, i == me ? 40 : 20);
+        else
+            lv_obj_set_style_shadow_width(o_node[i], 0, 0);
+        lv_obj_set_style_text_color(l_node_id[i], lv_color_hex(i == me ? C_ORANGE : heard ? C_TEXT : C_MUTED), 0);
+        if (i == me)
+            lv_label_set_text_fmt(l_node_id[i], "A%d 自分", i);
+        else if (s->master_id == i)
+            lv_label_set_text_fmt(l_node_id[i], "A%d マスター", i);
+        else
+            lv_label_set_text_fmt(l_node_id[i], "A%d", i);
+        /* 右端のノードはラベルを左に寄せる */
+        lv_obj_update_layout(l_node_id[i]);
+        int lw = lv_obj_get_width(l_node_id[i]);
+        lv_obj_set_x(l_node_id[i], k_anchor_pos[i][0] > 11 ? (int)c.x + 14 - lw : (k_anchor_pos[i][0] > 1 ? (int)c.x - lw / 2 : (int)c.x - 14));
+        /* 自分から受信中の相手への線 */
+        bool link = me < MAP_IDS && i != me && heard && app->uwb_ok;
+        if (link) {
+            s_link_pts[i][0] = fpt(k_anchor_pos[me][0], k_anchor_pos[me][1]);
+            s_link_pts[i][1] = c;
+            lv_line_set_points(o_link[i], s_link_pts[i], 2);
+            lv_line_set_points(o_link_glow[i], s_link_pts[i], 2);
+            uint32_t lc = quality_color(app->rx_rate_hz[i]) == C_GREEN_L ? C_AMBER : C_RED_L;
+            lv_obj_set_style_line_color(o_link[i], lv_color_hex(lc), 0);
+            lv_obj_set_style_line_color(o_link_glow[i], lv_color_hex(lc), 0);
+            lv_obj_remove_flag(o_link[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(o_link_glow[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(o_link[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(o_link_glow[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    /* ---- フッタ ---- */
+    lv_label_set_text_fmt(l_footer, "DEV 0x%08lX  /  コード %u  /  アンテナ遅延 %u / %u  /  cfg %u",
                           (unsigned long)app->dev_id, app->settings.preamble_code, app->settings.rx_ant_delay,
                           app->settings.tx_ant_delay, app->settings.cfg_ver);
 }

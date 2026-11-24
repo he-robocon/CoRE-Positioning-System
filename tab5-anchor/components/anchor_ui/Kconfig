@@ -1,0 +1,9 @@
+menu "UWB Anchor 画面"
+    config ANCHOR_UI_ROTATE
+        bool "縦長のパネルを 90° 回して横長で表示する"
+        default y
+    config ANCHOR_UI_ROTATE_270
+        bool "回す向きを逆（270°）にする"
+        depends on ANCHOR_UI_ROTATE
+        default n
+endmenu

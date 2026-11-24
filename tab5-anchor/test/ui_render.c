@@ -94,21 +94,29 @@ static void render(const char *name, int w, int h, bool settings)
 
 int main(void)
 {
-    /* 1. マスター */
+    /* 1. マスター（ID 0） */
     base_state(0);
     g_app.stats.is_master = true;
     g_app.stats.master_id = 0;
     neighbor(1, 20, -66.3); neighbor(2, 20, -72.1); neighbor(3, 19, -78.9);
-    render("master", 720, 1280, false);
+    render("master", 1280, 720, false);
 
-    /* 2. スレーブ（同期中、1台は受信が弱い） */
+    /* 2. スレーブ（ID 2、1台は受信が弱い） */
     base_state(2);
     g_app.stats.master_id = 0;
     g_app.stats.rx_err = 3;
     neighbor(0, 20, -71.8); neighbor(1, 20, -67.5); neighbor(3, 12, -88.0);
-    render("slave", 720, 1280, false);
+    render("slave", 1280, 720, false);
 
-    /* 3. 初期化エラー */
+    /* 3. 送信が遅れている・6台構成 */
+    base_state(4);
+    g_app.stats.master_id = 0;
+    g_app.stats.tx_late = 2;
+    g_app.tx_rate_hz = 17;
+    neighbor(0, 20, -70.2); neighbor(1, 20, -69.0); neighbor(2, 20, -74.4); neighbor(3, 20, -73.1); neighbor(5, 19, -80.5);
+    render("six", 1280, 720, false);
+
+    /* 4. 初期化エラー */
     base_state(1);
     g_app.uwb_ok = false;
     g_app.uwb_err_code = -2;
@@ -116,19 +124,12 @@ int main(void)
     g_app.tx_rate_hz = 0;
     g_app.stats.synced = false;
     g_app.stats.master_id = -1;
-    render("error", 720, 1280, false);
+    render("error", 1280, 720, false);
 
-    /* 4. 設定シート */
+    /* 5. 設定 */
     base_state(2);
     g_app.stats.master_id = 0;
     neighbor(0, 20, -71.8); neighbor(1, 20, -67.5); neighbor(3, 20, -66.0);
-    render("settings", 720, 1280, true);
-
-    /* 5. 横長 */
-    base_state(2);
-    g_app.stats.master_id = 0;
-    g_app.stats.rx_err = 3;
-    neighbor(0, 20, -71.8); neighbor(1, 20, -67.5); neighbor(3, 12, -88.0);
-    render("landscape", 1280, 720, false);
+    render("settings", 1280, 720, true);
     return 0;
 }
