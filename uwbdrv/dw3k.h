@@ -55,8 +55,15 @@ typedef struct {
 #define DW3K_CONFIG_DEFAULT { .channel = 9, .preamble_code = 9, .preamble_len = 128, .pac = 8, \
                               .data_rate_6m8 = true, .sfd_timeout = 0 }
 
+/* チップの種類で場所が違うレジスタ（DW3000 と QM33） */
+typedef struct {
+    uint16_t tx_fctrl, dx_time, rx_time, tx_time, tx_antd, chan_ctrl, dgc_lut_0, dgc_dbg;
+} dw3k_regmap_t;
+
 typedef struct {
     dw3k_hal_t hal;
+    bool qm33;                /* QM33（DW3720 系）なら true。dw3k_init で DEV_ID から決める */
+    dw3k_regmap_t r;
     dw3k_config_t cfg;
     uint32_t dev_id;
     /* 初期化で読んだ値（診断用） */
@@ -86,6 +93,10 @@ void dw3k_modify32(dw3k_t *d, uint16_t reg, uint32_t clear, uint32_t set);
 void dw3k_modify16(dw3k_t *d, uint16_t reg, uint16_t clear, uint16_t set);
 void dw3k_fast_cmd(dw3k_t *d, uint8_t cmd);
 uint32_t dw3k_read_otp(dw3k_t *d, uint16_t addr);
+
+/* QM33（DW3720 系）か。DEV_ID 0xDECA0304（QM33110）/ 0xDECA0314（QM33120）。
+ * DW3000（0xDECA0302 / 0xDECA0312）とはレジスタの場所と一部の設定値が違う */
+bool dw3k_is_qm33(uint32_t dev_id);
 
 /* ---- 初期化・設定 ---- */
 /* ハードリセット（RSTn）はホスト側で行ってから呼ぶ */

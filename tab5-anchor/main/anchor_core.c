@@ -149,10 +149,16 @@ static void do_tx(anchor_t *a)
     dw3k_tx_prepare(a->dw, f, (size_t)len);
     int r = dw3k_tx_delayed(a->dw, a->next_tx);
     if (r == DW3K_OK) {
+        /* 送信完了を確かめてから数える（以前は確かめずに数えていて、電波が出ていないのに
+         * 送信レートが正常に見えた。2026-11-24 実機） */
         uint64_t got;
-        for (int i = 0; i < 400 && !dw3k_tx_done(a->dw, &got); i++)
+        int done = 0;
+        for (int i = 0; i < 400 && !(done = dw3k_tx_done(a->dw, &got)); i++)
             a->dw->hal.delay_us(a->dw->hal.ctx, 5);
-        a->st.tx_ok++;
+        if (done)
+            a->st.tx_ok++;
+        else
+            a->st.tx_nodone++;
     } else {
         a->st.tx_late++;
     }

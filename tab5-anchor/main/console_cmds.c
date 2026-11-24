@@ -34,8 +34,8 @@ static int cmd_show(int argc, char **argv)
 static int cmd_stats(int argc, char **argv)
 {
     const anchor_stats_t *s = &g_app.stats;
-    printf("送信: %lu（%.1f Hz）、間に合わず %lu、見送り %lu\n", (unsigned long)s->tx_ok, g_app.tx_rate_hz,
-           (unsigned long)s->tx_late, (unsigned long)s->tx_skipped);
+    printf("送信: %lu（%.1f Hz）、間に合わず %lu、見送り %lu、完了せず %lu\n", (unsigned long)s->tx_ok, g_app.tx_rate_hz,
+           (unsigned long)s->tx_late, (unsigned long)s->tx_skipped, (unsigned long)s->tx_nodone);
     printf("受信: %lu、エラー %lu、Anchor以外 %lu、マスター交代 %lu\n", (unsigned long)s->rx_ok,
            (unsigned long)s->rx_err, (unsigned long)s->rx_other, (unsigned long)s->master_changes);
     for (int i = 0; i < ANCHOR_MAX_IDS; i++)

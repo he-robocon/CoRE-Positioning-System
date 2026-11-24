@@ -70,6 +70,17 @@ void dw3k_modify16(dw3k_t *d, uint16_t reg, uint16_t clear, uint16_t set)
 
 static void delay_us(dw3k_t *d, uint32_t us) { d->hal.delay_us(d->hal.ctx, us); }
 
+bool dw3k_is_qm33(uint32_t dev_id) { return dev_id == 0xDECA0304u || dev_id == 0xDECA0314u; }
+
+static const dw3k_regmap_t map_dw3000 = {
+    .tx_fctrl = DW3K_TX_FCTRL, .dx_time = DW3K_DX_TIME, .rx_time = DW3K_RX_TIME, .tx_time = DW3K_TX_TIME,
+    .tx_antd = DW3K_TX_ANTD, .chan_ctrl = DW3K_CHAN_CTRL, .dgc_lut_0 = DW3K_DGC_LUT_0, .dgc_dbg = DW3K_DGC_DBG,
+};
+static const dw3k_regmap_t map_qm33 = {
+    .tx_fctrl = DW3K_Q_TX_FCTRL, .dx_time = DW3K_Q_DX_TIME, .rx_time = DW3K_Q_RX_TIME, .tx_time = DW3K_Q_TX_TIME,
+    .tx_antd = DW3K_Q_TX_ANTD, .chan_ctrl = DW3K_Q_CHAN_CTRL, .dgc_lut_0 = DW3K_Q_DGC_LUT_0, .dgc_dbg = DW3K_Q_DGC_DBG,
+};
+
 /* ---------------------------------------------------------------------------
  * OTP
  * ------------------------------------------------------------------------- */
@@ -114,7 +125,7 @@ void dw3k_set_irq_mask(dw3k_t *d, uint64_t mask)
 void dw3k_set_antenna_delay(dw3k_t *d, uint16_t rx, uint16_t tx)
 {
     dw3k_modify32(d, DW3K_CIA_CONF, 0xFFFF, rx);
-    dw3k_write16(d, DW3K_TX_ANTD, tx);
+    dw3k_write16(d, d->r.tx_antd, tx);
 }
 
 const char *dw3k_strerror(int err)
@@ -152,15 +163,25 @@ int dw3k_init(dw3k_t *d, const dw3k_hal_t *hal)
         return DW3K_ERR_NO_DEVICE;
     if (!ok)
         return DW3K_ERR_RCINIT;
-    /* MODEL（[15:8]）は DW3000 で 0x03。QM33 では違う値の可能性があるので、ここでは拒否しない */
+    /* チップの種類（DW3000 か QM33 か）でレジスタの場所と一部の値が変わる。
+     * どちらでもない DEV_ID は、これまでどおり DW3000 として扱う */
+    d->qm33 = dw3k_is_qm33(d->dev_id);
+    d->r = d->qm33 ? map_qm33 : map_dw3000;
 
     /* LDO・バイアスの校正値（OTP に値があるときだけ「キック」で読み込ませる） */
     d->otp_ldo_lo = dw3k_read_otp(d, DW3K_OTPA_LDOTUNE_LO);
     d->otp_ldo_hi = dw3k_read_otp(d, DW3K_OTPA_LDOTUNE_HI);
-    d->otp_bias = (dw3k_read_otp(d, DW3K_OTPA_BIASTUNE) >> 16) & 0x1F;
-    if (d->otp_ldo_lo && d->otp_ldo_hi && d->otp_bias) {
-        dw3k_write16(d, DW3K_OTP_CFG, DW3K_OTP_LDO_KICK | DW3K_OTP_BIAS_KICK);
-        dw3k_modify16(d, DW3K_BIAS_CTRL, 0x1F, (uint16_t)d->otp_bias);
+    if (d->qm33) {
+        /* QM33（SDK の dw3720 の初期化）: OTP の下位16bitで有無を見て、kick するだけ（BIAS_CTRL は書かない） */
+        d->otp_bias = dw3k_read_otp(d, DW3K_OTPA_BIASTUNE) & 0xFFFF;
+        if (d->otp_ldo_lo && d->otp_ldo_hi && d->otp_bias)
+            dw3k_modify16(d, DW3K_OTP_CFG, 0, DW3K_Q_OTP_LDO_KICK | DW3K_Q_OTP_BIAS_KICK);
+    } else {
+        d->otp_bias = (dw3k_read_otp(d, DW3K_OTPA_BIASTUNE) >> 16) & 0x1F;
+        if (d->otp_ldo_lo && d->otp_ldo_hi && d->otp_bias) {
+            dw3k_write16(d, DW3K_OTP_CFG, DW3K_OTP_LDO_KICK | DW3K_OTP_BIAS_KICK);
+            dw3k_modify16(d, DW3K_BIAS_CTRL, 0x1F, (uint16_t)d->otp_bias);
+        }
     }
 
     /* 水晶のトリム */
@@ -171,6 +192,8 @@ int dw3k_init(dw3k_t *d, const dw3k_hal_t *hal)
     d->otp_pll_lock = dw3k_read_otp(d, DW3K_OTPA_PLL_LOCK);
     if (d->otp_pll_lock)
         dw3k_write32(d, DW3K_PLL_CC, d->otp_pll_lock);
+    if (d->qm33)
+        dw3k_write32(d, DW3K_Q_TX_CTRL_LO, DW3K_Q_TX_CTRL_LO_DEF);   /* SDK の初期化と同じ */
     return DW3K_OK;
 }
 
@@ -203,6 +226,11 @@ static const uint32_t dgc_lut_ch9[7] = { 0x0002A8FE, 0x0002AC36, 0x0002A5FE, 0x0
                                          0x0002AF7D, 0x0002AFB5, 0x0002AFB5 };
 static const uint32_t dgc_lut_ch5[7] = { 0x0001C0FD, 0x0001C43E, 0x0001C6BE, 0x0001C77E,
                                          0x0001CF36, 0x0001CFB5, 0x0001CFF5 };
+/* QM33（SDK の dw3720_deca_vals.h の E0_CH9 / E0_CH5） */
+static const uint32_t q_dgc_lut_ch9[7] = { 0x0005407E, 0x000547BE, 0x00054D36, 0x00055E36,
+                                           0x00055F36, 0x00055DF6, 0x00055FFE };
+static const uint32_t q_dgc_lut_ch5[7] = { 0x0003803E, 0x0003876E, 0x000397FE, 0x00038EFE,
+                                           0x00039C7E, 0x00039DFE, 0x00039FF6 };
 
 static int run_pgf_cal(dw3k_t *d)
 {
@@ -244,22 +272,26 @@ int dw3k_configure(dw3k_t *d, const dw3k_config_t *cfg)
                   0);
     /* 動作パラメータセット: プリアンブル256以下は SHORT(2) */
     uint16_t ops = cfg->preamble_len > 256 ? 0 : 2;
-    dw3k_modify16(d, DW3K_OTP_CFG, 0x3u << DW3K_OTP_OPS_SEL_SHIFT,
-                  (uint16_t)((ops << DW3K_OTP_OPS_SEL_SHIFT) | DW3K_OTP_OPS_KICK));
+    if (d->qm33)
+        dw3k_modify16(d, DW3K_OTP_CFG, 0x3u << DW3K_Q_OTP_OPS_SEL_SHIFT,
+                      (uint16_t)((ops << DW3K_Q_OTP_OPS_SEL_SHIFT) | DW3K_Q_OTP_OPS_KICK));
+    else
+        dw3k_modify16(d, DW3K_OTP_CFG, 0x3u << DW3K_OTP_OPS_SEL_SHIFT,
+                      (uint16_t)((ops << DW3K_OTP_OPS_SEL_SHIFT) | DW3K_OTP_OPS_KICK));
 
     /* ---- 送受信パラメータ ---- */
     dw3k_modify16(d, DW3K_DTUNE0, 0x3 | (1u << 4), (uint16_t)(pac | (1u << 4)));   /* PAC, DT0B4=1 */
     dw3k_modify16(d, DW3K_STS_CFG, 0xFF, 7);                                           /* STS長64（未使用） */
     uint8_t txf[6];
-    dw3k_read(d, DW3K_TX_FCTRL, txf, 6);
+    dw3k_read(d, d->r.tx_fctrl, txf, 6);
     uint64_t tf = le_get(txf, 6);
     tf &= ~((1ull << 10) | (0xFull << 12) | (0xFFull << 40));
     tf |= ((uint64_t)(cfg->data_rate_6m8 ? 1 : 0) << 10) | ((uint64_t)psr << 12);     /* TXBR, TXPSR, FINE_PLEN=0 */
     le_put(txf, tf, 6);
-    dw3k_write(d, DW3K_TX_FCTRL, txf, 6);
+    dw3k_write(d, d->r.tx_fctrl, txf, 6);
     d->tx_fctrl_lo = (uint16_t)(tf & 0xFC00);
-    dw3k_write32(d, DW3K_DTUNE3, 0xAF5F35CC);
-    dw3k_write16(d, DW3K_CHAN_CTRL,
+    dw3k_write32(d, DW3K_DTUNE3, d->qm33 ? DW3K_Q_PD_THRESH : 0xAF5F35CC);
+    dw3k_write16(d, d->r.chan_ctrl,
                  (uint16_t)((ch9 ? 1 : 0) | (3u << 1) /* SFD: IEEE 4z 8シンボル */ |
                             ((cfg->preamble_code & 0x1F) << 3) | ((cfg->preamble_code & 0x1F) << 8)));
     dw3k_write16(d, DW3K_RX_SFD_TOC, d->cfg.sfd_timeout);
@@ -271,7 +303,10 @@ int dw3k_configure(dw3k_t *d, const dw3k_config_t *cfg)
         dw3k_modify32(d, DW3K_SEQ_CTRL, 1u << 23, 0);
         dw3k_modify32(d, DW3K_CLK_CTRL, DW3K_CLK_CTRL_AUTO_MASK, 0);
     }
-    dw3k_write32(d, DW3K_RF_TX_CTRL_2, ch9 ? DW3K_CH9_RF_TX_CTRL_2 : DW3K_CH5_RF_TX_CTRL_2);
+    if (d->qm33)
+        dw3k_write32(d, DW3K_RF_TX_CTRL_2, ch9 ? DW3K_Q_CH9_RF_TX_CTRL_2 : DW3K_Q_CH5_RF_TX_CTRL_2);
+    else
+        dw3k_write32(d, DW3K_RF_TX_CTRL_2, ch9 ? DW3K_CH9_RF_TX_CTRL_2 : DW3K_CH5_RF_TX_CTRL_2);
     dw3k_write16(d, DW3K_PLL_CFG, ch9 ? DW3K_CH9_PLL_CFG : DW3K_CH5_PLL_CFG);
     dw3k_write8(d, DW3K_LDO_RLOAD, 0x14);
     dw3k_write8(d, DW3K_RF_TX_CTRL_1, 0x0E);
@@ -295,19 +330,35 @@ int dw3k_configure(dw3k_t *d, const dw3k_config_t *cfg)
 
     /* ---- DGC（受信の自動利得）と DTUNE4 ---- */
     d->otp_dgc = dw3k_read_otp(d, DW3K_OTPA_DGC_CFG);
-    if (d->otp_dgc == 0x10000240) {
+    if (d->qm33) {
+        /* SDK の dw3720（ull_update_dgc_config / ull_configmrxlut） */
+        if (d->otp_dgc == DW3K_Q_DGC_CFG0) {
+            dw3k_modify16(d, DW3K_OTP_CFG, 0, DW3K_Q_OTP_DGC_KICK);
+            dw3k_write8(d, (uint16_t)(DW3K_DGC_CFG1 + 1), (uint8_t)(DW3K_Q_DGC_CFG1 >> 8));
+        } else {
+            const uint32_t *lut = ch9 ? q_dgc_lut_ch9 : q_dgc_lut_ch5;
+            dw3k_write32(d, DW3K_DGC_CFG0, DW3K_Q_DGC_CFG0);
+            dw3k_write32(d, DW3K_DGC_CFG1, DW3K_Q_DGC_CFG1);
+            dw3k_write32(d, DW3K_Q_DGC_CFG2, DW3K_Q_DGC_CFG2_VAL);
+            for (int i = 0; i < 7; i++)
+                dw3k_write32(d, (uint16_t)(d->r.dgc_lut_0 + 4 * i), lut[i]);
+        }
+    } else if (d->otp_dgc == 0x10000240) {
         /* キックとチャネル選択を同時に書く（公式ドライバと同じ） */
         dw3k_modify16(d, DW3K_OTP_CFG, DW3K_OTP_DGC_SEL,
                       (uint16_t)(DW3K_OTP_DGC_KICK | (ch9 ? DW3K_OTP_DGC_SEL : 0)));
     } else {
         const uint32_t *lut = ch9 ? dgc_lut_ch9 : dgc_lut_ch5;
         for (int i = 0; i < 7; i++)
-            dw3k_write32(d, (uint16_t)(DW3K_DGC_LUT_0 + 4 * i), lut[i]);
+            dw3k_write32(d, (uint16_t)(d->r.dgc_lut_0 + 4 * i), lut[i]);
         dw3k_write32(d, DW3K_DGC_CFG0, 0x10000240);
         dw3k_write32(d, DW3K_DGC_CFG1, 0x1B6DA489);
     }
     dw3k_modify16(d, DW3K_DGC_CFG, 0x3Fu << 9, 0x32u << 9);      /* THR_64 = 0x32 */
     dw3k_modify32(d, DW3K_DTUNE4, 0xFFu << 24, (cfg->preamble_len > 64 ? 0x20u : 0x14u) << 24);
+
+    if (d->qm33)
+        dw3k_write32(d, DW3K_Q_TX_CTRL_LO, DW3K_Q_TX_CTRL_LO_DEF);   /* SDK の設定（ull_configure）と同じ */
 
     /* ---- 受信機（PGF）の校正。LDO を一時的に有効にする ---- */
     uint32_t ldo = dw3k_read32(d, DW3K_LDO_CTRL);
@@ -337,12 +388,12 @@ void dw3k_rx_enable(dw3k_t *d) { dw3k_fast_cmd(d, DW3K_CMD_RX); }
 static void read_diag(dw3k_t *d, dw3k_diag_t *g)
 {
     /* DW3000 User Manual 4.7: 64MHz PRF・プリアンブルのCIRでは A = 121.7、DGC の判定1段あたり 6dB */
-    uint32_t c = dw3k_read32(d, DW3K_IP_DIAG_1) & 0x1FFFF;
+    uint32_t c = dw3k_read32(d, DW3K_IP_DIAG_1) & (d->qm33 ? 0xFFFFF : 0x1FFFF);   /* QM33 は 20bit */
     uint32_t f1 = dw3k_read32(d, DW3K_IP_DIAG_2) & 0x3FFFFF;
     uint32_t f2 = dw3k_read32(d, DW3K_IP_DIAG_3) & 0x3FFFFF;
     uint32_t f3 = dw3k_read32(d, DW3K_IP_DIAG_4) & 0x3FFFFF;
     uint16_t n = dw3k_read16(d, DW3K_IP_DIAG_12) & 0xFFF;
-    uint8_t dgc = (uint8_t)((dw3k_read32(d, DW3K_DGC_DBG) >> 28) & 0x7);
+    uint8_t dgc = (uint8_t)((dw3k_read32(d, d->r.dgc_dbg) >> 28) & 0x7);
     double nn = n ? (double)n * n : 1.0;
     double fsum = (double)f1 * f1 + (double)f2 * f2 + (double)f3 * f3;
     const double A = 121.7;
@@ -368,7 +419,7 @@ int dw3k_rx_read(dw3k_t *d, uint8_t *buf, size_t cap, uint64_t *rx_ts, dw3k_diag
         st = dw3k_status(d);
     }
     uint8_t ts[5];
-    dw3k_read(d, DW3K_RX_TIME, ts, 5);
+    dw3k_read(d, d->r.rx_time, ts, 5);
     if (rx_ts)
         *rx_ts = le_get(ts, 5);
     if (diag)
@@ -395,7 +446,7 @@ int dw3k_tx_prepare(dw3k_t *d, const uint8_t *data, size_t len)
     dw3k_write(d, DW3K_TX_BUFFER, data, len);
     /* TX_FCTRL の下位4バイト: TXFLEN（FCS込み）、TXBR・TXPSR は設定済みの値、TR=0、オフセット0 */
     uint32_t v = (uint32_t)((len + 2) & 0x3FF) | d->tx_fctrl_lo;
-    dw3k_write32(d, DW3K_TX_FCTRL, v);
+    dw3k_write32(d, d->r.tx_fctrl, v);
     dw3k_clear_status(d, DW3K_ST_ALL_TX | DW3K_ST_HPDWARN);
     return DW3K_OK;
 }
@@ -408,7 +459,7 @@ int dw3k_tx_now(dw3k_t *d)
 
 int dw3k_tx_delayed(dw3k_t *d, uint64_t at)
 {
-    dw3k_write32(d, DW3K_DX_TIME, (uint32_t)((at & DW3K_TS_MASK) >> 8) & ~1u);
+    dw3k_write32(d, d->r.dx_time, (uint32_t)((at & DW3K_TS_MASK) >> 8) & ~1u);
     dw3k_fast_cmd(d, DW3K_CMD_DTX);
     /* 間に合わなかった場合: HPDWARN が立つか、PMSC が TX のまま TX がIDLE（エラッタ）。中止する */
     uint64_t st = dw3k_status(d);
@@ -427,7 +478,7 @@ int dw3k_tx_done(dw3k_t *d, uint64_t *tx_ts)
         return 0;
     if (tx_ts) {
         uint8_t ts[5];
-        dw3k_read(d, DW3K_TX_TIME, ts, 5);
+        dw3k_read(d, d->r.tx_time, ts, 5);
         *tx_ts = le_get(ts, 5);
     }
     dw3k_clear_status(d, DW3K_ST_ALL_TX);

@@ -21,6 +21,7 @@
 
 #include "check_eval.h"
 #include "config.h"
+#include "dw3k.h"
 #include "dw3k_regs.h"
 #include "gpio.h"
 #include "report.h"
@@ -206,7 +207,9 @@ static int cmd_check(const cfg_t *cfg, double dur, int expect)
              stable ? "" : " -> lower spi_slow_hz or shorten the wires");
     unsigned model = (id >> 8) & 0xFF;
     chk_line(c, o, model == 0x03 ? CHK_PASS : CHK_WARN, "Model 0x%02x ver %u rev %u%s", model, (id >> 4) & 0xF, id & 0xF,
-             model == 0x03 ? " (DW3000 family)" : " (unknown: note this value, the driver may need a change)");
+             dw3k_is_qm33(id) ? " (QM33 / DW3720 register map)"
+             : model == 0x03  ? " (DW3000 register map)"
+                              : " (unknown: note this value, the driver may need a change)");
 
     printf("\n== 2. Init / calibration ==\n");
     uwb_hw_t h = { 0 };

@@ -27,7 +27,7 @@ sudo apt install build-essential
 make            # uwb-tagd と uwb-probe（ドライバ ../uwbdrv も一緒にビルド）
 make test       # ドライバのモックテスト（実機不要）
 ```
-外部ライブラリは不要です。ドライバは自作の `uwbdrv/`（DW3000系のレジスタを直接操作）を使います。
+外部ライブラリは不要です。ドライバは自作の `uwbdrv/`（DW3000 / QM33 のレジスタを直接操作。DEV_ID で切り替え）を使います。
 GPIOはカーネルのuAPI v2を直接使うので、libgpiod のバージョンにも依存しません。
 
 ## 1. 立ち上げ: uwb-probe
@@ -94,7 +94,7 @@ tools/fake_feed.py  試験用のフレーム送信
 ```
 
 ## 未確認・要調整
-- ドライバ（`uwbdrv/`）は **QM33120W の実機ではまだ動かしていません**（モックでの手順確認のみ）。
+- ドライバ（`uwbdrv/`）は、QM33120W の実機では **Tab5 での初期化・送信だけ確認済み**（2026-11-24）。RPi での受信はまだ。
   `uwb-probe id → init → rx` の順で確認する
 - 受信電力の式（DW3000 の A=121.7）が QM33 でも同じか
 - `cir_q` は暫定（`255 - 12×(rx_pwr − fp_pwr)`）

@@ -33,7 +33,7 @@ cd rpi-tagd && make
 | 確認 | 合格 | だめなとき |
 |---|---|---|
 | [ ] `id` の DEV_ID | `0xDECAxxxx` が3回とも同じ | `0x00000000`: MISO・電源 / `0xffffffff`: CS・MISO / ばらつく: `spi_slow_hz` を下げる |
-| [ ] DEV_ID の model（`(id>>8)&0xFF`） | 0x03（DW3000系）。**違う値なら記録表に書く** | ドライバの型番チェックの修正が必要 |
+| [ ] DEV_ID | 0xDECA0314（QM33120。Tab5 で確認済み）。`uwb-probe check` に「QM33 / DW3720 register map」と出る。**違う値なら記録表に書く** | 0xDECA0302 / 0312 は DW3000 として動く。それ以外はドライバの修正が必要 |
 | [ ] `init` が OK | PLL ロック・PGF 校正が成功 | 電源のリップル、RSTn のピン |
 | [ ] OTP の LDO / BIAS / XTAL | 0 でない | 0 なら工場校正なし。既定値で動くが、クロックのずれが大きくなりうる |
 | [ ] システム時刻の進み | 6.39e10 tick/s 付近 | PLL が外部クロックで動いていない |

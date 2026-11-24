@@ -112,9 +112,10 @@ static void stats_task(void *arg)
             for (int i = 0; i < ANCHOR_MAX_IDS; i++)
                 if (s.rx_anchor[i] && o < sizeof rx - 16)
                     o += snprintf(rx + o, sizeof rx - o, " A%d:%.0fHz", i, g_app.rx_rate_hz[i]);
-            ESP_LOGI(TAG, "%s master=%d %s tx=%.0fHz late=%lu skip=%lu rx_err=%lu |%s",
+            ESP_LOGI(TAG, "%s master=%d %s tx=%.0fHz late=%lu skip=%lu nodone=%lu rx_err=%lu |%s",
                      s.is_master ? "MASTER" : "slave", s.master_id, s.synced ? "sync" : "NOSYNC", g_app.tx_rate_hz,
-                     (unsigned long)s.tx_late, (unsigned long)s.tx_skipped, (unsigned long)s.rx_err, rx);
+                     (unsigned long)s.tx_late, (unsigned long)s.tx_skipped, (unsigned long)s.tx_nodone,
+                     (unsigned long)s.rx_err, rx);
         }
     }
 }

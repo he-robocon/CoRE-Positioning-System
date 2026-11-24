@@ -114,7 +114,7 @@ static void hook_fast(mock_chip_t *m, uint8_t cmd)
         a->rx_on = false;
     else if (cmd == DW3K_CMD_DTX) {
         a->rx_on = false;
-        uint64_t dx = (mock_get(m, DW3K_DX_TIME, 4) << 8) & ~(uint64_t)0x1FF;
+        uint64_t dx = (mock_get(m, m->r_dx_time, 4) << 8) & ~(uint64_t)0x1FF;
         long double now = local_ticks(&a->clk, g_t);
         /* ローカル時刻（40bitで一周する）を、現在時刻の近くに展開する */
         long double base = now - (long double)(ticks40(now));
@@ -127,9 +127,9 @@ static void hook_fast(mock_chip_t *m, uint8_t cmd)
                 m->mem[0][0x44 + i] = (uint8_t)(st >> (8 * i));
             return;
         }
-        uint16_t antd = (uint16_t)mock_get(m, DW3K_TX_ANTD, 2);
+        uint16_t antd = (uint16_t)mock_get(m, m->r_tx_antd, 2);
         double t_e = true_time(&a->clk, l_dx + antd);   /* アンテナから出る時刻 */
-        int flen = (int)(mock_get(m, DW3K_TX_FCTRL, 2) & 0x3FF);
+        int flen = (int)(mock_get(m, m->r_tx_fctrl, 2) & 0x3FF);
         uint8_t f[128];
         memcpy(f, &m->mem[0x14][0], (size_t)(flen - 2));
         uint16_t fcs = crc16_kermit(f, (size_t)(flen - 2));
@@ -157,7 +157,7 @@ static void deliver_anchor(sim_anchor_t *a, const air_ev_t *e)
     memcpy(&m->mem[0x12][0], e->frame, (size_t)e->len);
     uint64_t ts = ticks40(local_ticks(&a->clk, g_t));
     for (int i = 0; i < 5; i++)
-        m->mem[0][0x64 + i] = (uint8_t)(ts >> (8 * i));
+        m->mem[0][DW3K_SUB(m->r_rx_time) + i] = (uint8_t)(ts >> (8 * i));
     m->mem[0][0x4C] = (uint8_t)e->len;
     m->mem[0][0x4D] = 0;
     /* 診断値（受信電力の計算用、適当な値） */
@@ -232,7 +232,7 @@ int main(int argc, char **argv)
         memcpy(a->pos, apos[i], sizeof a->pos);
         a->clk.offset_s = 0.5 + 3.0 * i + (rand() % 1000) * 1e-3;
         a->clk.ppm = ((rand() % 4001) - 2000) * 0.01;   /* ±20ppm */
-        mock_init(&a->chip);
+        mock_init_qm33(&a->chip);   /* 実機の Stamp UWB は QM33120 */
         a->chip.user = a;
         a->chip.external_air = true;
         a->chip.hook_before_read = hook_read;
@@ -303,7 +303,7 @@ int main(int argc, char **argv)
             if (!a->alive || a->wake > g_t)
                 continue;
             if (!started[i]) {
-                mock_init(&a->chip);
+                mock_init_qm33(&a->chip);   /* 実機の Stamp UWB は QM33120 */
                 a->chip.user = a;
                 a->chip.external_air = true;
                 a->chip.hook_before_read = hook_read;
@@ -332,8 +332,8 @@ int main(int argc, char **argv)
     printf("\n--- %.0f 秒間のシミュレーション結果 ---\n", SIM_END);
     for (int i = 0; i < N_ANCHOR; i++) {
         anchor_stats_t *s = &A[i].core.st;
-        printf("Anchor %d: 送信 %u（遅れ %u、見送り %u）、受信 %u、マスター交代 %u、最終: %s master=%d\n", i,
-               A[i].emitted, s->tx_late, s->tx_skipped, s->rx_ok, s->master_changes,
+        printf("Anchor %d: 送信 %u（完了 %u、遅れ %u、見送り %u、完了せず %u）、受信 %u、マスター交代 %u、最終: %s master=%d\n", i,
+               A[i].emitted, s->tx_ok, s->tx_late, s->tx_skipped, s->tx_nodone, s->rx_ok, s->master_changes,
                A[i].core.is_master ? "MASTER" : "slave", A[i].core.master_id);
     }
     for (int r = 0; r < N_RX; r++)

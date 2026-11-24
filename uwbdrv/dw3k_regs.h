@@ -23,6 +23,20 @@
 #define DW3K_RX_TIME      DW3K_REG(0x00, 0x64)  /* 5B: 受信タイムスタンプ（アンテナ遅延補正済み） */
 #define DW3K_TX_TIME      DW3K_REG(0x00, 0x74)  /* 5B: 送信タイムスタンプ */
 
+/* ---- QM33（DW3720 系、DEV_ID 0xDECA0304 / 0xDECA0314）で場所が違うレジスタ ----------------
+ * Qorvo の DW3_QM33 SDK（dw3720_deca_regs.h / dw3720_deca_vals.h）と照合（2026-11-24）。
+ * 上の DW3K_TX_FCTRL などは DW3000 の場所。ドライバはチップに合わせて d->r（dw3k_regmap_t）を使う */
+#define DW3K_Q_TX_FCTRL   DW3K_REG(0x00, 0x20)
+#define DW3K_Q_DX_TIME    DW3K_REG(0x00, 0x28)
+#define DW3K_Q_RX_TIME    DW3K_REG(0x00, 0x60)
+#define DW3K_Q_TX_TIME    DW3K_REG(0x00, 0x70)
+#define DW3K_Q_TX_ANTD    DW3K_REG(0x00, 0x7C)  /* DW3000 の TX_ANTD（0x01:0x04）は QM33 では TX_POWER */
+#define DW3K_Q_CHAN_CTRL  DW3K_REG(0x01, 0x08)
+#define DW3K_Q_DGC_CFG2   DW3K_REG(0x03, 0x24)
+#define DW3K_Q_DGC_LUT_0  DW3K_REG(0x03, 0x2C)
+#define DW3K_Q_DGC_DBG    DW3K_REG(0x03, 0x54)
+#define DW3K_Q_TX_CTRL_LO DW3K_REG(0x07, 0x18)
+
 /* SYS_CFG のビット */
 #define DW3K_SYS_CFG_DIS_DRXB    (1u << 3)   /* ダブルバッファ無効 */
 #define DW3K_SYS_CFG_PHR_MODE    (1u << 4)
@@ -158,3 +172,18 @@
 #define DW3K_CH9_PLL_CFG      0x0F3Cu
 #define DW3K_CH5_RF_TX_CTRL_2 0x1C071134u
 #define DW3K_CH5_PLL_CFG      0x1F3Cu
+/* QM33 で値が違うもの（SDK の dw3720_deca_vals.h） */
+#define DW3K_Q_CH9_RF_TX_CTRL_2 0x1C020034u
+#define DW3K_Q_CH5_RF_TX_CTRL_2 0x1C081134u
+#define DW3K_Q_TX_CTRL_LO_DEF   0x040E0763u
+#define DW3K_Q_PD_THRESH        0xAF5F584Cu   /* DTUNE3（STS のデータなしモード以外） */
+#define DW3K_Q_DGC_CFG0         0x00000240u   /* OTP にこの値があれば DGC は OTP から読み込む */
+#define DW3K_Q_DGC_CFG1         0x1A491248u
+#define DW3K_Q_DGC_CFG2_VAL     0x2DB248DBu
+/* QM33 の OTP_CFG のビット（DW3000 と位置が違う） */
+#define DW3K_Q_OTP_DGC_SEL      (1u << 7)
+#define DW3K_Q_OTP_DGC_KICK     (1u << 8)
+#define DW3K_Q_OTP_LDO_KICK     (1u << 9)
+#define DW3K_Q_OTP_BIAS_KICK    (1u << 10)
+#define DW3K_Q_OTP_OPS_KICK     (1u << 11)
+#define DW3K_Q_OTP_OPS_SEL_SHIFT 12

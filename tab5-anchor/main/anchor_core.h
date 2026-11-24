@@ -36,6 +36,7 @@ typedef struct {
 
 typedef struct {
     uint32_t tx_ok, tx_late, tx_skipped;
+    uint32_t tx_nodone;                 /* 遅延送信を予約したが、送信完了（TXFRS）が来なかった回数 */
     uint32_t rx_ok, rx_err, rx_other;
     uint32_t rx_anchor[ANCHOR_MAX_IDS];
     float    fp_pwr[ANCHOR_MAX_IDS];    /* 直近の第1到来波の電力 [dBm] */
