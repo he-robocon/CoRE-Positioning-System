@@ -1,27 +1,29 @@
 menu "UWB Anchor"
 
+    # 既定値は Stamp UWB 基板の回路図（2026-11-24）と M5Stack 公式の Tab5 M5-Bus 表から決めた。
+    # 回路図の J1 は M5-Bus と奇数・偶数が入れ替わった番号なので、M5-Bus の番号に直してある
     menu "Stamp UWB の接続（M5-Bus）"
         config ANCHOR_PIN_MOSI
-            int "MOSI"
+            int "MOSI（M5-Bus 7番）"
             default 18
         config ANCHOR_PIN_MISO
-            int "MISO"
+            int "MISO（M5-Bus 9番）"
             default 19
         config ANCHOR_PIN_SCLK
-            int "SCLK"
+            int "SCLK（M5-Bus 11番）"
             default 5
         config ANCHOR_PIN_CS
-            int "CSn（仮）"
-            default 16
-        config ANCHOR_PIN_IRQ
-            int "IRQ（仮）"
-            default 17
-        config ANCHOR_PIN_RST
-            int "RSTn（仮）"
+            int "CSn（M5-Bus 8番）"
             default 45
+        config ANCHOR_PIN_IRQ
+            int "IRQ（M5-Bus 24番。G35 は ESP32-P4 のストラッピングピン）"
+            default 35
+        config ANCHOR_PIN_RST
+            int "RSTn（M5-Bus 20番）"
+            default 4
         config ANCHOR_PIN_WAKEUP
-            int "WAKEUP（仮）。-1 で未接続"
-            default 47
+            int "WAKEUP（M5-Bus 22番）。-1 で未接続"
+            default 48
         config ANCHOR_SPI_SLOW_HZ
             int "初期化中のSPIクロック [Hz]"
             default 2000000

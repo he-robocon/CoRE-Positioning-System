@@ -3,3 +3,8 @@
 # 標準フォントは記号（LV_SYMBOL_*）のフォールバック用に 24 と 28 だけ使う
 CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_28=y
+# LVGL のメモリ確保は C ライブラリの malloc を使う（PSRAM 32MB も使える）。
+# LVGL 内蔵の確保（既定 64KB）では、影（box shadow）の一時バッファが取れずに
+# lv_draw_sw_box_shadow で落ちた（2026-11-24 実機。LVGL 9.2 は確保の失敗を確かめない）。
+# ホストの描画テスト（test/Makefile）は LV_MEM_SIZE=4MB で動かしていたので気づけなかった
+CONFIG_LV_USE_CLIB_MALLOC=y

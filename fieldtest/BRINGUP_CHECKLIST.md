@@ -12,7 +12,7 @@
 - [ ] Tab5 のビルド環境（ESP-IDF v5.4.4。v5.4.2 では画面ありが通らない）で `idf.py set-target esp32p4 && idf.py build` が **画面ありで** 通る
       （部品レジストリから `espressif/m5stack_tab5` を取得できるネットワークで行う）
 - [ ] 実際の配線を確認し、ピンの設定を合わせる
-  - Tab5: `idf.py menuconfig` → UWB Anchor → Stamp UWB の接続（M5-Bus）（既定: MOSI 18 / MISO 19 / SCLK 5 / CS 16 / IRQ 17 / RST 45 / WAKEUP 47）
+  - Tab5: `idf.py menuconfig` → UWB Anchor → Stamp UWB の接続（M5-Bus）（既定: MOSI 18 / MISO 19 / SCLK 5 / CS 45 / IRQ 35 / RST 4 / WAKEUP 48。Stamp UWB 基板の回路図から決めた。`tab5-anchor/README.md` の配線の表）
   - RPi: `uwb-tagd.conf` の `spi_dev` / `pin_irq` / `pin_rst` / `pin_wakeup`（既定: spidev0.0 / 25 / 24 / 23）
 - [ ] テスター、USB-C ケーブル ×4、Anchor を並べる机（最初は 2〜5 m 間隔で机の上でよい）
 

@@ -43,7 +43,7 @@ Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。
 ## 実機の状況（2026-11-24）
 - ハードは完成済み: **Anchor 4台、UWB 付き RPi 1台**（増設の予定なし）。ただし開発環境から実機に触れない時期がある
 - **ドライバ・ファームは実機で未確認**。未確認の値: DEV_ID の model、OTP の有無、受信電力の式（A=121.7）、送信電力、Tab5 の画面の回転（画面ありのビルドは v5.4.4 で通ることを確認済み）、M5-Bus 5V（BSP に有効にする関数がない。`tab5-anchor/README.md`）
-- ピンは仮の値（Tab5: Kconfig、RPi: `uwb-tagd.conf`）。実配線と照合が必要
+- ピン: Tab5 は Stamp UWB 基板の回路図から決めた値（Kconfig。`tab5-anchor/README.md` の配線の表）。RPi は仮の値（`uwb-tagd.conf`）で、実配線と照合が必要
 - 実機がないときは、シミュレータ・疑似無線（`radio = fake`）・モックチップ・ログ再生で確かめる。実機で確かめるべきことは、推測で値を決めずに TODO とチェックリストに残す
 
 ## 書き方の約束
