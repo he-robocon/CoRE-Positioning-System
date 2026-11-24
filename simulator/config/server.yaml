@@ -22,16 +22,16 @@ reference:
 
 # Tagごとの設定（antenna_z は巻尺で測った値）
 tags:
-  - {id: 1,  robot: "赤1", antenna_z: 0.60}
-  - {id: 2,  robot: "赤2", antenna_z: 0.45}
-  - {id: 3,  robot: "赤3", antenna_z: 0.80}
-  - {id: 4,  robot: "赤4", antenna_z: 0.35}
-  - {id: 5,  robot: "赤5", antenna_z: 1.00}
-  - {id: 6,  robot: "青1", antenna_z: 0.60}
-  - {id: 7,  robot: "青2", antenna_z: 0.50}
-  - {id: 8,  robot: "青3", antenna_z: 0.75}
-  - {id: 9,  robot: "青4", antenna_z: 0.40}
-  - {id: 10, robot: "青5", antenna_z: 0.90}
+  - {id: 1,  robot: "RED 1", antenna_z: 0.60}
+  - {id: 2,  robot: "RED 2", antenna_z: 0.45}
+  - {id: 3,  robot: "RED 3", antenna_z: 0.80}
+  - {id: 4,  robot: "RED 4", antenna_z: 0.35}
+  - {id: 5,  robot: "RED 5", antenna_z: 1.00}
+  - {id: 6,  robot: "BLUE 1", antenna_z: 0.60}
+  - {id: 7,  robot: "BLUE 2", antenna_z: 0.50}
+  - {id: 8,  robot: "BLUE 3", antenna_z: 0.75}
+  - {id: 9,  robot: "BLUE 4", antenna_z: 0.40}
+  - {id: 10, robot: "BLUE 5", antenna_z: 0.90}
 
 solver:
   reference_correction: true

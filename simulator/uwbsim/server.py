@@ -144,6 +144,13 @@ class NodeState:
     last_any: tuple | None = None                    # 直前に受信したAnchorパケット (anchor_id, seq, t_rx)
     ekf: TagEKF | None = None
     next_out: float | None = None
+    # 監視用（リアルタイムサーバで使う）
+    reports: int = 0
+    records: int = 0
+    last_server_t: float = 0.0
+    last_udp_seq: int | None = None
+    udp_lost: int = 0
+    nlos_records: int = 0
 
 
 class Server:
@@ -179,7 +186,17 @@ class Server:
                 ns.ekf = TagEKF(self.tag_z[rep.node_id], self.s)
             self.nodes[key] = ns
         ns = self.nodes[key]
+        ns.reports += 1
+        ns.records += len(rep.records)
+        ns.last_server_t = server_t
+        if ns.last_udp_seq is not None:
+            gap = (rep.udp_seq - ns.last_udp_seq - 1) & 0xFFFF
+            if gap < 1000:
+                ns.udp_lost += gap
+        ns.last_udp_seq = rep.udp_seq
         for r in rep.records:
+            if r.rx_pwr - r.fp_pwr > self.s["nlos_db_threshold"]:
+                ns.nlos_records += 1
             try:
                 pkt = P.AnchorPacket.decode(r.payload)
             except Exception:
@@ -198,6 +215,10 @@ class Server:
         self.counters["uniq_anchor_pkts"] += 1
         st = self.anchor_status.setdefault(pkt.anchor_id, dict(count=0, sync_lost=0, cfg_mismatch=0))
         st["count"] += 1
+        st["last_t"] = server_t
+        st["flags"] = pkt.flags
+        st["cfg_ver"] = pkt.cfg_ver
+        st["n_rx"] = len(pkt.rx)
         st["sync_lost"] += bool(pkt.flags & P.AnchorPacket.FLAG_SYNC_LOST)
         st["cfg_mismatch"] += pkt.cfg_ver != self.cfg["cfg_ver"]
         self.twr.add(pkt, server_t)

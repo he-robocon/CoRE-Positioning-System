@@ -25,9 +25,12 @@ from . import protocol as P
 
 
 class AnchorTWR:
-    def __init__(self, max_interval_s=0.2):
+    def __init__(self, max_interval_s=0.2, max_samples=20000, recent_n=200):
         self.hist = defaultdict(lambda: deque(maxlen=64))   # anchor_id -> (server_t, pkt)
-        self.samples = defaultdict(list)                    # (min_id, max_id) -> [距離 m]
+        self.samples = defaultdict(lambda: deque(maxlen=max_samples))   # (min_id, max_id) -> 距離 [m]
+        self.recent = defaultdict(lambda: deque(maxlen=recent_n))       # 直近の距離（移動の検知用）
+        self.baseline = {}                                  # (i, j) -> 基準の距離 [m]
+        self.recent_n = recent_n
         self.max_ticks = max_interval_s * P.TICK_HZ
 
     def _find(self, aid, seq, near_t):
@@ -71,7 +74,9 @@ class AnchorTWR:
             tof = (round1 * round2 - reply1 * reply2) / (round1 + round2 + reply1 + reply2)
             d = tof * P.TICK_S * P.C
             if 0 < d < 50:
-                self.samples[(min(i, j), max(i, j))].append(d)
+                k = (min(i, j), max(i, j))
+                self.samples[k].append(d)
+                self.recent[k].append(d)
 
     def pair_distances(self, min_samples=50):
         """ペアごとの距離（外れ値に強い中央値）と標準偏差。"""
@@ -81,6 +86,25 @@ class AnchorTWR:
                 v = np.array(v)
                 out[k] = (float(np.median(v)), float(np.std(v)), len(v))
         return out
+
+
+    def move_check(self, threshold_m=0.05):
+        """Anchor が動いていないかを調べる。
+        ペアごとに、最初に十分なデータが集まった時点の距離（中央値）を基準にして、
+        直近 recent_n 回の中央値との差が threshold_m を超えたら moved=True。"""
+        out = {}
+        for k, r in self.recent.items():
+            if len(r) < self.recent_n:
+                continue
+            cur = float(np.median(r))
+            if k not in self.baseline:
+                self.baseline[k] = cur
+            d = cur - self.baseline[k]
+            out[k] = dict(baseline=self.baseline[k], current=cur, delta=d, moved=abs(d) > threshold_m)
+        return out
+
+    def reset_baseline(self):
+        self.baseline.clear()
 
 
 def solve_anchor_positions(anchors: dict, dists: dict, prior_pos_sigma=0.15, prior_delay_sigma=0.05,
