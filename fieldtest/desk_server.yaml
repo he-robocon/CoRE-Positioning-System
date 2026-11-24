@@ -5,6 +5,8 @@
 
 cfg_ver: 1
 
+field: [2.0, 1.3]          # ダッシュボードの図の大きさ [m]（Anchor の長方形に合わせる。既定は 12 x 8 のフィールド）
+
 timing:
   superframe_s: 0.050      # 20Hz
   slot_s: 0.004

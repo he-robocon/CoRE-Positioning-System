@@ -113,7 +113,7 @@ footer .right { margin-left: auto; }
   <main>
     <div class="left">
     <section class="panel" id="fieldPanel">
-      <h2>FIELD <small>LIVE MAP  12 x 8 m</small><span class="right" id="solver"></span></h2>
+      <h2>FIELD <small id="mapSize">LIVE MAP  12 x 8 m</small><span class="right" id="solver"></span></h2>
       <canvas id="field"></canvas>
       <div class="legend">
         <span><i style="background:var(--team-red)"></i>RED TAG</span>
@@ -168,7 +168,10 @@ function drawField() {
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  const FW = 12, FH = 8, M = 1.1;
+  // 図の大きさは設定の field（既定 12 x 8 m）。机の上の試験などで小さくしたときは、目盛りも細かくする
+  const FW = state && state.field ? state.field[0] : 12, FH = state && state.field ? state.field[1] : 8;
+  const M = Math.max(FW, FH) * 0.09, coreField = FW === 12 && FH === 8;
+  const step = Math.max(FW, FH) >= 6 ? 1 : 0.25;
   const s = Math.min(w / (FW + 2 * M), h / (FH + 2 * M));
   const ox = (w - FW * s) / 2, oy = (h + FH * s) / 2;
   const P = (x, y) => [ox + x * s, oy - y * s];
@@ -178,8 +181,9 @@ function drawField() {
     g.beginPath(); pts.forEach(([x, y], i) => { const [px, py] = P(x, y); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke(); g.restore();
   };
   // grid
-  for (let x = 1; x < FW; x++) line([[x, 0], [x, FH]], "#1E2946", 1);
-  for (let y = 1; y < FH; y++) line([[0, y], [FW, y]], "#1E2946", 1);
+  for (let x = step; x < FW - 1e-9; x += step) line([[x, 0], [x, FH]], "#1E2946", 1);
+  for (let y = step; y < FH - 1e-9; y += step) line([[0, y], [FW, y]], "#1E2946", 1);
+  if (coreField) {
   // zones (red left, blue right; point symmetric)
   const z1 = [[0, 8], [2.5, 8], [2.5, 6.8], [1.25, 6.8], [1.25, 4.4], [0, 4.4], [0, 8]];
   const z2 = [[0, 2.4], [1.6, 2.4], [1.6, 0], [0, 0], [0, 2.4]];
@@ -188,9 +192,11 @@ function drawField() {
   // structures
   line([[5.16, 3.2], [6.93, 4.86]], C.amber, .45 * s, .18); line([[5.16, 3.2], [6.93, 4.86]], C.amber, 3, 1, 10);
   line([[1.8, .2], [1.8, 1.2]], C.field, 4, .7); line([[10.2, 6.8], [10.2, 7.8]], C.field, 4, .7);
+  }
   // border
   line([[0, 0], [FW, 0], [FW, FH], [0, FH], [0, 0]], C.field, 2.5, 1, 24);
   if (!state) return;
+  $("mapSize").textContent = `LIVE MAP  ${FW} x ${FH} m`;
 
   // anchors
   g.font = "600 15px Montserrat";

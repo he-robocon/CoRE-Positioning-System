@@ -14,6 +14,9 @@ RPi を決めた通り道（折れ線）の上で動かし、ダッシュボー�
 
 使い方:
   python3 evaluate_path.py LOG --path path.yaml [--markers LOG.markers.jsonl] [--config server.yaml]
+                           [--bias server/logs/bias.json]   # 測位サーバが保存した基準点補正の値で「補正あり」も出す
+
+GO と STOP の間は、線に沿って行ったり来たりしてよい（一番近い線分からの距離で測る）。
 """
 from __future__ import annotations
 
@@ -78,7 +81,7 @@ def passes(m: dict) -> bool:
             and m["avail"] >= AVAIL_MIN and m["gap"] <= GAP_MAX_S)
 
 
-def run(cfg, spec, log, markers):
+def run(cfg, spec, log, markers, bias_state=None):
     tag_id = int(spec["tag_id"])
     move_label = str(spec.get("move_label", "GO")).upper()
     settle = float(spec.get("settle_s", 0.5))
@@ -90,6 +93,14 @@ def run(cfg, spec, log, markers):
 
     # 基準点（REF 区間があれば）: その間の報告を基準点として流してバイアスを求める
     bias = {}
+    if bias_state is not None and not ref:
+        # 測位サーバが保存した補正値（server/logs/bias.json）。保存したときの座標と設定が違えば使わない
+        s0 = F.Server(cfg)
+        note = s0.load_bias(bias_state)
+        if note:
+            print(f"bias file not used: {note}")
+        else:
+            bias = {k: list(v) for k, v in s0.bias.items()}
     if ref:
         cfg = copy.deepcopy(cfg)
         cfg["reference"] = dict(id=cfg["reference"]["id"], pos=[float(v) for v in ref["pos"]])
@@ -130,12 +141,17 @@ def main(argv=None):
     ap.add_argument("--markers")
     ap.add_argument("--config", default=F.DEFAULT_CFG)
     ap.add_argument("--json", help="結果を JSON でも保存する")
+    ap.add_argument("--bias", help="測位サーバが保存した基準点補正の値（server/logs/bias.json）")
     args = ap.parse_args(argv)
     cfg = F.load_yaml(args.config)
     spec = F.load_yaml(args.path)
     log = F.P.read_log(args.log)
     markers = F.read_markers(args.markers or F.default_marker_path(args.log))
-    runs, results, bias = run(cfg, spec, log, markers)
+    bias_state = None
+    if args.bias:
+        with open(args.bias, encoding="utf-8") as f:
+            bias_state = json.load(f)
+    runs, results, bias = run(cfg, spec, log, markers, bias_state)
     if not runs:
         print("no moving runs found (marker label %s)" % spec.get("move_label", "GO"))
         return 2

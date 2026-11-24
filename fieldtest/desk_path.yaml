@@ -1,0 +1,9 @@
+# 机の上の移動試験（2026-11-24）の通り道。Anchor 2.0 x 1.3 m の長方形の中央を横切る直線
+# （fieldtest/desk_server.yaml と組で使う。評価は evaluate_path.py --path fieldtest/desk_path.yaml）
+tag_id: 1
+antenna_z: 0.0
+move_label: GO
+settle_s: 0.5
+path:
+  - [0.40, 0.65]
+  - [1.60, 0.65]
