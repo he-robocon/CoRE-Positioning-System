@@ -14,6 +14,9 @@ ok tab5-anchor
 echo "== simulator (60 s run)"; (cd simulator && python3 run_sim.py >/tmp/t_sim.log 2>&1) || { tail -40 /tmp/t_sim.log; exit 1; }
 ok simulator
 
+echo "== simulator EKF init"; python3 simulator/test_ekf_init.py >/tmp/t_ekf.log 2>&1 || { tail -40 /tmp/t_ekf.log; exit 1; }
+ok "EKF init"
+
 echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.log 2>&1 || { tail -40 /tmp/t_srv.log; exit 1; }
 ok server
 

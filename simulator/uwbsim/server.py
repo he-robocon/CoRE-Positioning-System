@@ -42,9 +42,19 @@ class TagEKF:
     → ペアの2回の受信の間にロボットが動いた分も補正される。
     """
 
-    def __init__(self, z, cfg):
+    def __init__(self, z, cfg, anchors=None):
         self.z = z
         self.cfg = cfg
+        # 位置として受け入れる範囲: Anchor の中心から「Anchor までの最大距離 × 2 + 1m」以内。
+        # 測定がどの点にも合わない（NLOS などで一定のずれがある）と、最小二乗は無限遠へ逃げる
+        # （遠くでは時刻差が方向の情報しか持たないので、残差は小さく見える）。それを受け入れない
+        if anchors:
+            pts = np.array([np.asarray(v, float)[:2] for v in anchors.values()])
+            self.center = pts.mean(axis=0)
+            self.max_dist = 2.0 * float(np.max(np.linalg.norm(pts - self.center, axis=1))) + 1.0
+        else:
+            self.center = np.array([6.0, 4.0])
+            self.max_dist = 1e3
         self.x = None
         self.P = None
         self.t = None
@@ -100,6 +110,12 @@ class TagEKF:
         K = self.P @ H / S
         self.x = self.x + K * y
         self.P = (np.eye(4) - np.outer(K, H)) @ self.P
+        if not np.all(np.isfinite(self.x)) or np.linalg.norm(self.x[:2] - self.center) > self.max_dist:
+            # 範囲の外へ流れた: 初期化からやり直す
+            self.x = None
+            self.init_buf = []
+            self.rejects = 0
+            return "reject"
         self.rejects = 0
         self.n_upd += 1
         return "ok"
@@ -111,7 +127,7 @@ class TagEKF:
         self.init_buf = buf
         if len(buf) < 4:
             return
-        p = np.array([6.0, 4.0])
+        p = self.center.copy()   # Anchor の中心から始める（以前はフィールド中央 (6, 4) に固定）
         for _ in range(15):
             Hs, ys = [], []
             for _, Ai, Aj, meas, _s in buf:
@@ -127,6 +143,8 @@ class TagEKF:
         res = ys - Hs @ dp
         if np.sqrt(np.mean(res ** 2)) > 0.5 or not np.all(np.isfinite(p)):
             return
+        if np.linalg.norm(p - self.center) > self.max_dist:
+            return   # 測定がどの点にも合わず、遠くへ逃げた答え
         self.x = np.array([p[0], p[1], 0.0, 0.0])
         self.P = np.diag([0.3, 0.3, 4.0, 4.0])
         self.t = t_last
@@ -183,7 +201,7 @@ class Server:
         if key not in self.nodes:
             ns = NodeState(rep.node_type, rep.node_id)
             if rep.node_type == P.NODE_TAG and rep.node_id in self.tag_z:
-                ns.ekf = TagEKF(self.tag_z[rep.node_id], self.s)
+                ns.ekf = TagEKF(self.tag_z[rep.node_id], self.s, self.anc)
             self.nodes[key] = ns
         ns = self.nodes[key]
         ns.reports += 1

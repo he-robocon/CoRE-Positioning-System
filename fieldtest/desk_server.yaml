@@ -1,0 +1,45 @@
+# 机の上での試験（2026-11-24）: Anchor 4台を 2.0 x 1.3 m の四隅、Tag（RPi）も同じ高さに置く
+# （最初は 1m 四方で試したが、アンテナの位置の数 cm の差と遮りが効きすぎたので広げた）
+# 測位サーバの設定（サーバが「知っている」値）
+# シミュレータはこの値を「公称値」として読み、scenario.yaml の誤差を加えたものを真値として使う。
+
+cfg_ver: 1
+
+timing:
+  superframe_s: 0.050      # 20Hz
+  slot_s: 0.004
+
+# Anchorの座標 [m]（測量値）。原点はフィールド左下（赤サイド側）、x=長辺方向、y=短辺方向
+anchors:
+  - {id: 0, pos: [0.00, 0.00, 0.00]}
+  - {id: 1, pos: [2.00, 0.00, 0.00]}
+  - {id: 2, pos: [2.00, 1.30, 0.00]}
+  - {id: 3, pos: [0.00, 1.30, 0.00]}
+
+reference:                 # 基準点の RPi は無い（補正は solver で切る）。位置は形式上の値
+  id: 100
+  pos: [-0.50, 0.65, 0.00]
+
+# Tagごとの設定（antenna_z は巻尺で測った値）
+tags:
+  - {id: 1, robot: "RED 1", antenna_z: 0.00}
+
+solver:
+  reference_correction: false   # 基準点が無いので切る
+  bias_ema: 0.02             # 基準点バイアスの平滑化係数（20Hz×6ペアで更新、時定数 約1秒）
+  bias_min_samples: 20       # これ未満のペアは補正しない
+  alpha_ema: 0.3             # クロック比の平滑化係数
+  meas_sigma_m: 0.08         # TDoA 1本あたりの雑音（距離換算）
+  nlos_db_threshold: 6.0     # fp_pwr と rx_pwr の差がこれ以上ならNLOSの疑い
+  nlos_sigma_scale: 4.0      # NLOSの疑いがある測定の雑音を何倍にするか
+  gate_chi2: 9.0             # NIS（1自由度）のゲート。これを超えたら棄却
+  accel_sigma: 4.0           # EKFのプロセス雑音（加速度 [m/s^2]）
+  output_hz: 5.0
+  reinit_after_rejects: 25
+
+# Anchor間DS-TWRによる座標の校正（run_sim.py --calibrate）
+calibration:
+  min_samples: 50            # ペアごとに必要なDS-TWRの回数
+  prior_pos_sigma_m: 0.15    # 測量値の不確かさ（巻尺・目測レベル）
+  prior_delay_sigma_m: 0.05  # Anchorのアンテナ遅延の校正残差
+  move_alert_m: 0.5           # 机の上の試験: 人の手などで遮られると距離が数十 cm 変わるので、警報の閾値を上げる（本番は 0.05）
