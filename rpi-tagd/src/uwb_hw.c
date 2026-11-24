@@ -179,7 +179,9 @@ int uwb_hw_precheck(const cfg_t *cfg, FILE *err)
         if (u == 1) {
             fprintf(err, "config: %s = %d: GPIO%d はすでに '%s' が使っています", P[i].name, P[i].pin, P[i].pin,
                     who[0] ? who : "?");
-            if (strstr(who, "spi") || strstr(who, "CS"))
+            if (!strncmp(who, "uwb-", 4))
+                fprintf(err, "（uwb-tagd か uwb-probe がもう動いている。止めてから起動する: pkill -x uwb-tagd）");
+            else if (strstr(who, "spi") || strstr(who, "CS"))
                 fprintf(err, "（SPI のチップセレクトに取られている。/boot/firmware/config.txt に "
                              "dtoverlay=spi0-1cs を書いて再起動）");
             fputc('\n', err);

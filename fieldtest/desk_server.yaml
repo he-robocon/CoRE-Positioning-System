@@ -16,16 +16,19 @@ anchors:
   - {id: 2, pos: [2.00, 1.30, 0.00]}
   - {id: 3, pos: [0.00, 1.30, 0.00]}
 
-reference:                 # 基準点の RPi は無い（補正は solver で切る）。位置は形式上の値
+# 基準点: RPi 1台を、まずここに置いて基準点（node_type = ref, node_id = 100）として動かし、
+# 補正値を学習させてから Tag に戻す（fieldtest/PROCEDURE.md の「RPi 1台で基準点補正」）。
+# 置く場所を変えたらここも直す（補正値の保存ファイルは位置が違うと読み込まれない）
+reference:
   id: 100
-  pos: [-0.50, 0.65, 0.00]
+  pos: [0.90, 0.65, 0.00]
 
 # Tagごとの設定（antenna_z は巻尺で測った値）
 tags:
   - {id: 1, robot: "RED 1", antenna_z: 0.00}
 
 solver:
-  reference_correction: false   # 基準点が無いので切る
+  reference_correction: true
   bias_ema: 0.02             # 基準点バイアスの平滑化係数（20Hz×6ペアで更新、時定数 約1秒）
   bias_min_samples: 20       # これ未満のペアは補正しない
   alpha_ema: 0.3             # クロック比の平滑化係数

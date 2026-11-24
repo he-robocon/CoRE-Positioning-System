@@ -35,6 +35,13 @@ python3 live_server.py --config my_server.yaml --log-dir /data/uwb  # 設定と�
 | `GET /api/state` | いまの状態（JSON）。Tag の位置・Anchor の状態など。自動審判などから取得できる |
 | `GET /events` | 同じ内容を 5Hz で流す（Server-Sent Events） |
 | `POST /api/reset_baseline` | Anchor 移動検知の基準を取り直す（Anchor を置き直したあとに使う） |
+| `POST /api/reset_bias` | 基準点補正の値を消す（Anchor か基準点を置き直したあとに使う） |
+
+## 基準点補正の値の保存
+基準点の RPi から学習したペアごとのバイアスを、`--bias-file`（既定 `logs/bias.json`）に 5 秒ごとに保存し、
+起動時に読み込みます。基準点の RPi が止まっても、サーバを起動し直しても、学習した値で補正を続けます
+（ヘッダの表示は `REF OFFLINE · BIAS n SAVED`）。保存したときの Anchor 座標・基準点の位置が設定と 1mm でも
+違えば読み込みません。RPi 1台を「基準点 → Tag」と順番に使う手順は `../fieldtest/PROCEDURE.md` の E2。
 
 ## Anchor の移動検知
 Anchor パケットから Anchor 同士の DS-TWR 距離を常に計算し、ペアごとに「起動後に最初の 200 回の中央値」を基準にします。
@@ -44,6 +51,7 @@ Anchor パケットから Anchor 同士の DS-TWR 距離を常に計算し、ペ
 ## テスト
 ```bash
 python3 test_live.py ../simulator/out/raw.log    # 先に simulator/run_sim.py でログを作っておく
+python3 test_bias.py ../simulator/out/raw.log    # 基準点補正の値の保存・読み込み・消去
 ```
 シミュレータのログを流し込み、Anchor 6台・Tag 10台・基準点の状態、出力レート、移動検知（8cm ずらす → 警告、基準の取り直し → 解除）を確認します。
 

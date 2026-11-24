@@ -68,6 +68,33 @@ sudo systemctl start uwb-tagd
 > 時間がなければ E を省略して G に進んでもよい（基準点補正がアンテナ遅延のずれも吸収する）。
 > その場合は G の「補正なし」の結果が悪く出る。
 
+## E2. RPi 1台で基準点補正を使う（基準点用の RPi が無いとき）
+基準点補正は、位置の分かっている RPi（基準点）が測ったペアごとのずれ b_ij を、Tag の測定から引く。
+本番では基準点用の RPi をフィールドの外に置きっぱなしにするが、RPi が 1台しかないときは
+**「基準点として置いて学習 → Tag に戻す」** の順番で使える。学習した値はサーバが
+`server/logs/bias.json` に保存し、サーバを起動し直しても読み込む。
+
+1. `server.yaml` の `reference.pos` に、RPi を基準点として置く場所（アンテナの x, y, z）を書き、
+   `solver.reference_correction: true` にしてサーバを起動する。
+2. RPi をその場所に置き、基準点として動かす（`ref.conf` は Tag の設定の `node_type = ref`・`node_id = 100` だけを変えたもの）:
+   ```bash
+   ssh core@<RPi> 'pkill -x uwb-tagd; sleep 1; cd ~/uwb-tagd-dev && nohup setsid ./uwb-tagd -c ref.conf > tagd.log 2>&1 < /dev/null &'
+   ```
+3. ダッシュボードの基準点の表示が `REF ONLINE · LEARNING` → `REF ONLINE · BIAS 4`（Anchor 4台なら 4 ペア）
+   になるまで待つ（数秒〜10 秒）。そのあと **30 秒以上** そのままにして、値を落ち着かせる。
+   Anchor と RPi の間に人が入らないようにする。
+4. RPi を Tag に戻して、測りたい場所へ動かす:
+   ```bash
+   ssh core@<RPi> 'pkill -x uwb-tagd; sleep 1; cd ~/uwb-tagd-dev && nohup setsid ./uwb-tagd -c rpi.conf > tagd.log 2>&1 < /dev/null &'
+   ```
+   表示は `REF OFFLINE · BIAS 4 SAVED` になり、学習した値で補正を続ける。
+5. Anchor か基準点の場所を変えたら、補正値を消して 1. からやり直す:
+   `curl -X POST http://localhost:8080/api/reset_bias`（`server.yaml` の座標を変えれば、古い保存ファイルは読み込まれない）
+
+- 補正値の中身は `GET /api/state` の `reference.bias`（ペア i→j ごとの値 m [m] とサンプル数 n）で見られる。
+- 基準点の場所での反射（マルチパス）も一緒に覚えてしまうので、基準点は周りが開けた場所に置く。
+- 補正を切って比べたいときは `solver.reference_correction: false` にして起動し直す（保存した値は消えない）。
+
 ## F. Anchor 座標の確認（任意・5分）
 E のログで `python3 simulator/run_sim.py --calibrate <log>` を実行すると、DS-TWR から推定した座標が出る。
 実測値との差が 3 cm を超える Anchor があれば、測り直す。

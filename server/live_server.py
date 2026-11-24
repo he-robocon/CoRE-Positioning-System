@@ -9,11 +9,16 @@ Tag・基準点（uwb-tagd）からの UDP 報告を受け取り、その場で�
   python3 live_server.py --replay ../simulator/out/raw.log # 保存したログを実時間で再生（実機なしの確認用）
   python3 live_server.py --replay raw.log --speed 2 --loop
 
+基準点補正の値（基準点の RPi から学習するペアごとのバイアス）は、--bias-file（既定 logs/bias.json）に
+5 秒ごとに保存し、起動時に読み込む。基準点の RPi が止まっても、サーバを起動し直しても、学習した値で
+補正を続ける。保存したときの Anchor 座標・基準点の位置が設定と違えば読み込まない。
+
 API:
   GET  /             ダッシュボード
   GET  /api/state    いまの状態（JSON）。ほかのツール（自動審判など）からも使える
   GET  /events       状態を 5Hz で流す（Server-Sent Events）
   POST /api/reset_baseline   Anchor 移動検知の基準を取り直す
+  POST /api/reset_bias       基準点補正の値（ペアごとのバイアス）を消す。Anchor か基準点を置き直したあとに使う
   POST /api/marker   {"label": "P1"}  試験の区切り（マーカー）を記録する。ログと同じ時刻で
                      <ログ名>.markers.jsonl に保存し、fieldtest/evaluate_points.py が区間分けに使う
 """
@@ -52,7 +57,7 @@ def team_of(name: str) -> str:
 
 
 class Live:
-    def __init__(self, cfg: dict, log_dir: str | None, mode: str):
+    def __init__(self, cfg: dict, log_dir: str | None, mode: str, bias_file: str | None = None):
         self.cfg = cfg
         self.mode = mode
         self.lock = threading.Lock()
@@ -74,6 +79,24 @@ class Live:
             self.marker_file = open(os.path.join(log_dir, self.log_name + ".markers.jsonl"), "a", encoding="utf-8")
         cal = cfg.get("calibration", {})
         self.move_thr = cal.get("move_alert_m", 0.05)
+        # 基準点補正の値の保存先
+        self.bias_file = bias_file
+        self.bias_saved_at = None        # 最後に保存（または読み込み）した時刻の文字列
+        self.bias_note = None            # 読み込まなかった理由など
+        self._bias_saved_n = None
+        if bias_file and os.path.exists(bias_file):
+            try:
+                with open(bias_file, encoding="utf-8") as f:
+                    state = json.load(f)
+                self.bias_note = self.srv.load_bias(state)
+                if self.bias_note is None:
+                    self.bias_saved_at = state.get("saved_at", "?")
+                    self._bias_saved_n = self._bias_counts()
+            except (OSError, ValueError, TypeError, KeyError) as e:
+                self.bias_note = f"cannot read {bias_file}: {e}"
+            msg = (f"基準点補正の値を読み込みました: {bias_file}（{len(self.srv.bias)} ペア、{self.bias_saved_at}）"
+                   if self.bias_note is None else f"基準点補正の値を読み込みません: {self.bias_note}")
+            print(msg, flush=True)
 
     def now(self) -> float:
         return time.monotonic() - self.t0
@@ -196,7 +219,10 @@ class Live:
                 anchors=anchors, tags=tags, nodes=nodes, pairs=pairs,
                 reference=dict(id=ref_cfg["id"], pos=ref_cfg["pos"][:2],
                                online=bool(ref_ns and now - ref_ns.last_server_t < 1.0),
-                               bias_pairs=sum(1 for b in s.bias.values() if b[1] >= self.srv.s["bias_min_samples"])),
+                               correction=bool(s.ref_corr),
+                               bias_pairs=sum(1 for b in s.bias.values() if b[1] >= self.srv.s["bias_min_samples"]),
+                               bias=[dict(i=k[0], j=k[1], m=round(b[0], 4), n=b[1]) for k, b in sorted(s.bias.items())],
+                               saved_at=self.bias_saved_at, note=self.bias_note),
                 traffic=dict(pps=round(rate(tot["packets"], ref["packets"]), 1),
                              kbps=round(rate(tot["bytes"], ref["bytes"]) / 1000, 1)),
                 solver=dict(ok_hz=round(rate(tot["ok"], ref["ok"]), 1),
@@ -218,6 +244,39 @@ class Live:
     def reset_baseline(self):
         with self.lock:
             self.srv.twr.reset_baseline()
+
+    # ---- 基準点補正の値 ----
+    def _bias_counts(self):
+        return tuple(sorted((k, b[1]) for k, b in self.srv.bias.items()))
+
+    def save_bias(self) -> bool:
+        """補正値が変わっていればファイルに保存する（書きかけのファイルを残さないよう、一時ファイル → 名前の変更）"""
+        if not self.bias_file:
+            return False
+        with self.lock:
+            n = self._bias_counts()
+            if not n or n == self._bias_saved_n:
+                return False
+            state = self.srv.bias_state()
+            state["saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        d = os.path.dirname(os.path.abspath(self.bias_file))
+        os.makedirs(d, exist_ok=True)
+        tmp = self.bias_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1)
+        os.replace(tmp, self.bias_file)
+        self._bias_saved_n = n
+        self.bias_saved_at = state["saved_at"]
+        return True
+
+    def reset_bias(self):
+        with self.lock:
+            self.srv.reset_bias()
+            self._bias_saved_n = None
+            self.bias_saved_at = None
+            self.bias_note = None
+        if self.bias_file and os.path.exists(self.bias_file):
+            os.remove(self.bias_file)
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +354,9 @@ def make_handler(live: Live):
             if self.path == "/api/reset_baseline":
                 live.reset_baseline()
                 return self._send(200, b'{"ok":true}', "application/json")
+            if self.path == "/api/reset_bias":
+                live.reset_bias()
+                return self._send(200, b'{"ok":true}', "application/json")
             if self.path == "/api/marker":
                 n = int(self.headers.get("Content-Length") or 0)
                 try:
@@ -319,19 +381,32 @@ def main():
     ap.add_argument("--replay", help="UDP の代わりに、保存したログを実時間で再生する")
     ap.add_argument("--speed", type=float, default=1.0)
     ap.add_argument("--loop", action="store_true")
+    ap.add_argument("--bias-file", default=None,
+                    help="基準点補正の値の保存先（既定: <log-dir>/bias.json、空文字で保存しない。再生のときは使わない）")
     args = ap.parse_args()
 
     with open(args.config, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     mode = f"REPLAY x{args.speed:g}" if args.replay else "LIVE"
-    live = Live(cfg, None if args.replay or not args.log_dir else args.log_dir, mode)
+    bias_file = args.bias_file
+    if bias_file is None:
+        bias_file = os.path.join(args.log_dir, "bias.json") if args.log_dir else ""
+    live = Live(cfg, None if args.replay or not args.log_dir else args.log_dir, mode,
+                bias_file=None if args.replay or not bias_file else bias_file)
     if args.replay:
         threading.Thread(target=replay_loop, args=(live, args.replay, args.speed, args.loop), daemon=True).start()
     else:
         threading.Thread(target=udp_loop, args=(live, args.udp_host, args.udp_port), daemon=True).start()
     def sampler():
+        k = 0
         while True:
             live.sample()
+            k += 1
+            if k % 25 == 0:          # 5 秒ごとに、補正値が変わっていれば保存する
+                try:
+                    live.save_bias()
+                except OSError as e:
+                    print(f"基準点補正の値を保存できません: {e}", flush=True)
             time.sleep(0.2)
 
     threading.Thread(target=sampler, daemon=True).start()

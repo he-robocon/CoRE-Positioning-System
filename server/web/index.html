@@ -242,7 +242,15 @@ function render() {
   chip($("cAnchors"), `ANCHORS ${aSeen}/${aTot}`, anyMoved ? "err" : aSeen === 0 ? "err" : aSeen < aTot ? "warn" : "ok");
   const tTrack = st.tags.filter((t) => t.status === "TRACKING").length, tSeen = st.tags.filter((t) => t.status !== "NO DATA").length;
   chip($("cTags"), `TAGS ${tTrack}/${tSeen}`, tSeen === 0 ? "" : tTrack === tSeen ? "ok" : "warn");
-  chip($("cRef"), st.reference.online ? "REF ONLINE" : "REF OFFLINE", st.reference.online ? "ok" : "warn");
+  { // 基準点: オンラインか、補正値（ペアごとのバイアス）がいくつあるか、保存した値で補正しているか
+    const r = st.reference, nb = r.bias_pairs || 0;
+    let txt, cls;
+    if (r.correction === false) { txt = r.online ? "REF ONLINE · CORR OFF" : "REF OFFLINE · CORR OFF"; cls = "warn"; }
+    else if (r.online) { txt = nb ? `REF ONLINE · BIAS ${nb}` : "REF ONLINE · LEARNING"; cls = "ok"; }
+    else if (nb) { txt = `REF OFFLINE · BIAS ${nb} SAVED`; cls = "ok"; }
+    else { txt = "REF OFFLINE · NO BIAS"; cls = "warn"; }
+    chip($("cRef"), txt, cls);
+  }
   const rec = $("cRec"); rec.style.display = st.log ? "flex" : "none";
   const glowCol = anyMoved || aSeen === 0 ? C.redL : aSeen < aTot ? C.amber : C.green;
   $("glow").style.background = glowCol; $("glow").style.boxShadow = `0 0 18px ${glowCol}`;

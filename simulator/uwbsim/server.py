@@ -189,6 +189,30 @@ class Server:
         self.counters = dict(reports=0, records=0, bad=0, tdoa=0, tdoa_ref=0, ok=0, reject=0, init=0, nlos_flag=0,
                              dup_anchor_pkts=0, uniq_anchor_pkts=0)
 
+    # ---- 基準点補正の値（保存・読み込み）------------------------------------
+    def bias_state(self) -> dict:
+        """学習したペアごとのバイアスを、保存できる形で返す。前提にした Anchor 座標・基準点の位置も入れる"""
+        return dict(
+            anchors={str(k): [float(x) for x in v] for k, v in self.anc.items()},
+            ref_pos=[float(x) for x in self.ref_pos],
+            pairs=[[int(i), int(j), float(b[0]), int(b[1])] for (i, j), b in sorted(self.bias.items())],
+        )
+
+    def load_bias(self, state: dict, tol_m: float = 0.001) -> str | None:
+        """bias_state() で保存した値を読み込む。Anchor 座標か基準点の位置が今の設定と違えば読み込まず、
+        理由を返す（置き直したあとの古い補正値を使わないため）。読み込めたら None"""
+        anchors = {int(k): np.array(v, float) for k, v in state.get("anchors", {}).items()}
+        # NaN でも「違う」になるよう、<= の否定で比べる
+        if set(anchors) != set(self.anc) or any(not np.linalg.norm(anchors[k] - self.anc[k]) <= tol_m for k in anchors):
+            return "anchors differ from the config"
+        if not np.linalg.norm(np.array(state.get("ref_pos", [np.nan] * 3), float) - self.ref_pos) <= tol_m:
+            return "reference position differs from the config"
+        self.bias = {(int(i), int(j)): [float(v), int(n)] for i, j, v, n in state.get("pairs", [])}
+        return None
+
+    def reset_bias(self):
+        self.bias = {}
+
     # ---- 入力 -------------------------------------------------------------
     def feed(self, server_t: float, data: bytes):
         try:
