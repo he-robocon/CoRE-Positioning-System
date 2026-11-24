@@ -85,6 +85,13 @@ td { text-align: right; padding: 5px 6px; border-top: 1px solid var(--border); }
 th:first-child, td:first-child { text-align: left; }
 footer { display: flex; align-items: center; gap: 28px; padding: 0 28px; font-size: 13px; color: var(--muted); letter-spacing: .08em; font-variant-numeric: tabular-nums; }
 footer .right { margin-left: auto; }
+.mark { display: flex; align-items: center; gap: 8px; }
+.mark input { width: 120px; height: 30px; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+              color: var(--text); font: 600 13px Montserrat; letter-spacing: .08em; padding: 0 10px; text-transform: uppercase; }
+.mark button { height: 30px; padding: 0 14px; border-radius: 8px; border: 0; background: var(--orange); color: #1A1200;
+               font: 700 12px Montserrat; letter-spacing: .12em; cursor: pointer; }
+#fMarks { color: var(--orange); }
+.mark button.ghost { background: transparent; color: var(--orange); border: 1px solid var(--orange); }
 .empty { color: var(--dim); font-weight: 600; letter-spacing: .1em; padding: 8px 2px; font-size: 14px; }
 #offline { position: fixed; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.7); font-size: 28px; font-weight: 700; letter-spacing: .12em; }
 </style>
@@ -134,7 +141,10 @@ footer .right { margin-left: auto; }
     </div>
   </main>
   <footer>
-    <span id="fLog"></span><span id="fTraffic"></span><span id="fPairs"></span><span class="right" id="fClock"></span>
+    <span id="fLog"></span><span id="fTraffic"></span><span id="fPairs"></span>
+    <form class="mark" id="markForm"><input id="markLabel" placeholder="P1" maxlength="16"><button type="submit">MARK</button><button type="button" id="moveBtn" class="ghost">MOVE</button></form>
+    <span id="fMarks"></span>
+    <span class="right" id="fClock"></span>
   </footer>
 </div>
 <div id="offline">CONNECTION LOST</div>
@@ -280,6 +290,8 @@ function render() {
   const moved = st.pairs.filter((p) => p.moved).length;
   $("fPairs").textContent = st.pairs.length ? `ANCHOR PAIRS ${st.pairs.length}  /  MOVED ${moved}` : "ANCHOR PAIRS --";
   $("fClock").textContent = `${st.clock}   T+${st.t.toFixed(0)} S`;
+  const mk = st.markers || [];
+  $("fMarks").textContent = mk.length ? `LAST MARK  ${mk[mk.length - 1].label}  ${mk[mk.length - 1].ago.toFixed(0)} S AGO` : "";
   drawField();
 }
 
@@ -289,6 +301,18 @@ function connect() {
   es.onerror = () => { $("offline").style.display = "grid"; es.close(); setTimeout(connect, 2000); };
 }
 window.addEventListener("resize", drawField);
+/* 持ち上げる前に MOVE（評価から外す区間）。次のラベルはそのまま */
+$("moveBtn").addEventListener("click", () => {
+  fetch("/api/marker", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: "MOVE" }) });
+});
+$("markForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const label = ($("markLabel").value || "MARK").toUpperCase();
+  fetch("/api/marker", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label }) });
+  /* 次のラベルを自動で入れる（P1 → P2） */
+  const m = label.match(/^(.*?)(\d+)$/);
+  $("markLabel").value = m ? m[1] + (Number(m[2]) + 1) : label;
+});
 drawField();
 connect();
 </script>

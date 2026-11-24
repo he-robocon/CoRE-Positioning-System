@@ -14,6 +14,8 @@ API:
   GET  /api/state    いまの状態（JSON）。ほかのツール（自動審判など）からも使える
   GET  /events       状態を 5Hz で流す（Server-Sent Events）
   POST /api/reset_baseline   Anchor 移動検知の基準を取り直す
+  POST /api/marker   {"label": "P1"}  試験の区切り（マーカー）を記録する。ログと同じ時刻で
+                     <ログ名>.markers.jsonl に保存し、fieldtest/evaluate_points.py が区間分けに使う
 """
 from __future__ import annotations
 
@@ -63,10 +65,13 @@ class Live:
         self.out_count = collections.Counter()           # Tag ごとの出力数（累計）
         self.log = None
         self.log_name = ""
+        self.markers = []                                # [(server_t, label)]
+        self.marker_file = None
         if log_dir:
             os.makedirs(log_dir, exist_ok=True)
             self.log_name = time.strftime("raw_%Y%m%d_%H%M%S.log")
             self.log = open(os.path.join(log_dir, self.log_name), "wb")
+            self.marker_file = open(os.path.join(log_dir, self.log_name + ".markers.jsonl"), "a", encoding="utf-8")
         cal = cfg.get("calibration", {})
         self.move_thr = cal.get("move_alert_m", 0.05)
 
@@ -197,7 +202,18 @@ class Live:
                 solver=dict(ok_hz=round(rate(tot["ok"], ref["ok"]), 1),
                             reject_hz=round(rate(tot["reject"], ref["reject"]), 1)),
                 log=self.log_name,
+                markers=[dict(t=round(t, 1), label=l, ago=round(now - t, 1)) for t, l in self.markers[-5:]],
             )
+
+    def add_marker(self, label: str):
+        label = "".join(c for c in str(label).strip()[:32] if c.isprintable()) or "MARK"
+        with self.lock:
+            t = self.now()
+            self.markers.append((t, label))
+            if self.marker_file:
+                self.marker_file.write(json.dumps({"t": round(t, 3), "label": label}) + "\n")
+                self.marker_file.flush()
+        return t, label
 
     def reset_baseline(self):
         with self.lock:
@@ -279,6 +295,14 @@ def make_handler(live: Live):
             if self.path == "/api/reset_baseline":
                 live.reset_baseline()
                 return self._send(200, b'{"ok":true}', "application/json")
+            if self.path == "/api/marker":
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    body = json.loads(self.rfile.read(n) or b"{}")
+                except ValueError:
+                    body = {}
+                t, label = live.add_marker(body.get("label", "MARK"))
+                return self._send(200, json.dumps({"ok": True, "t": t, "label": label}).encode(), "application/json")
             self._send(404, b"not found", "text/plain")
 
     return H
@@ -321,6 +345,8 @@ def main():
     finally:
         if live.log:
             live.log.close()
+        if live.marker_file:
+            live.marker_file.close()
 
 
 if __name__ == "__main__":

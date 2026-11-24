@@ -54,3 +54,7 @@ web/index.html    ダッシュボード（1ファイル、外部の読み込み�
 web/fonts/        Montserrat（SIL OFL）
 test_live.py      テスト
 ```
+
+## マーカー（実機試験の区切り）
+フッターの MARK（ラベル付き）と MOVE で区切りを入れる。`POST /api/marker {"label": "P1"}` でも同じ。
+ログと同じ時刻で `<ログ名>.markers.jsonl` に保存され、`fieldtest/evaluate_points.py` が区間分けに使う。手順は `fieldtest/PROCEDURE.md`。
