@@ -43,19 +43,31 @@ static void become_master(anchor_t *a, uint64_t now)
     }
 }
 
-/* マスターのパケットを受信した: 自分の送信時刻を合わせ直す */
+/* マスターのパケットを受信した: 自分の送信時刻を合わせ直す
+ *
+ * 相手のIDの方が大きいときは、自分がマスターになる（または続ける）。ただし自分の時刻のままではなく、
+ * 相手のスロットにそろえる（相手の送信の (相手のID − 自分のID) × 4ms 前）。
+ * そろえないと、2台のマスターの送信が重なったときに、どちらも送信中は受信を止めているので
+ * お互いが聞こえず、譲り合いが起きない（2026-11-24 実機で、再起動した Anchor 0 が約8秒
+ * Anchor 1 を受信できなかった。シミュレーションでは重なると 10 秒以上続いた） */
 static void on_master(anchor_t *a, int m, uint8_t seq, uint64_t rx_ts, uint64_t now)
 {
     int me = a->cfg.anchor_id;
-    if (a->is_master) {
-        if (m > me)
-            return;               /* 自分の方がIDが小さいので、マスターを続ける */
-        a->is_master = false;     /* 小さいIDのマスターがいるので譲る */
+    if (m > me) {
+        if (!a->is_master) {
+            a->st.master_changes++;
+            a->is_master = true;
+        }
+        a->master_id = me;
+        a->sf_without_master = 0;
+    } else {
+        if (a->is_master)
+            a->is_master = false;     /* 小さいIDのマスターがいるので譲る */
+        if (a->master_id != m)
+            a->st.master_changes++;
+        a->master_id = m;
+        a->sf_without_master = 0;
     }
-    if (a->master_id != m)
-        a->st.master_changes++;
-    a->master_id = m;
-    a->sf_without_master = 0;
     int64_t off = (int64_t)(me - m) * (int64_t)a->slot_ticks;
     uint8_t s = seq;
     if (me < m) {                 /* マスターより前のスロット → 次のスーパーフレーム */
@@ -183,9 +195,12 @@ uint32_t anchor_poll(anchor_t *a)
     uint64_t now = chip_now(a);
 
     if (!a->have_next) {
-        /* まだ送信の予定がない: ID 0 はすぐマスターに、それ以外は (3+ID) スーパーフレーム待ってから */
+        /* まだ送信の予定がない: 起動後しばらくは聞くだけにする（ID 0 は 2、それ以外は 3+ID スーパーフレーム）。
+         * その間にマスターが聞こえたら、on_master でスロットをそろえて予定が決まる。
+         * 聞こえなければ自分がマスターになる */
         int64_t since_boot = anchor_ts_diff(now, a->boot_chip);
-        if (a->cfg.anchor_id == 0 || since_boot > (int64_t)((3 + a->cfg.anchor_id) * a->sf_ticks))
+        uint32_t wait_sf = a->cfg.anchor_id == 0 ? 2u : 3u + a->cfg.anchor_id;
+        if (since_boot > (int64_t)(wait_sf * a->sf_ticks))
             become_master(a, now);
         else
             return 1000;

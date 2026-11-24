@@ -9,9 +9,12 @@ SRCS   := sim_anchors.c ../main/anchor_core.c $(ROOT)/uwbdrv/dw3k.c $(ROOT)/uwbd
 OUT    ?= out
 
 run: sim_anchors
-	mkdir -p $(OUT)
+	mkdir -p $(OUT) $(OUT)/collide
 	./sim_anchors $(OUT)
 	python3 eval_sim.py $(OUT)
+	@echo "== Anchor 0 の最初の送信が Anchor 1 の送信と重なる時刻に再起動する場合"
+	SIM_COLLIDE=1 ./sim_anchors $(OUT)/collide
+	python3 eval_sim.py $(OUT)/collide
 
 sim_anchors: $(SRCS) ../main/anchor_core.h
 	$(CC) $(CFLAGS) $(INC) -o $@ $(SRCS) -lm

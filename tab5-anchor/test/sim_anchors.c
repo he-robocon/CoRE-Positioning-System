@@ -50,6 +50,8 @@ typedef struct {
     double wake;
     long double tick_base;   /* 40bit の一周を表現するための基準（ローカル時刻の上位） */
     uint32_t emitted;
+    double last_emit;        /* 最後に送信した真の時刻 */
+    double deaf_from, deaf_until;  /* 送信の予約から送信が終わるまでは受信できない（実機と同じ） */
 } sim_anchor_t;
 
 typedef struct {
@@ -141,6 +143,11 @@ static void hook_fast(mock_chip_t *m, uint8_t cmd)
         for (int r = 0; r < N_RX; r++)
             push_ev(t_e + dist(a->pos, R[r].pos) / C_LIGHT, N_ANCHOR + r, f, flen);
         a->emitted++;
+        a->last_emit = t_e;
+        /* 実機は送信予約（送信の lead 前）から送信完了まで受信を止めている。モックの送信完了は
+         * すぐ返るので、ここで受信できない時間を決める（フレームの長さ: プリアンブル128 + SFD + PHR + データ ≒ 0.25ms） */
+        a->deaf_from = g_t;
+        a->deaf_until = t_e + 0.00025;
         fprintf(g_tx_csv, "%d,%.9f,%u\n", a->id, t_e, f[9 + 3]);
     }
 }
@@ -148,6 +155,8 @@ static void hook_fast(mock_chip_t *m, uint8_t cmd)
 /* ---- 受信 ---- */
 static void deliver_anchor(sim_anchor_t *a, const air_ev_t *e)
 {
+    if (e->t >= a->deaf_from && e->t <= a->deaf_until)
+        return;                       /* 自分の送信中（受信を止めている間）に届いた */
     mock_chip_t *m = &a->chip;
     if (!a->alive || !a->rx_on)
         return;
@@ -254,6 +263,11 @@ int main(int argc, char **argv)
      * マスターを止めている間と、再開後 2 秒は数えない */
     double sync_t[N_ANCHOR] = { 0 }, sync_ok[N_ANCHOR] = { 0 }, last_poll[N_ANCHOR] = { 0 };
     bool last_synced[N_ANCHOR] = { false };
+    /* Anchor 0 の再起動後、Anchor 1 のパケットを最初に受信するまでの時間。
+     * SIM_COLLIDE=1 なら、Anchor 0 の最初の送信（起動の 10ms 後）が Anchor 1（その時のマスター）の送信と
+     * 重なる時刻に再起動する（2台のマスターがお互いの送信中に受信を止めていて聞こえない状況） */
+    const bool collide = getenv("SIM_COLLIDE") && atoi(getenv("SIM_COLLIDE"));
+    double first_rx_after_restart = -1;
 
     while (g_t < SIM_END) {
         /* 次のイベント */
@@ -280,6 +294,12 @@ int main(int argc, char **argv)
                 A[0].alive = true;
                 started[0] = false;        /* 再起動扱い */
                 A[0].wake = g_t;
+                if (collide) {
+                    double t = A[1].last_emit - 0.010;
+                    while (t < g_t)
+                        t += 0.05;
+                    A[0].wake = t;
+                }
                 master_on_done = true;
                 printf("[%.3f] Anchor 0 を再開\n", g_t);
             }
@@ -331,6 +351,8 @@ int main(int argc, char **argv)
                     sync_ok[i] += g_t - last_poll[i];
             }
             uint32_t us = anchor_poll(&a->core);
+            if (i == 0 && master_on_done && first_rx_after_restart < 0 && a->core.st.rx_anchor[1] > 0)
+                first_rx_after_restart = g_t - MASTER_ON_T;
             last_poll[i] = g_t;
             last_synced[i] = a->core.st.synced;
             a->wake = g_t + us * 1e-6;
@@ -338,6 +360,12 @@ int main(int argc, char **argv)
     }
     for (int r = 0; r < N_RX; r++)
         flush_rx(&R[r]);
+    snprintf(path, sizeof path, "%s/restart_rx.txt", out);
+    FILE *fr = fopen(path, "w");
+    fprintf(fr, "%.6f\n", first_rx_after_restart);
+    fclose(fr);
+    printf("Anchor 0 の再起動から Anchor 1 を受信するまで: %.3f 秒%s\n", first_rx_after_restart,
+           collide ? "（送信が重なる時刻に再起動）" : "");
     snprintf(path, sizeof path, "%s/sync_display.txt", out);
     FILE *fs = fopen(path, "w");
     for (int i = 1; i < N_ANCHOR; i++)

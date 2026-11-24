@@ -79,6 +79,10 @@ for line in open(os.path.join(out, "sync_display.txt")):
     ratio = float(ratio)
     check(ratio > 0.95, f"A{aid}: マスターが見えている間、同期と表示される時間 {ratio*100:.1f}%")
 
+print("[マスターの再起動]")
+t_first = float(open(os.path.join(out, "restart_rx.txt")).read())
+check(0 <= t_first < 1.0, f"Anchor 0 の再起動から Anchor 1 を受信するまで {t_first:.3f} 秒（1秒未満）")
+
 print("[Anchor間 DS-TWR]")
 d = srv.twr.pair_distances(min_samples=20)
 check(len(d) == 6, f"6ペアの距離が得られた（{len(d)} ペア）")
