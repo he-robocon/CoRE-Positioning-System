@@ -46,6 +46,7 @@ static int uwb_bringup(void)
     if (!hal_ready) {
         if (uwb_hal_init(&hal) != 0) {
             snprintf(g_app.uwb_error, sizeof g_app.uwb_error, "SPI/GPIOの初期化に失敗");
+            g_app.uwb_err_code = DW3K_ERR_SPI;
             return -1;
         }
         hal_ready = true;
@@ -62,6 +63,7 @@ static int uwb_bringup(void)
     }
     if (r != DW3K_OK) {
         snprintf(g_app.uwb_error, sizeof g_app.uwb_error, "%s", dw3k_strerror(r));
+        g_app.uwb_err_code = r;
         return -1;
     }
     dw3k_set_antenna_delay(&s_dw, g_app.settings.rx_ant_delay, g_app.settings.tx_ant_delay);
