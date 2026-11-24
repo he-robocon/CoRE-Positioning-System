@@ -11,6 +11,7 @@ RPi が1台しかないので、**同じ RPi を「基準点」と「測定点�
 | `fieldtest/mark.py` | コマンドラインからマーカーを入れる（ダッシュボードと同じ） |
 | `fieldtest/calib_antenna.py` | Anchor 同士の DS-TWR から、各 Anchor のアンテナ遅延の設定値を求める |
 | `fieldtest/evaluate_points.py` | 静止点ごとの誤差（系統誤差・ばらつき・RMS・p95）を、基準点補正あり／なしで集計 |
+| `fieldtest/evaluate_path.py` | 決めた通り道の上で動かしたときの、線からのずれ・横の飛び・出力の途切れ（G2） |
 | `fieldtest/simulate_session.py` | 試験日の練習用ログを作る（ツールの使い方の確認用） |
 
 事前に練習しておく（5分）:
@@ -115,6 +116,22 @@ E のログで `python3 simulator/run_sim.py --calibrate <log>` を実行する�
 - 置いている間、RPi の周り 1 m に人が入らないようにする（人体は NLOS の原因になる）。
 - 置いた直後 3 秒と MOVE 直前 1 秒は自動で捨てる（`settle_s` / `tail_s`）。
 - マーカーを入れ間違えたら、`<ログ名>.markers.jsonl` をテキストエディタで直せばよい（1行1マーカー、時刻はログと同じ）。
+
+## G2. 移動中の安定性（20分）
+RPi を決めた通り道の上で動かし、線からのずれ・横の飛び・出力の途切れを測る（基準は `simulator/test_motion.py` と同じ）。
+1. 床か机にテープで通り道（直線か L 字の折れ線）を引き、頂点の座標を測って
+   `fieldtest/path.example.yaml` をコピーした `path.yaml` に書く。RPi のアンテナの高さは動かしている間も一定にする。
+2. 基準点補正も見るなら、最初に RPi を基準点に置いて **REF** のマーカー（E2 と同じ）。
+3. RPi を通り道の始点に置き、**GO** のマーカーを入れてから、線に沿って一定の速さで動かす。終点で **STOP**。
+   これを 5 回ほど（速さを変えて: 歩くくらい → 小走り）。体が Anchor と RPi の間に入らないよう、長い棒の先に付けるとよい。
+4. 評価:
+   ```bash
+   python3 fieldtest/evaluate_path.py server/logs/raw_XXXX.log --path path.yaml --config server.yaml
+   ```
+   1 回ごとに PASS/FAIL を出す。基準: 線から 50 cm を超える出力 2 % 以下、横の飛び（30 cm 超）2 % 以下、
+   出力率 99 % 以上、途切れ 0.5 s 以下。線に沿った方向の遅れは測れない（真の位置の時刻が分からないため）。
+5. 結果をシミュレータ（`python3 simulator/test_motion.py -v`）の値と比べる。実機のほうが大きく悪ければ、
+   シミュレータの遮りのモデル（`simulator/config/scenario.yaml` の NLOS）が甘いので、そちらを直す。
 
 ## H. 評価（5分）
 ```bash

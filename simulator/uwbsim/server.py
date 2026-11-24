@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import collections
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -40,21 +41,32 @@ class TagEKF:
 
     観測モデル: h = |P(t_j) - A_j| - |P(t_i) - A_i|,  P(t_i) = P(t_j) - v (t_j - t_i)
     → ペアの2回の受信の間にロボットが動いた分も補正される。
+
+    間違った解にはまらないための仕組み（移動中の安定性。simulator/test_motion.py で確かめる）
+      - 外れ値の判定（NIS ゲート）は、NLOS の疑いがあっても「ふつうの雑音」で行う。雑音を大きく
+        見積もるのは、受け入れたときの重みだけ（以前は判定までゆるくなり、0.9m ずれた NLOS の測定が通って
+        推定を引っ張り、そのあと正しい測定をはじき続けていた）
+      - 初期化の直後もゆるいゲートをかける（gate_chi2_warm）
+      - 直近の測定の多く（reinit_reject_ratio 以上）をはじいていたら、初期化からやり直す。「連続 N 回」
+        だけだと、遠い解でも合ってしまう 1 本のペアがときどき通るたびに数え直しになり、抜けられなかった
+      - 位置は Anchor を囲む四角形 ＋ bound_margin_m の中だけ
     """
 
     def __init__(self, z, cfg, anchors=None):
         self.z = z
         self.cfg = cfg
-        # 位置として受け入れる範囲: Anchor の中心から「Anchor までの最大距離 × 2 + 1m」以内。
+        # 位置として受け入れる範囲: Anchor を囲む四角形 ＋ bound_margin_m。
         # 測定がどの点にも合わない（NLOS などで一定のずれがある）と、最小二乗は無限遠へ逃げる
         # （遠くでは時刻差が方向の情報しか持たないので、残差は小さく見える）。それを受け入れない
+        margin = float(cfg.get("bound_margin_m", 1.0))
         if anchors:
             pts = np.array([np.asarray(v, float)[:2] for v in anchors.values()])
             self.center = pts.mean(axis=0)
-            self.max_dist = 2.0 * float(np.max(np.linalg.norm(pts - self.center, axis=1))) + 1.0
+            self.lo, self.hi = pts.min(axis=0) - margin, pts.max(axis=0) + margin
         else:
             self.center = np.array([6.0, 4.0])
-            self.max_dist = 1e3
+            self.lo, self.hi = np.full(2, -1e3), np.full(2, 1e3)
+        self.recent = collections.deque(maxlen=int(cfg.get("reinit_window", 40)))   # 直近の測定: True = はじいた
         self.x = None
         self.P = None
         self.t = None
@@ -89,7 +101,17 @@ class TagEKF:
         H[2:] = ui * dtij
         return rj - ri, H
 
-    def update(self, t, Ai, Aj, dtij, meas, sigma):
+    def in_bounds(self, p) -> bool:
+        return bool(np.all(np.isfinite(p)) and np.all(p >= self.lo) and np.all(p <= self.hi))
+
+    def _reset(self):
+        self.x = None
+        self.init_buf = []
+        self.rejects = 0
+        self.recent.clear()
+
+    def update(self, t, Ai, Aj, dtij, meas, sigma, gate_sigma=None):
+        """sigma: 重みに使う雑音（NLOS の疑いがあれば大きい）。gate_sigma: 外れ値の判定に使う雑音（既定は sigma）"""
         if self.x is None:
             self.init_buf.append((t, Ai, Aj, meas, sigma))
             self._try_init()
@@ -97,26 +119,29 @@ class TagEKF:
         self.predict(t)
         h, H = self._h(self.x, Ai, Aj, dtij)
         y = meas - h
-        S = H @ self.P @ H + sigma ** 2
-        nis = y * y / S
+        hph = H @ self.P @ H
+        gs = sigma if gate_sigma is None else gate_sigma
+        nis = y * y / (hph + gs ** 2)
         warm = self.n_upd < 40
-        if not warm and nis > self.cfg["gate_chi2"]:
+        gate = self.cfg.get("gate_chi2_warm", 25.0) if warm else self.cfg["gate_chi2"]
+        if nis > gate:
             self.rejects += 1
-            if self.rejects > self.cfg["reinit_after_rejects"]:
-                self.x = None
-                self.init_buf = []
-                self.rejects = 0
+            self.recent.append(True)
+            n = len(self.recent)
+            if self.rejects > self.cfg["reinit_after_rejects"] or (
+                    n == self.recent.maxlen and sum(self.recent) >= self.cfg.get("reinit_reject_ratio", 0.6) * n):
+                self._reset()
             return "reject"
+        S = hph + sigma ** 2
         K = self.P @ H / S
         self.x = self.x + K * y
         self.P = (np.eye(4) - np.outer(K, H)) @ self.P
-        if not np.all(np.isfinite(self.x)) or np.linalg.norm(self.x[:2] - self.center) > self.max_dist:
+        if not self.in_bounds(self.x[:2]) or not np.all(np.isfinite(self.x)):
             # 範囲の外へ流れた: 初期化からやり直す
-            self.x = None
-            self.init_buf = []
-            self.rejects = 0
+            self._reset()
             return "reject"
         self.rejects = 0
+        self.recent.append(False)
         self.n_upd += 1
         return "ok"
 
@@ -143,7 +168,7 @@ class TagEKF:
         res = ys - Hs @ dp
         if np.sqrt(np.mean(res ** 2)) > 0.5 or not np.all(np.isfinite(p)):
             return
-        if np.linalg.norm(p - self.center) > self.max_dist:
+        if not self.in_bounds(p):
             return   # 測定がどの点にも合わず、遠くへ逃げた答え
         self.x = np.array([p[0], p[1], 0.0, 0.0])
         self.P = np.diag([0.3, 0.3, 4.0, 4.0])
@@ -326,9 +351,11 @@ class Server:
                 meas -= b[0]
         sigma = self.s["meas_sigma_m"]
         if nlos_db > self.s["nlos_db_threshold"]:
-            sigma *= self.s["nlos_sigma_scale"]
             self.counters["nlos_flag"] += 1
-        res = ns.ekf.update(t, Ai, Aj, dtij, meas, sigma)
+            if self.s.get("nlos_drop", False):
+                return            # NLOS の疑いがある測定は使わない
+            sigma *= self.s["nlos_sigma_scale"]
+        res = ns.ekf.update(t, Ai, Aj, dtij, meas, sigma, gate_sigma=self.s["meas_sigma_m"])
         self.counters[res] += 1
         # 5Hz で出力（Tag のローカル時刻で刻む）
         ekf = ns.ekf

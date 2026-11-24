@@ -17,6 +17,9 @@ ok simulator
 echo "== simulator EKF init"; python3 simulator/test_ekf_init.py >/tmp/t_ekf.log 2>&1 || { tail -40 /tmp/t_ekf.log; exit 1; }
 ok "EKF init"
 
+echo "== simulator motion (moving tags, about 25 s)"; python3 simulator/test_motion.py >/tmp/t_motion.log 2>&1 || { tail -40 /tmp/t_motion.log; exit 1; }
+ok "motion"
+
 echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.log 2>&1 || { tail -40 /tmp/t_srv.log; exit 1; }
 python3 server/test_bias.py simulator/out/raw.log >/tmp/t_bias.log 2>&1 || { tail -40 /tmp/t_bias.log; exit 1; }
 ok server

@@ -36,7 +36,7 @@ solver:
   nlos_db_threshold: 6.0     # fp_pwr と rx_pwr の差がこれ以上ならNLOSの疑い
   nlos_sigma_scale: 4.0      # NLOSの疑いがある測定の雑音を何倍にするか
   gate_chi2: 9.0             # NIS（1自由度）のゲート。これを超えたら棄却
-  accel_sigma: 4.0           # EKFのプロセス雑音（加速度 [m/s^2]）
+  accel_sigma: 6.0            # EKFのプロセス雑音（加速度 [m/s^2]）。速いロボット（5 m/s^2）に追従するよう 4 → 6（2026-11-24、simulator/test_motion.py）
   output_hz: 5.0
   reinit_after_rejects: 25
 

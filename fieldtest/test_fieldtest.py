@@ -13,6 +13,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "server"))
 import ftcommon as F  # noqa: E402
 import calib_antenna  # noqa: E402
+import evaluate_path as EP  # noqa: E402
 import evaluate_points as E  # noqa: E402
 import simulate_session as S  # noqa: E402
 
@@ -90,6 +91,24 @@ with tempfile.TemporaryDirectory() as d:
     check([l for _, l in got] == ["REF", "P1"] and lab == "p1", f"マーカーをログと同じ名前で保存 {got}")
     live.sample()
     check([m["label"] for m in live.snapshot()["markers"]] == ["ref", "p1"], "ダッシュボードに表示するマーカー")
+
+print("[移動の評価 evaluate_path.path_metrics（合成した出力で）]")
+path = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0]]          # L 字の通り道
+t = np.arange(0, 6.0, 0.2)                            # 5 Hz・6 秒
+along = np.linspace(0, 3.0, len(t))                   # 道のり 3 m を一定の速さで
+xy = np.array([[a, 0.05] if a <= 2 else [2.0 - 0.05, a - 2.0] for a in along])   # 線の左 5cm を進む
+m = EP.path_metrics(t, xy, path, span=(0.0, 6.0))
+check(abs(m["rms"] - 0.05) < 0.002 and m["max"] < 0.051, f"線からのずれ 5 cm（角の近くは少し短くなる）: RMS {m['rms']:.4f}")
+check(m["jump_pct"] == 0.0 and m["outlier_pct"] == 0.0 and EP.passes(m), "飛び・外れなし → 合格")
+xy2 = xy.copy(); xy2[10] += [0.0, 0.8]                # 1 回だけ 80cm 横へ飛ぶ
+m2 = EP.path_metrics(t, xy2, path, span=(0.0, 6.0))
+check(m2["outlier_pct"] > 0 and m2["jump_pct"] > 0 and abs(m2["jump_max"] - 0.8) < 1e-6,
+      f"80cm の飛び: 外れ {m2['outlier_pct']:.1f} %、飛び {m2['jump_pct']:.1f} %（最大 {m2['jump_max']:.2f} m）")
+check(not EP.passes(m2), "出力 30 回のうち 1 回の飛び（3 %）→ 不合格（基準 2 %）")
+keep = np.ones(len(t), bool); keep[12:16] = False      # 0.8 秒途切れる
+m3 = EP.path_metrics(t[keep], xy[keep], path, span=(0.0, 6.0))
+check(abs(m3["gap"] - 1.0) < 1e-6 and not EP.passes(m3), f"途切れ {m3['gap']:.1f} s → 不合格")
+check(EP.signed_cross_track(np.array([[1.0, -0.2]]), np.array(path))[0] < 0, "線の右側は負")
 
 print(f"\n{'OK' if not fails else 'NG'}: {fails} 件失敗")
 sys.exit(1 if fails else 0)
