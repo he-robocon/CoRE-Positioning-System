@@ -17,6 +17,30 @@ sim_anchors: $(SRCS) ../main/anchor_core.h
 	$(CC) $(CFLAGS) $(INC) -o $@ $(SRCS) -lm
 
 clean:
-	rm -rf sim_anchors $(OUT)
+	rm -rf sim_anchors ui_render lvobj $(OUT)
 
 .PHONY: run clean
+
+# ---- 画面の描画確認（実際の LVGL 9 で描いて PNG にする） ----
+#   make ui LVGL_DIR=/path/to/lvgl   （lvgl の release/v9.2 を clone したもの）
+LVGL_DIR ?= ../../../lvgl
+LVFLAGS  := -DLV_CONF_SKIP -DLV_COLOR_DEPTH=32 -DLV_MEM_SIZE=4194304 \
+            -DLV_FONT_MONTSERRAT_14=1 -DLV_FONT_MONTSERRAT_20=1 -DLV_FONT_MONTSERRAT_24=1 \
+            -DLV_FONT_MONTSERRAT_28=1 -DLV_FONT_MONTSERRAT_36=1 -DLV_FONT_MONTSERRAT_48=1
+LV_SRCS  := $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
+LV_OBJS  := $(patsubst $(LVGL_DIR)/%.c,lvobj/%.o,$(LV_SRCS))
+
+lvobj/%.o: $(LVGL_DIR)/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) -O1 -c $(LVFLAGS) -I$(dir $(LVGL_DIR)) -I$(LVGL_DIR) $< -o $@
+
+ui_render: ui_render.c ../components/anchor_ui/anchor_ui_view.c ../components/anchor_ui/anchor_ui.h $(LV_OBJS)
+	$(CC) $(CFLAGS) $(LVFLAGS) -I$(LVGL_DIR) -I../main -I$(ROOT)/uwbdrv -I../components/anchor_ui -o $@ \
+	    ui_render.c ../components/anchor_ui/anchor_ui_view.c $(LV_OBJS) -lm
+
+ui: ui_render
+	mkdir -p $(OUT)
+	./ui_render
+	python3 ui_compose.py $(OUT) $(OUT)
+
+.PHONY: ui

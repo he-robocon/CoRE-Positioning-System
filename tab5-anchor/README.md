@@ -53,12 +53,20 @@ anchor> save                 保存して再起動
 ```
 画面ありのビルドでは、画面の「ID −／ID ＋」と「SAVE & REBOOT」でも ID を変えられます。
 
-画面のイメージ（`docs/ui_mock.py` で描いた再現図。実機のスクリーンショットではない）:
+### 画面
+実際の LVGL 9.2 で描画した画像です（`make -C test ui LVGL_DIR=...` で再生成できる。Tab5 実機の写真ではない）。
 
-![画面のイメージ（縦長）](docs/ui_mockup_portrait.png)
+![画面（縦長）](docs/ui_portrait.png)
 
-画面が横長（1280×720）で起動した場合は、ボタンを右上に置く配置に切り替わります（`docs/ui_mockup_landscape.png`）。
-同期できていれば役割の行が緑、マスターが見えなければ黄、UWBの初期化に失敗していれば赤で表示します。
+- **ヘッダ**: 状態のピル（緑 SYNCED／黄 SEARCHING／赤 ERROR）と、設定を開く歯車ボタン
+- **ヒーローカード**: ID のバッジ（青＝マスター、緑＝スレーブ、黄＝同期なし、赤＝エラー）、役割、追従しているマスター
+- **指標**: 送信レート（正常なら 20Hz）、送信の遅れ・見送り、受信エラー
+- **NEIGHBORS**: ほかの Anchor ごとの受信レート（バー、20Hz で満タン）と電波の強さ（4本、第1到来波の電力）。マスターには MASTER の印
+- **設定シート**: 歯車ボタンで下から出る。ID を − / ＋ で選び、Save & Reboot で保存して再起動
+
+横長（1280×720）で起動した場合は、左にヒーローと指標、右に一覧を並べます。
+
+![画面（横長）](docs/ui_landscape.png)
 
 画面とログ（5秒ごと）には、役割（MASTER/slave）、同期の状態、送信レート、間に合わなかった回数、
 Anchorごとの受信レートと第1到来波の電力が出ます。
@@ -83,14 +91,14 @@ main/uwb_hal_esp.c   SPI・GPIO・IRQ（ESP-IDF）
 main/settings.c      設定の保存（NVS）
 main/console_cmds.c  シリアルコンソール
 main/main.c          タスク（UWB: コア1・高優先度、統計: 1秒ごと）
-components/anchor_ui 画面（LVGL、BSP）。ない場合は何も表示しない
+components/anchor_ui 画面（anchor_ui_view.c: 表示、anchor_ui.c: BSP とのつなぎ）。ない場合は何も表示しない
 components/uwbdrv    リポジトリ直下の uwbdrv を取り込む
 test/                ホストPCでの複数台シミュレーション
 ```
 
 ## 未確認・注意
 - **実機では未確認**（ドライバ・ファームとも）。画面なしのビルドは ESP-IDF v5.4.2 で警告なしで通ることを確認済み
-- **画面（anchor_ui）のコードはビルド未確認**（作業環境から部品レジストリに接続できなかったため）。
-  LVGL 9 と BSP の標準API（`bsp_display_start` など）で書いてある
+- 画面の表示部分（`anchor_ui_view.c`）は LVGL 9.2 でビルド・描画を確認済み。
+  **BSP とつなぐ部分（`anchor_ui.c`）と、画面ありの ESP-IDF ビルドは未確認**（作業環境から部品レジストリに接続できなかったため）
 - 仮のピン（CS・IRQ・RST・WAKEUP）は、回路図で他の機能と衝突しないか確認してから確定する
 - 送信電力はチップの既定値のまま
