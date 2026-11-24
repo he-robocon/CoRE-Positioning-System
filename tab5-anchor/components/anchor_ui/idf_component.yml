@@ -1,3 +1,8 @@
 dependencies:
   idf: ">=5.4"
   espressif/m5stack_tab5: "^1.3"
+  # 画面（anchor_ui_view.c）とフォントは LVGL 9.2 で書いて描画を確かめている。
+  # 固定しないと esp_lvgl_port の指定（>=8,<10）で 9.6 などが入り、API が違ってビルドが通らない
+  lvgl/lvgl: "~9.2.2"
+  # esp_lvgl_port 2.8.0 以降は LVGL 9.3 以降にしかない色形式（RGB565_SWAPPED）を使うため、2.7 系に固定する
+  espressif/esp_lvgl_port: "~2.7.2"

@@ -8,7 +8,7 @@ CoRE（ロボット競技）用の UWB 位置測位システム。ダウンリ�
 |---|---|---|
 | `uwbdrv/` | C | Stamp UWB（QM33120W / DW3000系）の自作ドライバ。RPi と Tab5 で共通。`test/` にモックチップ |
 | `rpi-tagd/` | C | RPi のデーモン `uwb-tagd`（受信 → UDP 報告）と試験ツール `uwb-probe`（id / init / check / rx / tx） |
-| `tab5-anchor/` | C (ESP-IDF 5.4.2, esp32p4) | Anchor ファーム。`main/anchor_core.c` がハード非依存の中核。`components/anchor_ui/` は LVGL 9.2 の画面 |
+| `tab5-anchor/` | C (ESP-IDF 5.4.4, esp32p4) | Anchor ファーム。`main/anchor_core.c` がハード非依存の中核。`components/anchor_ui/` は LVGL 9.2 の画面 |
 | `simulator/` | Python | 物理シミュレータ（`uwbsim/sim.py`）と測位計算（`uwbsim/server.py`）、パケット（`uwbsim/protocol.py`）、校正（`uwbsim/calib.py`） |
 | `server/` | Python | リアルタイム測位サーバ（UDP 47100 → 計算 → HTTP 8080 のダッシュボード・SSE・ログ） |
 | `fieldtest/` | Python | 実機試験の手順書とツール（アンテナ遅延の校正、静止点の評価、マーカー） |
@@ -23,7 +23,7 @@ make -C tab5-anchor/test run              # Anchor 4台をホストで同時に�
 python3 server/test_live.py simulator/out/raw.log
 python3 fieldtest/test_fieldtest.py
 python3 server/live_server.py --replay simulator/out/raw.log   # ダッシュボードを実機なしで見る
-(cd tab5-anchor && idf.py set-target esp32p4 && idf.py build)  # ESP-IDF 環境で
+(cd tab5-anchor && idf.py set-target esp32p4 && idf.py build)  # ESP-IDF v5.4.4 環境で（v5.4.2 では画面ありが通らない）
 ```
 Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。C は gcc のみ（外部ライブラリなし）。
 
@@ -42,7 +42,7 @@ Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。
 
 ## 実機の状況（2026-11-24）
 - ハードは完成済み: **Anchor 4台、UWB 付き RPi 1台**（増設の予定なし）。ただし開発環境から実機に触れない時期がある
-- **ドライバ・ファームは実機で未確認**。未確認の値: DEV_ID の model、OTP の有無、受信電力の式（A=121.7）、送信電力、Tab5 の画面ありビルドと回転、M5-Bus 5V
+- **ドライバ・ファームは実機で未確認**。未確認の値: DEV_ID の model、OTP の有無、受信電力の式（A=121.7）、送信電力、Tab5 の画面の回転（画面ありのビルドは v5.4.4 で通ることを確認済み）、M5-Bus 5V（BSP に有効にする関数がない。`tab5-anchor/README.md`）
 - ピンは仮の値（Tab5: Kconfig、RPi: `uwb-tagd.conf`）。実配線と照合が必要
 - 実機がないときは、シミュレータ・疑似無線（`radio = fake`）・モックチップ・ログ再生で確かめる。実機で確かめるべきことは、推測で値を決めずに TODO とチェックリストに残す
 

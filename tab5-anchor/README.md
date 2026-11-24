@@ -1,6 +1,6 @@
 # tab5-anchor — Anchor（M5Stack Tab5 ＋ Stamp UWB）のファームウェア
 
-ESP-IDF v5.4 以降、ターゲット ESP32-P4。ドライバはリポジトリ直下の `uwbdrv/`（自作）を使います。
+ESP-IDF **v5.4.4**、ターゲット ESP32-P4。ドライバはリポジトリ直下の `uwbdrv/`（自作）を使います。
 
 ## 動作（packet-spec v0.2.1 の 2章・4章）
 - **マスター（ID 0）**: 自分のクロックで 50ms ごとに送信する
@@ -25,20 +25,50 @@ ESP-IDF v5.4 以降、ターゲット ESP32-P4。ドライバはリポジトリ�
 | 電源 | 5V（28）→ 高PSRR LDO → 3.3V | |
 | GND | GND（1, 3, 5） | |
 
-- **M5-Bus の 5V は EXT5V_EN で切り替わる**。出ていない場合はテスターで確認し、BSP 側で有効にする必要がある（未確認）
+- **M5-Bus の 5V は EXT5V_EN で切り替わる**。BSP には 5V を入れる関数がない（下の「未確認・注意」）。実機で必ずテスターで確認する
 - Stamp UWB のモジュールはポールの先端（1.5m）に置き、Tab5 本体（画面・バッテリー）から離す
+
+## ESP-IDF の入れ方（v5.4.4）
+```bash
+sudo apt install git wget flex bison gperf python3 python3-pip python3-venv cmake ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0
+mkdir -p ~/esp && cd ~/esp
+git clone -b v5.4.4 --recursive --shallow-submodules --depth 1 https://github.com/espressif/esp-idf.git esp-idf
+cd esp-idf && ./install.sh esp32p4      # ツール一式（約 1GB）を ~/.espressif に入れる
+. ~/esp/esp-idf/export.sh                # 端末を開くたびに実行する（IDF_PATH と idf.py が使えるようになる）
+idf.py --version                         # ESP-IDF v5.4.4 と出ること
+```
+- **v5.4.2 では画面ありのビルドが通らない**。BSP が使う `espressif/usb`（USB ホストの部品）が、
+  v5.4.3 で追加された USB の関数（`usb_dwc_hal_set_fifo_config` など）を呼ぶため（2026-11-24 に確認）。
+  画面なしのビルドは v5.4.2 でも通る
+- 書き込みに USB を使うので、Linux では `sudo usermod -aG dialout $USER`（再ログインが必要）
+- `export.sh` を読んだ端末では Python が ESP-IDF 専用の環境（numpy なし）に切り替わるので、
+  `./scripts/test_all.sh` は別の端末で実行する
 
 ## ビルドと書き込み
 ```bash
-. $IDF_PATH/export.sh
+. ~/esp/esp-idf/export.sh
+cd tab5-anchor
 idf.py set-target esp32p4
 idf.py build flash monitor
 ```
-- 画面ありのビルドは、部品レジストリから `espressif/m5stack_tab5`（BSP・LVGL）を取得します（初回はネット接続が必要）
-- 画面なしでビルドする場合:
+- 画面ありのビルドは、部品レジストリから `espressif/m5stack_tab5`（BSP）・LVGL などを取得します（初回はネット接続が必要）。
+  取得する版は `dependencies.lock` で固定してある。版を上げるときは下の「部品の版」を読んでから
+- 画面なしでビルドする場合（画面ありと sdkconfig が混ざらないよう、別のフォルダを使う）:
   ```bash
-  IDF_COMPONENT_MANAGER=0 idf.py -DANCHOR_NO_UI=1 build
+  IDF_COMPONENT_MANAGER=0 idf.py -B build_noui -DSDKCONFIG=build_noui/sdkconfig -DANCHOR_NO_UI=1 build
   ```
+- アプリ領域は 1.5MB（`sdkconfig.defaults` の `PARTITION_TABLE_SINGLE_APP_LARGE`）。
+  画面ありは約 990KB で、標準の 1MB では残りが 58KB しかなかったため。NVS の位置（0x9000）は標準と同じ
+- LVGL の設定（標準フォント）は `sdkconfig.defaults.ui` にあり、画面ありのときだけ読む
+
+### 部品の版（`components/anchor_ui/idf_component.yml`）
+| 部品 | 版 | 固定する理由 |
+|---|---|---|
+| `espressif/m5stack_tab5`（BSP） | 1.3.3 | `^1.3` の最新。新しい版の Tab5（ST7123 パネル）にも対応している |
+| `lvgl/lvgl` | 9.2.2（`~9.2.2`） | 画面とフォントは LVGL 9.2 で書いて描画を確かめた。固定しないと 9.6 が入り、`lv_text_get_width` がなくてビルドが止まる |
+| `espressif/esp_lvgl_port` | 2.7.2（`~2.7.2`） | 2.8.0 以降は LVGL 9.3 以降にしかない `LV_COLOR_FORMAT_RGB565_SWAPPED` を使うため、LVGL 9.2 と組めない |
+
+LVGL を 9.3 以降に上げるときは、`anchor_ui_view.c` を直し、`test/` の描画確認（`make -C test ui`）も同じ版でやり直す。
 
 ## 設定（NVS に保存。初回は menuconfig の初期値）
 USB のシリアルコンソール（`idf.py monitor`）で操作します。
@@ -99,10 +129,31 @@ components/uwbdrv    リポジトリ直下の uwbdrv を取り込む
 test/                ホストPCでの複数台シミュレーション
 ```
 
-## 未確認・注意
-- **実機では未確認**（ドライバ・ファームとも）。画面なしのビルドは ESP-IDF v5.4.2 で警告なしで通ることを確認済み
-- 画面の表示部分（`anchor_ui_view.c`）とフォントは LVGL 9.2 でビルド・描画を確認済み。
-  **BSP とつなぐ部分（`anchor_ui.c`、横長への回転を含む）と、画面ありの ESP-IDF ビルドは未確認**
-  （作業環境から部品レジストリに接続できなかったため）。回転の向きが逆なら menuconfig で 270° にする
+## 確認済み（実機なし、2026-11-24、ESP-IDF v5.4.4）
+- 画面ありのビルド（`idf.py set-target esp32p4 && idf.py build`）が警告 0 件で通る。アプリ約 990KB（1.5MB の領域の 64%）
+- 画面なしのビルドが警告 0 件で通る。anchor_ui・LVGL・BSP が入らないこと（ビルドの部品一覧）も確認。アプリ約 345KB
+- `anchor_ui.c` が使う BSP の関数・構造体（`bsp_display_start_with_config`、`bsp_display_cfg_t` の各項目、
+  `bsp_display_backlight_on`、`bsp_display_lock/unlock`）は、取得した BSP 1.3.3 のヘッダと一致している。
+  回転は `lv_display_set_rotation()` で、BSP の `bsp_display_rotate()` も中で同じ関数を呼ぶ。
+  `flags.sw_rotate` は menuconfig の `BSP_DISPLAY_LVGL_AVOID_TEAR` が有効だと BSP が無視する（既定は無効のまま）
+
+## 未確認・注意（実機でしか確かめられないこと）
+- **実機では未確認**（ドライバ・ファームとも）
+- **画面の向き**: 90° 回して横長にする設定。上下が逆なら menuconfig → UWB Anchor 画面 → 270°。
+  タッチの座標も LVGL が回転に合わせて変換する前提なので、`ID −／ID ＋` が押した位置で反応するかも見る
+- **画面の速さ**: 回転は CPU で行う（esp_lvgl_port の PPA＝画像処理の回路を使う設定 `LVGL_PORT_ENABLE_PPA` は既定で無効のまま）。
+  1秒ごとの更新が UWB の処理（コア1）の邪魔をしないか、ログの `late=` が 0 のままか見る。重ければ PPA を有効にして試す
+- **M5-Bus の 5V（EXT5V_EN）**: BSP 1.3.3 には 5V を入れる関数がない（`bsp_feature_enable` の項目は
+  LCD・TOUCH・SPEAKER・CAMERA・USB・WIFI だけ）。さらに **画面ありのビルドでは、BSP が画面の電源を入れるときに
+  1つ目の IO エキスパンダ（PI4IOE5V6408、I2C のピン増設チップ）をリセットし、全ピンを入力・プルなしにする**。
+  EXT5V_EN がこのチップにつながっていれば、画面ありでは 5V が出ない可能性がある（画面なしではこのチップに触らない）。
+  画面の起動は UWB の初期化より前なので、動作中に急に切れることはない。
+  実機で、画面あり・なしの両方で M5-Bus の 28番ピンをテスターで測る。出ていなければ、回路図で EXT5V_EN が
+  どちらのエキスパンダの何番ピンかを確かめ、`bsp_io_expander_init()`（または `bsp_io_expander1_init()`）で得たハンドルに
+  `esp_io_expander_set_dir(..., IO_EXPANDER_OUTPUT)` と `esp_io_expander_set_level(..., 1)` をする処理を、
+  UWB の初期化より前に足す（ピン番号は推測で決めない）
+- **MISO（G19）と BSP の USB**: BSP のヘッダでは `BSP_USB_NEG` が GPIO19、`BSP_USB_POS` が GPIO20。
+  このファームは USB ホストを起動しない（`bsp_usb_host_start` を呼ばない）ので BSP が触ることはないが、
+  回路図で G19 が M5-Bus の 9番ピンと USB のどちらにつながっているか確認する
 - 仮のピン（CS・IRQ・RST・WAKEUP）は、回路図で他の機能と衝突しないか確認してから確定する
 - 送信電力はチップの既定値のまま

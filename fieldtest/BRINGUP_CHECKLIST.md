@@ -9,7 +9,7 @@
 
 ## 0. 準備（実機がなくてもできる）
 - [ ] サーバ PC でリポジトリを最新にし、`make -C rpi-tagd test` と `python3 fieldtest/test_fieldtest.py` が通る
-- [ ] Tab5 のビルド環境（ESP-IDF v5.4.2）で `idf.py set-target esp32p4 && idf.py build` が **画面ありで** 通る
+- [ ] Tab5 のビルド環境（ESP-IDF v5.4.4。v5.4.2 では画面ありが通らない）で `idf.py set-target esp32p4 && idf.py build` が **画面ありで** 通る
       （部品レジストリから `espressif/m5stack_tab5` を取得できるネットワークで行う）
 - [ ] 実際の配線を確認し、ピンの設定を合わせる
   - Tab5: `idf.py menuconfig` → UWB Anchor → Stamp UWB の接続（M5-Bus）（既定: MOSI 18 / MISO 19 / SCLK 5 / CS 16 / IRQ 17 / RST 45 / WAKEUP 47）
@@ -20,7 +20,7 @@
 | 確認 | 合格 |
 |---|---|
 | [ ] Stamp UWB の 3.3V（RPi・Tab5 とも） | 3.2〜3.4 V |
-| [ ] Tab5 の M5-Bus 5V が出ている（EXT5V_EN） | 4.8〜5.2 V。出ていなければ BSP で EXT5V を有効にする |
+| [ ] Tab5 の M5-Bus 5V が出ている（EXT5V_EN） | 4.8〜5.2 V。**画面あり・なしの両方で測る**（画面ありは BSP が IO エキスパンダをリセットする）。出ていなければ `tab5-anchor/README.md` の「未確認・注意」の手順で EXT5V_EN を入れる処理を足す |
 | [ ] （あれば）オシロで 3.3V のリップル | ≤ 12 mVpp |
 
 ## 2. RPi 単体
