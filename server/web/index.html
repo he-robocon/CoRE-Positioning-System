@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UWB Positioning</title>
+<style>
+@font-face { font-family: "Montserrat"; src: url("/fonts/Montserrat.ttf") format("truetype"); font-weight: 100 900; }
+:root {
+  --bg: #0B0F17; --panel: #111722; --card: #161D29; --border: #2A3342; --text: #F2F5F9; --muted: #8D99AB;
+  --dim: #5D6878; --orange: #F39C12; --green: #1E7A45; --green-l: #3DDC84; --amber: #FFB31A; --amber-d: #5A3C00;
+  --red: #9E2A35; --red-l: #FF5A5F; --blue: #5B7CFF; --field: #A9C1FF; --team-red: #FF5A5F; --team-blue: #5B9CFF;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: Montserrat, "Segoe UI", sans-serif; overflow: hidden; }
+.caps { text-transform: uppercase; letter-spacing: .12em; }
+#app { display: grid; grid-template-rows: 84px 3px 1fr 44px; height: 100vh; }
+
+/* header */
+header { display: flex; align-items: center; padding: 0 28px; gap: 18px; }
+.bar { width: 6px; height: 40px; border-radius: 3px; background: var(--orange); }
+.title { font-size: 30px; font-weight: 700; letter-spacing: .1em; }
+.mode { font-size: 30px; font-weight: 700; color: var(--orange); letter-spacing: .06em; }
+.chips { margin-left: auto; display: flex; gap: 12px; }
+.chip { height: 52px; padding: 0 22px; border-radius: 10px; display: flex; align-items: center; gap: 10px;
+        font-weight: 600; font-size: 18px; letter-spacing: .08em; background: var(--card); border: 2px solid var(--border); white-space: nowrap; }
+.chip.ok { background: var(--green); border-color: var(--green); }
+.chip.warn { background: var(--amber-d); border-color: var(--amber-d); color: var(--amber); }
+.chip.err { background: var(--red); border-color: var(--red); }
+.chip.accent { background: #3A2606; border-color: var(--orange); color: var(--orange); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.rec .dot { background: var(--red-l); animation: blink 1.2s infinite; }
+@keyframes blink { 50% { opacity: .2; } }
+#glow { background: var(--green-l); box-shadow: 0 0 18px var(--green-l); transition: background .3s, box-shadow .3s; }
+
+/* main */
+main { display: grid; grid-template-columns: 1fr 600px; gap: 20px; padding: 20px 24px; min-height: 0; }
+.left { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+#fieldPanel { flex: 1; }
+#nodesPanel { padding: 14px 18px; }
+#nodes { margin-top: 10px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.node { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-size: 12px;
+        color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.node b { display: block; color: var(--text); font-size: 14px; letter-spacing: .08em; margin-bottom: 2px; }
+.node.bad { border-color: var(--red-l); }
+.node.warn { border-color: var(--amber); }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; min-height: 0; }
+.panel h2 { font-size: 20px; font-weight: 700; letter-spacing: .14em; display: flex; align-items: baseline; gap: 14px; }
+.panel h2 small { font-size: 13px; font-weight: 600; color: var(--orange); letter-spacing: .14em; }
+.panel h2 .right { margin-left: auto; color: var(--muted); font-size: 14px; font-weight: 600; }
+#fieldPanel { position: relative; padding: 18px 22px; display: flex; flex-direction: column; }
+#field { flex: 1; width: 100%; min-height: 0; }
+.legend { display: flex; gap: 24px; font-size: 13px; color: var(--muted); letter-spacing: .1em; font-weight: 600; }
+.legend span { display: flex; align-items: center; gap: 8px; }
+.legend i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.side { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+.side .panel { padding: 16px 18px; }
+#tagsPanel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#tags { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; overflow: auto; }
+.tag { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
+       display: grid; grid-template-columns: 44px 1fr auto; grid-template-rows: auto auto; column-gap: 10px; align-items: center; }
+.tag.stale { opacity: .55; }
+.badge { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 16px; grid-row: span 2; }
+.tag .name { font-weight: 600; font-size: 15px; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tag .xy { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; grid-column: 2 / span 2; }
+.tag .xy b { color: var(--text); font-weight: 700; }
+.pill { font-size: 11px; font-weight: 700; letter-spacing: .1em; padding: 4px 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); white-space: nowrap; }
+.pill.ok { color: var(--green-l); border-color: var(--green-l); }
+.pill.warn { color: var(--amber); border-color: var(--amber); }
+.pill.err { color: var(--red-l); border-color: var(--red-l); }
+.pill.m { background: var(--orange); border-color: var(--orange); color: #1A1200; }
+.rows { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.row { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+       display: grid; grid-template-columns: 36px 1fr; grid-template-rows: auto auto auto; column-gap: 10px; row-gap: 6px; align-items: center; font-size: 14px; }
+.row .meter, .row .flags { grid-column: 1 / span 2; }
+.row .flags { justify-content: flex-start; min-height: 22px; }
+.row .badge { width: 36px; height: 36px; font-size: 14px; grid-row: auto; background: #2B3A55; }
+.rate { font-weight: 700; font-variant-numeric: tabular-nums; }
+.meter { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.meter > div { height: 100%; border-radius: 3px; }
+.flags { display: flex; gap: 6px; justify-content: flex-end; }
+table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-weight: 600; letter-spacing: .1em; text-align: right; padding: 4px 6px; font-size: 11px; }
+td { text-align: right; padding: 5px 6px; border-top: 1px solid var(--border); }
+th:first-child, td:first-child { text-align: left; }
+footer { display: flex; align-items: center; gap: 28px; padding: 0 28px; font-size: 13px; color: var(--muted); letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+footer .right { margin-left: auto; }
+.empty { color: var(--dim); font-weight: 600; letter-spacing: .1em; padding: 8px 2px; font-size: 14px; }
+#offline { position: fixed; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.7); font-size: 28px; font-weight: 700; letter-spacing: .12em; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="bar"></div>
+    <div class="title">UWB POSITIONING</div>
+    <div class="mode" id="mode">LIVE</div>
+    <div class="chips">
+      <div class="chip" id="cAnchors">ANCHORS --</div>
+      <div class="chip" id="cTags">TAGS --</div>
+      <div class="chip" id="cRef">REF --</div>
+      <div class="chip rec" id="cRec"><span class="dot"></span><span>REC</span></div>
+    </div>
+  </header>
+  <div id="glow"></div>
+  <main>
+    <div class="left">
+    <section class="panel" id="fieldPanel">
+      <h2>FIELD <small>LIVE MAP  12 x 8 m</small><span class="right" id="solver"></span></h2>
+      <canvas id="field"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--team-red)"></i>RED TAG</span>
+        <span><i style="background:var(--team-blue)"></i>BLUE TAG</span>
+        <span><i style="background:var(--green-l)"></i>ANCHOR OK</span>
+        <span><i style="background:var(--amber)"></i>ANCHOR WEAK</span>
+        <span><i style="background:#2A3342"></i>NO SIGNAL</span>
+        <span><i style="background:#E8E8FF;border-radius:2px;transform:rotate(45deg)"></i>REFERENCE</span>
+      </div>
+    </section>
+    <section class="panel" id="nodesPanel">
+      <h2>RECEIVERS <small>RPI NODES  /  REPORT RATE  /  UDP LOSS  /  NLOS</small></h2>
+      <div id="nodes"></div>
+    </section>
+    </div>
+    <div class="side">
+      <section class="panel" id="tagsPanel">
+        <h2>TAGS <span class="right" id="tagCount"></span></h2>
+        <div id="tags"></div>
+      </section>
+      <section class="panel">
+        <h2>ANCHORS <span class="right" id="anchorCount"></span></h2>
+        <div class="rows" id="anchors"></div>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <span id="fLog"></span><span id="fTraffic"></span><span id="fPairs"></span><span class="right" id="fClock"></span>
+  </footer>
+</div>
+<div id="offline">CONNECTION LOST</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const C = { red: css("--team-red"), blue: css("--team-blue"), green: css("--green-l"), amber: css("--amber"),
+            redL: css("--red-l"), orange: css("--orange"), field: css("--field"), border: css("--border"), muted: css("--muted") };
+let state = null;
+
+function teamColor(t) { return t === "red" ? C.red : t === "blue" ? C.blue : "#C9D3E3"; }
+function rateColor(hz) { return hz >= 18 ? C.green : hz >= 5 ? C.amber : hz > 0 ? C.redL : "#2A3342"; }
+function chip(el, text, cls) { el.className = "chip " + (cls || ""); el.textContent = text; }
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+/* ---- field canvas ---- */
+function drawField() {
+  const cv = $("field"), dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const FW = 12, FH = 8, M = 1.1;
+  const s = Math.min(w / (FW + 2 * M), h / (FH + 2 * M));
+  const ox = (w - FW * s) / 2, oy = (h + FH * s) / 2;
+  const P = (x, y) => [ox + x * s, oy - y * s];
+  const line = (pts, col, lw, alpha = 1, blur = 0) => {
+    g.save(); g.globalAlpha = alpha; g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = g.lineCap = "round";
+    if (blur) { g.shadowColor = col; g.shadowBlur = blur; }
+    g.beginPath(); pts.forEach(([x, y], i) => { const [px, py] = P(x, y); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke(); g.restore();
+  };
+  // grid
+  for (let x = 1; x < FW; x++) line([[x, 0], [x, FH]], "#1E2946", 1);
+  for (let y = 1; y < FH; y++) line([[0, y], [FW, y]], "#1E2946", 1);
+  // zones (red left, blue right; point symmetric)
+  const z1 = [[0, 8], [2.5, 8], [2.5, 6.8], [1.25, 6.8], [1.25, 4.4], [0, 4.4], [0, 8]];
+  const z2 = [[0, 2.4], [1.6, 2.4], [1.6, 0], [0, 0], [0, 2.4]];
+  line(z1, C.redL, 2, .7); line(z2, C.redL, 2, .7);
+  line(z1.map(([x, y]) => [12 - x, 8 - y]), css("--blue"), 2, .8); line(z2.map(([x, y]) => [12 - x, 8 - y]), css("--blue"), 2, .8);
+  // structures
+  line([[5.16, 3.2], [6.93, 4.86]], C.amber, .45 * s, .18); line([[5.16, 3.2], [6.93, 4.86]], C.amber, 3, 1, 10);
+  line([[1.8, .2], [1.8, 1.2]], C.field, 4, .7); line([[10.2, 6.8], [10.2, 7.8]], C.field, 4, .7);
+  // border
+  line([[0, 0], [FW, 0], [FW, FH], [0, FH], [0, 0]], C.field, 2.5, 1, 24);
+  if (!state) return;
+
+  // anchors
+  g.font = "600 15px Montserrat";
+  for (const a of state.anchors) {
+    const [px, py] = P(a.pos[0], a.pos[1]);
+    const col = a.moved ? C.redL : rateColor(a.rate);
+    g.save();
+    if (a.rate > 0) { g.shadowColor = col; g.shadowBlur = 22; }
+    g.fillStyle = col; g.beginPath(); g.arc(px, py, 13, 0, 7); g.fill(); g.restore();
+    g.lineWidth = 3; g.strokeStyle = "#0B0F17"; g.beginPath(); g.arc(px, py, 13, 0, 7); g.stroke();
+    if (a.master) { g.strokeStyle = C.orange; g.lineWidth = 3; g.beginPath(); g.arc(px, py, 20, 0, 7); g.stroke(); }
+    if (a.moved) { g.strokeStyle = C.redL; g.lineWidth = 2; g.setLineDash([6, 5]); g.beginPath(); g.arc(px, py, 27, 0, 7); g.stroke(); g.setLineDash([]); }
+    const top = a.pos[1] > 4, right = a.pos[0] > 11, mid = a.pos[0] > 1 && !right;
+    const label = "A" + a.id + (a.master ? "  MASTER" : "") + (a.moved ? "  MOVED" : "");
+    const tw = g.measureText(label).width;
+    g.fillStyle = a.moved ? C.redL : a.master ? C.orange : a.rate > 0 ? "#F2F5F9" : C.muted;
+    g.fillText(label, right ? px + 14 - tw : mid ? px - tw / 2 : px - 14, top ? py - 26 : py + 36);
+  }
+  // reference
+  const r = state.reference; {
+    const [px, py] = P(r.pos[0], r.pos[1]);
+    g.save(); g.translate(px, py); g.rotate(Math.PI / 4);
+    g.fillStyle = r.online ? "#E8E8FF" : "#2A3342"; if (r.online) { g.shadowColor = "#B8C4FF"; g.shadowBlur = 18; }
+    g.fillRect(-8, -8, 16, 16); g.restore();
+    g.fillStyle = r.online ? "#E8E8FF" : C.muted; g.fillText("REF", px + 14, py + 5);
+  }
+  // tags
+  for (const t of state.tags) {
+    if (t.x === null) continue;
+    const col = teamColor(t.team), [px, py] = P(t.x, t.y);
+    if (t.trail.length > 1) {
+      for (let i = 1; i < t.trail.length; i++) line([t.trail[i - 1], t.trail[i]], col, 3, (i / t.trail.length) * .6);
+    }
+    if (t.sigma) { g.save(); g.globalAlpha = .18; g.fillStyle = col; g.beginPath(); g.arc(px, py, Math.max(t.sigma * s * 2, 16), 0, 7); g.fill(); g.restore(); }
+    g.save(); g.globalAlpha = t.status === "TRACKING" ? 1 : .4;
+    g.shadowColor = col; g.shadowBlur = 20; g.fillStyle = col; g.beginPath(); g.arc(px, py, 14, 0, 7); g.fill();
+    g.shadowBlur = 0; g.lineWidth = 3; g.strokeStyle = "#0B0F17"; g.stroke();
+    g.fillStyle = "#0B0F17"; g.font = "700 12px Montserrat"; const lb = "T" + t.id; g.fillText(lb, px - g.measureText(lb).width / 2, py + 4);
+    g.restore();
+  }
+}
+
+/* ---- panels ---- */
+function render() {
+  const st = state;
+  $("mode").textContent = st.mode;
+  const aSeen = st.anchors.filter((a) => a.rate >= 5).length, aTot = st.anchors.filter((a) => a.seen || a.id < 4).length;
+  const anyMoved = st.anchors.some((a) => a.moved);
+  chip($("cAnchors"), `ANCHORS ${aSeen}/${aTot}`, anyMoved ? "err" : aSeen === 0 ? "err" : aSeen < aTot ? "warn" : "ok");
+  const tTrack = st.tags.filter((t) => t.status === "TRACKING").length, tSeen = st.tags.filter((t) => t.status !== "NO DATA").length;
+  chip($("cTags"), `TAGS ${tTrack}/${tSeen}`, tSeen === 0 ? "" : tTrack === tSeen ? "ok" : "warn");
+  chip($("cRef"), st.reference.online ? "REF ONLINE" : "REF OFFLINE", st.reference.online ? "ok" : "warn");
+  const rec = $("cRec"); rec.style.display = st.log ? "flex" : "none";
+  const glowCol = anyMoved || aSeen === 0 ? C.redL : aSeen < aTot ? C.amber : C.green;
+  $("glow").style.background = glowCol; $("glow").style.boxShadow = `0 0 18px ${glowCol}`;
+  $("solver").textContent = `TDOA ${st.solver.ok_hz.toFixed(0)}/s  REJECT ${st.solver.reject_hz.toFixed(0)}/s`;
+
+  // tags
+  const shown = st.tags.filter((t) => t.status !== "NO DATA");
+  $("tagCount").textContent = `${tTrack} TRACKING`;
+  $("tags").innerHTML = shown.length ? shown.map((t) => {
+    const pill = t.status === "TRACKING" ? "ok" : t.status === "STALE" ? "err" : "warn";
+    const xy = t.x === null ? "acquiring..." : `X <b>${t.x.toFixed(2)}</b>  Y <b>${t.y.toFixed(2)}</b> m` + (t.sigma ? `  &plusmn;${(t.sigma * 100).toFixed(0)} cm` : "");
+    return `<div class="tag ${t.status === "TRACKING" ? "" : "stale"}">
+      <div class="badge" style="background:${teamColor(t.team)};color:#0B0F17">T${t.id}</div>
+      <div class="name">${esc(t.robot || "TAG " + t.id)}</div>
+      <span class="pill ${pill}">${t.status === "TRACKING" ? t.rate.toFixed(0) + " HZ" : t.status}</span>
+      <div class="xy">${xy}</div></div>`;
+  }).join("") : `<div class="empty">NO TAG DATA YET</div>`;
+
+  // anchors
+  const an = st.anchors.filter((a) => a.seen || a.id < 4);
+  $("anchorCount").textContent = `${aSeen} ONLINE`;
+  $("anchors").innerHTML = an.map((a) => {
+    const col = a.moved ? C.redL : rateColor(a.rate);
+    const flags = [a.master ? `<span class="pill m">MASTER</span>` : "",
+                   a.rate > 0 && a.sync_lost ? `<span class="pill warn">NO SYNC</span>` : "",
+                   !a.cfg_ok ? `<span class="pill err">CFG</span>` : "",
+                   a.moved ? `<span class="pill err">MOVED</span>` : "",
+                   a.rate === 0 && a.seen ? `<span class="pill err">OFFLINE</span>` : "",
+                   !a.seen ? `<span class="pill">NOT SEEN</span>` : ""].join("");
+    return `<div class="row"><div class="badge" style="background:${a.master ? C.orange : "#2B3A55"};color:${a.master ? "#1A1200" : "#F2F5F9"}">A${a.id}</div>
+      <div class="rate" style="color:${col}">${a.rate.toFixed(0)} Hz</div>
+      <div class="meter"><div style="width:${Math.min(a.rate / 20, 1) * 100}%;background:${col}"></div></div>
+      <div class="flags">${flags}</div></div>`;
+  }).join("");
+
+  // nodes
+  $("nodes").innerHTML = st.nodes.length ? st.nodes.map((n) => {
+    const cls = n.age > 1 || n.udp_loss > 5 ? "bad" : n.udp_loss > 2 || n.report_hz < 15 ? "warn" : "";
+    return `<div class="node ${cls}"><b>${n.type === "ref" ? "REF" : "T" + n.id}</b>${n.report_hz.toFixed(0)} Hz  /  ${n.udp_loss.toFixed(1)} %<br>NLOS ${n.nlos.toFixed(0)} %${n.age > 1 ? "  /  " + n.age.toFixed(0) + " S AGO" : ""}</div>`;
+  }).join("") : `<div class="empty">NO RECEIVER CONNECTED</div>`;
+
+  // footer
+  $("fLog").textContent = st.log ? `REC  ${st.log}` : "NOT RECORDING";
+  $("fTraffic").textContent = `${st.traffic.pps.toFixed(0)} PKT/S   ${st.traffic.kbps.toFixed(1)} KB/S`;
+  const moved = st.pairs.filter((p) => p.moved).length;
+  $("fPairs").textContent = st.pairs.length ? `ANCHOR PAIRS ${st.pairs.length}  /  MOVED ${moved}` : "ANCHOR PAIRS --";
+  $("fClock").textContent = `${st.clock}   T+${st.t.toFixed(0)} S`;
+  drawField();
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  es.onmessage = (e) => { state = JSON.parse(e.data); $("offline").style.display = "none"; render(); };
+  es.onerror = () => { $("offline").style.display = "grid"; es.close(); setTimeout(connect, 2000); };
+}
+window.addEventListener("resize", drawField);
+drawField();
+connect();
+</script>
+</body>
+</html>

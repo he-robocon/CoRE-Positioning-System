@@ -19,3 +19,5 @@ tab5-anchor/test/sim_anchors
 tab5-anchor/test/out/
 tab5-anchor/test/ui_render
 tab5-anchor/test/lvobj/
+server/logs/
+__pycache__/
