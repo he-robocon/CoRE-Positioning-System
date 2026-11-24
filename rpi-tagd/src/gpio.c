@@ -1,5 +1,7 @@
 #include "gpio.h"
 
+#include "log.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/gpio.h>
@@ -13,7 +15,7 @@ static int request(gpio_line_t *l, const char *chip, unsigned offset, uint64_t f
 {
     int cfd = open(chip, O_RDWR | O_CLOEXEC);
     if (cfd < 0) {
-        fprintf(stderr, "gpio: open %s: %s\n", chip, strerror(errno));
+        log_err("gpio: open %s: %s", chip, strerror(errno));
         return -1;
     }
     struct gpio_v2_line_request req;
@@ -32,7 +34,7 @@ static int request(gpio_line_t *l, const char *chip, unsigned offset, uint64_t f
     int e = errno;
     close(cfd);
     if (r < 0) {
-        fprintf(stderr, "gpio: request line %u on %s: %s\n", offset, chip, strerror(e));
+        log_err("gpio: request line %u on %s: %s", offset, chip, strerror(e));
         return -1;
     }
     l->fd = req.fd;
@@ -88,7 +90,40 @@ int gpio_drain_events(gpio_line_t *l)
 
 void gpio_close(gpio_line_t *l)
 {
-    if (l->fd > 0)
+    if (l->fd >= 0)
         close(l->fd);
     l->fd = -1;
+}
+
+int gpio_chip_info(const char *chip, char *label, size_t label_len)
+{
+    int cfd = open(chip, O_RDONLY | O_CLOEXEC);
+    if (cfd < 0)
+        return -1;
+    struct gpiochip_info info;
+    memset(&info, 0, sizeof info);
+    int r = ioctl(cfd, GPIO_GET_CHIPINFO_IOCTL, &info);
+    close(cfd);
+    if (r < 0)
+        return -1;
+    if (label)
+        snprintf(label, label_len, "%s", info.label);
+    return (int)info.lines;
+}
+
+int gpio_line_user(const char *chip, unsigned offset, char *consumer, size_t len)
+{
+    int cfd = open(chip, O_RDONLY | O_CLOEXEC);
+    if (cfd < 0)
+        return -1;
+    struct gpio_v2_line_info info;
+    memset(&info, 0, sizeof info);
+    info.offset = offset;
+    int r = ioctl(cfd, GPIO_V2_GET_LINEINFO_IOCTL, &info);
+    close(cfd);
+    if (r < 0)
+        return -1;
+    if (consumer)
+        snprintf(consumer, len, "%s", info.consumer);
+    return (info.flags & GPIO_V2_LINE_FLAG_USED) ? 1 : 0;
 }

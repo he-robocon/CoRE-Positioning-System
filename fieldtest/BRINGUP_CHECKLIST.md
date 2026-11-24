@@ -13,7 +13,10 @@
       （部品レジストリから `espressif/m5stack_tab5` を取得できるネットワークで行う）
 - [ ] 実際の配線を確認し、ピンの設定を合わせる
   - Tab5: `idf.py menuconfig` → UWB Anchor → Stamp UWB の接続（M5-Bus）（既定: MOSI 18 / MISO 19 / SCLK 5 / CS 45 / IRQ 35 / RST 4 / WAKEUP 48。Stamp UWB 基板の回路図から決めた。`tab5-anchor/README.md` の配線の表）
-  - RPi: `uwb-tagd.conf` の `spi_dev` / `pin_irq` / `pin_rst` / `pin_wakeup`（既定: spidev0.0 / 25 / 24 / 23）
+  - RPi: `uwb-tagd.conf` の `spi_dev` / `pin_irq` / `pin_rst` / `pin_wakeup`（既定: spidev0.0 / 7 / 25 / 1。HAT の回路図から読んだ値。`rpi-tagd/README.md` の配線の表）
+    - [ ] HAT のヘッダの向きをテスターで確認（ヘッダ 2・4 番が HAT の +5V、22 番が Stamp UWB の RSTn、26 番が IRQ）
+    - [ ] `/boot/firmware/config.txt` に `dtoverlay=spi0-1cs`（IRQ の GPIO7 を SPI の CE1 から外す）
+    - [ ] `uwb-tagd -t -c /etc/uwb-tagd.conf` が `config: OK`
 - [ ] テスター、USB-C ケーブル ×4、Anchor を並べる机（最初は 2〜5 m 間隔で机の上でよい）
 
 ## 1. 電源（テスター）

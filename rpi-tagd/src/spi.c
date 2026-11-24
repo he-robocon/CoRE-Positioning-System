@@ -1,5 +1,7 @@
 #include "spi.h"
 
+#include "log.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/spi/spidev.h>
@@ -12,13 +14,14 @@ int spi_open(spi_dev_t *s, const char *path, uint32_t speed_hz)
 {
     s->fd = open(path, O_RDWR | O_CLOEXEC);
     if (s->fd < 0) {
-        fprintf(stderr, "spi: open %s: %s\n", path, strerror(errno));
+        log_err("spi: open %s: %s", path, strerror(errno));
         return -1;
     }
     uint8_t mode = SPI_MODE_0, bits = 8;
     if (ioctl(s->fd, SPI_IOC_WR_MODE, &mode) < 0 || ioctl(s->fd, SPI_IOC_WR_BITS_PER_WORD, &bits) < 0) {
-        fprintf(stderr, "spi: setup: %s\n", strerror(errno));
+        log_err("spi: setup %s: %s", path, strerror(errno));
         close(s->fd);
+        s->fd = -1;   /* 閉じた fd を後で spi_close() がもう一度閉じないように */
         return -1;
     }
     spi_set_speed(s, speed_hz);
@@ -60,7 +63,7 @@ int spi_read(spi_dev_t *s, const uint8_t *hdr, size_t hlen, uint8_t *data, size_
 
 void spi_close(spi_dev_t *s)
 {
-    if (s->fd > 0)
+    if (s->fd >= 0)
         close(s->fd);
     s->fd = -1;
 }

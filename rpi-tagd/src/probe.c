@@ -43,18 +43,21 @@ static uint32_t le32(const uint8_t *b) { return b[0] | b[1] << 8 | b[2] << 16 | 
 /* ---- id: ドライバなしで DEV_ID を読む ---------------------------------- */
 static int cmd_id(const cfg_t *cfg)
 {
-    gpio_line_t rst, irq;
-    if (gpio_open_output(&rst, cfg->gpio_chip, (unsigned)cfg->pin_rst, 0, "uwb-probe-rst") < 0)
-        return 1;
-    usleep(2000);
-    gpio_close(&rst);
-    gpio_open_input(&rst, cfg->gpio_chip, (unsigned)cfg->pin_rst, "uwb-probe-rst");
-    usleep(5000);
-    if (gpio_open_input(&irq, cfg->gpio_chip, (unsigned)cfg->pin_irq, "uwb-probe-irq") < 0)
-        return 1;
+    gpio_line_t rst = { .fd = -1 }, irq;
     spi_dev_t spi;
     if (spi_open(&spi, cfg->spi_dev, cfg->spi_slow_hz) < 0)
         return 1;
+    if (uwb_reset_pulse(&rst, cfg, "uwb-probe-rst") < 0)
+        return 1;
+    if (gpio_open_input(&irq, cfg->gpio_chip, (unsigned)cfg->pin_irq, "uwb-probe-irq") < 0)
+        return 1;
+    /* リセットのあと、チップが起動して DEV_ID を返すまで待つ（実機で約 12〜13ms） */
+    uint32_t first_id;
+    int wait_us = uwb_wait_dev_id(&spi, 100, &first_id);
+    if (wait_us >= 0)
+        printf("chip ready %.1f ms after reset\n", wait_us / 1000.0);
+    else
+        printf("chip not ready 100 ms after reset (last DEV_ID 0x%08x)\n", first_id);
     uint8_t id[4] = { 0 }, h_short[1] = { 0x00 }, h_full[2] = { 0x40, 0x00 };
     int ok = 1;
     for (int t = 0; t < 3; t++) {
@@ -160,15 +163,17 @@ static int cmd_rx(const cfg_t *cfg, double dur)
 /* ---- check: 自己診断 -------------------------------------------------------- */
 static uint32_t raw_dev_id(const cfg_t *cfg, int *stable)
 {
-    gpio_line_t rst;
-    if (gpio_open_output(&rst, cfg->gpio_chip, (unsigned)cfg->pin_rst, 0, "uwb-probe-rst") < 0)
-        return 0;
-    usleep(2000);
-    gpio_close(&rst);
-    usleep(5000);
+    gpio_line_t rst = { .fd = -1 };
     spi_dev_t spi;
     if (spi_open(&spi, cfg->spi_dev, cfg->spi_slow_hz) < 0)
         return 0;
+    if (uwb_reset_pulse(&rst, cfg, "uwb-probe-rst") < 0) {
+        spi_close(&spi);
+        return 0;
+    }
+    gpio_close(&rst);   /* 入力に戻してから解放する（RSTn を Low のまま残さない） */
+    uint32_t dummy;
+    uwb_wait_dev_id(&spi, 100, &dummy);
     uint8_t id[4] = { 0 }, h_short[1] = { 0x00 }, h_full[2] = { 0x40, 0x00 };
     uint32_t first = 0;
     *stable = 1;
@@ -220,8 +225,7 @@ static int cmd_check(const cfg_t *cfg, double dur, int expect)
         free(c);
         return 1;
     }
-    chk_line(c, o, CHK_PASS, "Driver init (PLL lock, PGF calibration RESI=0x%08x RESQ=0x%08x)", h.dw.pgf_resi,
-             h.dw.pgf_resq);
+    chk_line(c, o, CHK_PASS, "Driver init (chip ready %.1f ms after reset)", h.reset_wait_us / 1000.0);
     if (uwb_hw_configure(&h) < 0) {
         chk_line(c, o, CHK_FAIL, "PHY configure failed (ch%d code %d)", cfg->channel, cfg->preamble_code);
         uwb_hw_close(&h);
@@ -229,7 +233,9 @@ static int cmd_check(const cfg_t *cfg, double dur, int expect)
         printf("\nRESULT: FAIL (stopped at step 2)\n");
         return 1;
     }
-    chk_line(c, o, CHK_PASS, "PHY configured (ch%d, code %d, 6.8 Mbps)", cfg->channel, cfg->preamble_code);
+    /* PGF（受信機）の校正は uwb_hw_configure() の中で行うので、値はここで出す */
+    chk_line(c, o, CHK_PASS, "PHY configured (ch%d, code %d, 6.8 Mbps, PLL lock, PGF calibration RESI=0x%08x RESQ=0x%08x)",
+             cfg->channel, cfg->preamble_code, h.dw.pgf_resi, h.dw.pgf_resq);
     chk_line(c, o, h.dw.otp_ldo_lo && h.dw.otp_bias ? CHK_PASS : CHK_WARN, "OTP LDO/BIAS trim %s",
              h.dw.otp_ldo_lo && h.dw.otp_bias ? "present" : "missing (defaults used)");
     chk_line(c, o, h.dw.otp_xtal ? CHK_PASS : CHK_WARN, "OTP crystal trim 0x%02x%s", h.dw.otp_xtal,
@@ -253,11 +259,13 @@ static int cmd_check(const cfg_t *cfg, double dur, int expect)
 
     printf("\n== 4. Receiving anchors for %.0f s ==\n", dur);
     dw3k_rx_enable(&h.dw);
-    unsigned frames = 0, irq_hi = 0;
+    unsigned frames = 0, irq_hi = 0, irq_seen = 0;   /* irq_seen: IRQ のレベルを見られたフレーム */
     uint8_t buf[160];
     double r0 = now_s();
     while (!g_stop && now_s() - r0 < dur) {
-        int lvl = gpio_get(&h.irq);
+        /* 先に状態を読み、受信完了（RXFCG）が立っているときだけ IRQ のレベルを見る。
+         * 逆の順番だと、IRQ を読んでから状態を読むまでの間に届いたフレームを「IRQ が Low」と数えてしまう */
+        int lvl = (dw3k_status(&h.dw) & DW3K_ST_RXFCG) ? gpio_get(&h.irq) : -1;
         uint64_t ts;
         dw3k_diag_t dg;
         int n = dw3k_rx_read(&h.dw, buf, sizeof buf, &ts, &dg);
@@ -271,6 +279,8 @@ static int cmd_check(const cfg_t *cfg, double dur, int expect)
             continue;
         }
         frames++;
+        /* 1回目の状態の読み出しのあとに届いたフレームは IRQ を見ていない（lvl = -1）ので、割合に入れない */
+        irq_seen += lvl >= 0;
         irq_hi += lvl == 1;
         if (n >= 9 + 11 + 2)
             chk_add(c, ts, dg.fp_pwr, dg.rx_pwr, buf + 9, (size_t)(n - 9 - 2));
@@ -278,9 +288,9 @@ static int cmd_check(const cfg_t *cfg, double dur, int expect)
             c->other++;
     }
     double el = now_s() - r0;
-    if (frames)
-        chk_line(c, o, irq_hi >= frames * 9 / 10 ? CHK_PASS : irq_hi ? CHK_WARN : CHK_FAIL,
-                 "IRQ was high for %u / %u received frames%s", irq_hi, frames,
+    if (irq_seen)
+        chk_line(c, o, irq_hi >= irq_seen * 9 / 10 ? CHK_PASS : irq_hi ? CHK_WARN : CHK_FAIL,
+                 "IRQ was high for %u / %u received frames%s", irq_hi, irq_seen,
                  irq_hi ? "" : " -> IRQ pin not connected or wrong pin_irq (uwb-tagd needs it)");
     chk_report(c, el, o);
     uwb_hw_close(&h);
@@ -350,14 +360,24 @@ int main(int argc, char **argv)
     cfg_t cfg;
     cfg_defaults(&cfg);
     int opt;
+    int nerr = 0;
     while ((opt = getopt(argc, argv, "c:h")) != -1) {
         if (opt == 'c') {
-            if (cfg_load(&cfg, optarg) < 0)
-                return 2;
+            nerr += cfg_load(&cfg, optarg, stderr);
         } else {
             usage();
             return opt == 'h' ? 0 : 2;
         }
+    }
+    /* ピン番号を間違えたまま HAT の他の信号（HALT など）を動かさないよう、ハードに触る前に止める */
+    cfg_t chk = cfg;
+    chk.radio = RADIO_DW3K;   /* uwb-probe は radio = fake の設定でも実機を使うので、ピンも必ず調べる */
+    nerr += cfg_validate(&chk, stderr);
+    if (!nerr)
+        nerr += uwb_hw_precheck(&cfg, stderr);
+    if (nerr) {
+        fprintf(stderr, "config: %d error(s); not touching the hardware\n", nerr);
+        return CFG_EXIT_CONFIG;
     }
     const char *cmd = optind < argc ? argv[optind] : "id";
     signal(SIGINT, on_sig);

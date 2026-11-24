@@ -2,13 +2,24 @@
 Description=UWB tag daemon (CoRE positioning)
 After=network-online.target
 Wants=network-online.target
+# 起動の失敗が続いても諦めない（既定では 10秒に5回失敗すると failed のまま止まる。
+# Wi-Fi・DNS の準備が遅いとき、チップの初期化に失敗したときに困るので無効にする）
+StartLimitIntervalSec=0
 
 [Service]
+# Type=notify: 無線の初期化まで終わったら uwb-tagd が READY=1 を送る（sd_notify。libsystemd は使わない）
+Type=notify
+NotifyAccess=main
 ExecStart=/usr/local/bin/uwb-tagd -c /etc/uwb-tagd.conf
+# ウォッチドッグ: メインループが 5秒止まったら systemd が止めて再起動する（uwb-tagd は 2.5秒ごとに通知）
+WatchdogSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=5s
 Restart=always
-RestartSec=1
+RestartSec=2s
+# 設定の誤り（終了コード 78）では再起動しない。journalctl -u uwb-tagd -p err に誤りの一覧が出る
+RestartPreventExitStatus=78
 # 受信処理の遅延を減らす
-Nice=-10
 CPUSchedulingPolicy=fifo
 CPUSchedulingPriority=50
 

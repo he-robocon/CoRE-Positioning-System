@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "log.h"
 #include "radio.h"
 
 typedef struct {
@@ -69,11 +70,11 @@ radio_t *radio_fake_open(const cfg_t *cfg)
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(cfg->fake_listen_port),
                              .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     if (bind(f->sock, (struct sockaddr *)&a, sizeof a) < 0) {
-        fprintf(stderr, "fake: bind 127.0.0.1:%d: %s\n", cfg->fake_listen_port, strerror(errno));
+        log_err("fake: bind 127.0.0.1:%d: %s", cfg->fake_listen_port, strerror(errno));
         close(f->sock);
         free(f);
         return NULL;
     }
-    fprintf(stderr, "fake radio: 127.0.0.1:%d で疑似フレームを待ちます\n", cfg->fake_listen_port);
+    log_notice("fake radio: 127.0.0.1:%d で疑似フレームを待ちます", cfg->fake_listen_port);
     return &f->base;
 }

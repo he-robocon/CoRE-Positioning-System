@@ -10,13 +10,13 @@ DRV     := ../uwbdrv
 CFLAGS  += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Isrc -I$(DRV)
 LDLIBS  += -lm
 
-COMMON = src/config.c src/gpio.c src/spi.c src/uwb_hw.c $(DRV)/dw3k.c
+COMMON = src/config.c src/log.c src/gpio.c src/spi.c src/uwb_hw.c $(DRV)/dw3k.c
 HDRS   = src/*.h $(DRV)/*.h
 
 all: uwb-tagd uwb-probe
 
-uwb-tagd: src/main.c src/report.c src/radio_fake.c src/radio_dw3k.c $(COMMON) $(HDRS)
-	$(CC) $(CFLAGS) -o $@ src/main.c src/report.c src/radio_fake.c src/radio_dw3k.c $(COMMON) $(LDLIBS)
+uwb-tagd: src/main.c src/report.c src/radio_fake.c src/radio_dw3k.c src/sd_notify.c $(COMMON) $(HDRS)
+	$(CC) $(CFLAGS) -o $@ src/main.c src/report.c src/radio_fake.c src/radio_dw3k.c src/sd_notify.c $(COMMON) $(LDLIBS)
 
 uwb-probe: src/probe.c src/check_eval.c $(COMMON) $(HDRS)
 	$(CC) $(CFLAGS) -o $@ src/probe.c src/check_eval.c $(COMMON) $(LDLIBS)
@@ -25,8 +25,24 @@ uwb-probe: src/probe.c src/check_eval.c $(COMMON) $(HDRS)
 test/test_check: test/test_check.c src/check_eval.c src/check_eval.h
 	$(CC) $(CFLAGS) -o $@ test/test_check.c src/check_eval.c $(LDLIBS)
 
-test: test/test_check
+# 設定ファイルの検査（実機不要）
+test/test_config: test/test_config.c src/config.c src/config.h src/log.c
+	$(CC) $(CFLAGS) -o $@ test/test_config.c src/config.c src/log.c $(LDLIBS)
+
+# 途中まで開いた状態で閉じても落ちないこと（SPI はスタブ）
+test/test_hw_close: test/test_hw_close.c src/uwb_hw.c src/gpio.c src/config.c src/log.c $(DRV)/dw3k.c $(HDRS)
+	$(CC) $(CFLAGS) -o $@ test/test_hw_close.c src/uwb_hw.c src/gpio.c src/config.c src/log.c $(DRV)/dw3k.c $(LDLIBS)
+
+# systemd への通知（sd_notify）と journal 向けのログの優先度
+test/test_sd_notify: test/test_sd_notify.c src/sd_notify.c src/sd_notify.h src/log.c src/log.h
+	$(CC) $(CFLAGS) -o $@ test/test_sd_notify.c src/sd_notify.c src/log.c $(LDLIBS)
+
+test: uwb-tagd test/test_check test/test_config test/test_hw_close test/test_sd_notify
 	$(MAKE) -C $(DRV) test
+	./test/test_config uwb-tagd.conf.example
+	./test/test_hw_close
+	./test/test_sd_notify
+	./uwb-tagd -t -c test/fake.conf
 	python3 ../fieldtest/simulate_session.py --out test/sim >/dev/null
 	python3 tools/log_to_frames.py test/sim/session.log --node 1 --out test/frames_t1.txt
 	./test/test_check test/frames_t1.txt
@@ -38,6 +54,6 @@ install: all
 	systemctl daemon-reload
 
 clean:
-	rm -f uwb-tagd uwb-probe test/test_check test/frames_*.txt; rm -rf test/sim
+	rm -f uwb-tagd uwb-probe test/test_check test/test_config test/test_hw_close test/test_sd_notify test/frames_*.txt; rm -rf test/sim
 
 .PHONY: all test install clean

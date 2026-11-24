@@ -4,19 +4,30 @@ Stamp UWB（QM33120W）で Anchor パケットを受信し続け、受信時刻�
 スーパーフレームごとにまとめて、測位サーバへ UDP で送ります（`design/packet-spec.md` v0.2.1 5章）。
 位置の計算はしません（サーバの仕事）。
 
-## 配線（仮のピンアサイン）
+## 配線（HAT の回路図から）
 | Stamp UWB | RPi GPIO（BCM） | ヘッダのピン番号 | 備考 |
 |---|---|---|---|
 | MOSI | GPIO10（SPI0 MOSI） | 19 | |
 | MISO | GPIO9（SPI0 MISO） | 21 | |
 | CLK | GPIO11（SPI0 SCLK） | 23 | |
 | CSn | GPIO8（SPI0 CE0） | 24 | `/dev/spidev0.0` |
-| IRQ | GPIO25 | 22 | アクティブHigh。立ち上がりエッジで起きる |
-| RSTn | GPIO24 | 18 | Lowに引くだけ（Highは出力しない） |
-| WAKEUP | GPIO23 | 16 | 通常はLow |
-| 3V3 | — | — | **5V（ピン2）→ 高PSRR LDO → 3.3V**。RPiの3.3Vから直接取らない |
+| IRQ | GPIO7（SPI0 CE1） | 26 | アクティブHigh。立ち上がりエッジで起きる。**`dtoverlay=spi0-1cs` が必要**（下記） |
+| RSTn | GPIO25 | 22 | Lowに引くだけ（Highは出力しない） |
+| WAKEUP | GPIO1（ID_SC） | 28 | 通常はLow。HAT の EEPROM は載せない前提 |
+| 3V3 | — | 17（RPi の 3.3V） | 回路図ではこうなっている。下の「電源」を参照 |
 | GND | GND | 20 など | |
 
+HAT の他の信号（UWB のピンに指定すると起動時に止める。設定の `reserved_pins`）:
+UART0 TXD/RXD = GPIO14/15（8・10番）、DOWN = GPIO23（16番）、HALT = GPIO24（18番）、UART4 TXD/RXD = GPIO12/13（32・33番）。
+
+- **要確認**: 回路図のヘッダ記号（J2）は、書かれたピン番号のままだと 1番に +5V・10番に GND がつながり、実機と合わない。
+  奇数と偶数を入れ替える（裏から見た向き）と電源・GND・SPI・UART が全部合うので、そう読んで上の表にした。
+  **実物のテスターで確認する**（ヘッダ 2・4 番が HAT の +5V、22 番が Stamp UWB の RSTn、26 番が IRQ）
+- 以前の仮の値（IRQ=25・RSTn=24・WAKEUP=23）のままだと、HAT の HALT（24）と DOWN（23）を動かしてしまう
+- IRQ の GPIO7 は SPI0 の CE1。`/boot/firmware/config.txt` に `dtparam=spi=on` と `dtoverlay=spi0-1cs` を書いて再起動し、
+  CE1 を SPI から外す（外していないと `uwb-tagd -t` が「GPIO7 はすでに 'spi0 CS1' が使っています」と止める）
+- 電源: 回路図では Stamp UWB の 3V3 が RPi の 3.3V（17番）につながっていて、パスコンは 0.1µF だけ。
+  受信の感度・PLL のロックに影響しうるので、5V → 高PSRR の LDO → 3.3V と、10µF 程度のコンデンサの追加を検討する
 - FPCのピン配列は Stamp-S3 と互換性がないので、Stamp UWB F の資料で必ず確認する
 - アンテナ部分は基板の外に出し、周りに金属を置かない。Wi-Fiのアンテナからも離す
 - SPIを有効にする: `sudo raspi-config` → Interface Options → SPI
@@ -25,8 +36,17 @@ Stamp UWB（QM33120W）で Anchor パケットを受信し続け、受信時刻�
 ```bash
 sudo apt install build-essential
 make            # uwb-tagd と uwb-probe（ドライバ ../uwbdrv も一緒にビルド）
-make test       # ドライバのモックテスト（実機不要）
+make test       # ドライバのモックテスト、設定の検査のテストなど（実機不要）
 ```
+RPi に gcc が無いときは、PC でビルドして送れます（ARM64 向け・静的リンク）:
+```bash
+sudo apt install gcc-aarch64-linux-gnu libc6-dev-arm64-cross   # PC に1回だけ
+make clean && CFLAGS="-O2 -g -static" make CC=aarch64-linux-gnu-gcc uwb-tagd uwb-probe
+scp uwb-tagd uwb-probe <ユーザー>@<RPi>:
+make clean && make                                              # PC 向けに戻す
+```
+（`CFLAGS` はコマンドラインではなく環境変数で渡す。コマンドラインで渡すと Makefile の `-I../uwbdrv` が消える）
+
 外部ライブラリは不要です。ドライバは自作の `uwbdrv/`（DW3000 / QM33 のレジスタを直接操作。DEV_ID で切り替え）を使います。
 GPIOはカーネルのuAPI v2を直接使うので、libgpiod のバージョンにも依存しません。
 
@@ -48,8 +68,13 @@ GPIOはカーネルのuAPI v2を直接使うので、libgpiod のバージョン
 ## 2. 動かす
 ```bash
 cp uwb-tagd.conf.example my.conf   # node_type / node_id / server_host を書き換える
+./uwb-tagd -t -c my.conf           # 設定の確認だけ（誤りを全部出して終わる）
 ./uwb-tagd -c my.conf              # -v で詳細、-vv で受信ごとに表示
 ```
+設定の誤り（数字でない値・範囲外・ピンの重複・SPI や HAT の他の信号と同じピン・同じキー2回・宛先の書き間違い・
+spidev や GPIO が無い／他が使用中）は、ハードに触る前に「ファイル:行: キー: 内容」で全部出して、
+終了コード 78 で止まります。systemd はこの終了コードでは再起動しません（`RestartPreventExitStatus=78`）。
+`uwb-probe` も同じ確認をしてから動きます。
 5秒ごとに統計を表示します（受信数、Anchorパケット数、送った報告数、送信エラー）。
 
 常駐させる:
@@ -57,7 +82,14 @@ cp uwb-tagd.conf.example my.conf   # node_type / node_id / server_host を書き
 sudo make install                  # /usr/local/bin, /etc/uwb-tagd.conf, systemd
 sudo systemctl enable --now uwb-tagd
 journalctl -u uwb-tagd -f
+journalctl -u uwb-tagd -p warning   # 警告とエラーだけ
+systemctl status uwb-tagd           # Status: に最新の統計が出る
 ```
+- `Type=notify`: 無線の初期化まで終わってから「起動完了」になる（sd_notify を自前で実装。libsystemd は不要）
+- ウォッチドッグ（`WatchdogSec=5s`）: メインループが 5秒止まると、systemd が止めて再起動する。2026-11-24 に
+  `systemd-run --user`（疑似無線）で、プロセスを止める（SIGSTOP）と `Result=watchdog` で止められることを確認
+- 再起動: 異常終了・ウォッチドッグでは 2秒後に再起動し、回数の上限はない。設定の誤り（終了コード 78）では再起動しない
+- ログの優先度: journal へは行頭に `<3>`（エラー）〜`<7>`（詳細）を付けて出す。端末では付けない
 
 ## 3. サーバ側でログを取る
 ```bash
@@ -96,6 +128,11 @@ tools/fake_feed.py  試験用のフレーム送信
 ## 未確認・要調整
 - ドライバ（`uwbdrv/`）は、QM33120W の実機では **Tab5 での初期化・送信だけ確認済み**（2026-11-24）。RPi での受信はまだ。
   `uwb-probe id → init → rx` の順で確認する
+- RPi（Pi 5 + Ubuntu 24.04、2026-11-24）: `uwb-probe id` で DEV_ID 0xDECA0314 を確認（SPI の4本・RSTn の配線と電源は OK）。
+  **リセットを離してからチップが起動するまで約 12〜13ms** かかる（以前は 5ms しか待たず、最初の読み出しが 0 になっていた）。
+  Tab5（Anchor 0）1台を相手に、`init`（PLL ロック・受信機の校正）、`rx`（20.0Hz・受信エラー 0）、
+  `check 15 1`（PASS、WARN は OTP の水晶補正値なしだけ。IRQ は受信完了 249/249 で High）、
+  `uwb-tagd` → 有線 LAN → PC の `udp_logger.py`（12秒で 239 報告、欠け 0）まで確認
 - 受信電力の式（DW3000 の A=121.7）が QM33 でも同じか
 - `cir_q` は暫定（`255 - 12×(rx_pwr − fp_pwr)`）
 - ダブルバッファ受信は未使用（4ms間隔なら不要の見込み）
