@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 56 px
  * Bpp: 4
- * Opts: --font /tmp/tmp0kum12tv/Montserrat-Bold.ttf -r 0x20-0x7E --size 56 --bpp 4 --format lvgl --no-compress --lv-include lvgl.h --lv-font-name num_56b -o /home/claude/repo/tab5-anchor/components/anchor_ui/fonts/num_56b.c
+ * Opts: --font /tmp/tmpurpf17hd/Montserrat-Bold.ttf -r 0x20-0x7E --size 56 --bpp 4 --format lvgl --no-compress --lv-include lvgl.h --lv-font-name num_56b -o /home/claude/repo/tab5-anchor/components/anchor_ui/fonts/num_56b.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

@@ -3,17 +3,17 @@
  * デザインは CoRE の大会ツール（Auto Referee・審判パネル・フィールドビュー）に合わせた:
  * 濃紺の背景、角丸のカード、状態色で塗ったバナーとチップ、光るフィールド図。
  *
- *  ┌ ▌UWB Anchor  Node A2 ······ [スレーブ] [同期: OK] [UWB: 接続] ┐
+ *  ┌ ▌UWB ANCHOR  NODE A2 ······ [SLAVE] [SYNC OK] [UWB ONLINE] ┐
  *  ├──────────────────────── 状態色のライン ──────────────────────┤
- *  │ ┌ フィールド ──────────┐ ┌ A0 に同期して動作中 ─────────────┐ │
- *  │ │   A3 ●────────● A2   │ │ [送信 20Hz] [送信の遅れ 0] [受信エラー 3] │
- *  │ │    │  ⟋(⑥)   │     │ │ 受信中の Anchor                  3 台 │
- *  │ │   A0 ●────────◎ A1   │ │ (A0) Anchor 0 [マスター] [20 Hz] [▂▄▆█]│
+ *  │ ┌ FIELD ───────────────┐ ┌ SYNCED TO A0 ──────────────────┐ │
+ *  │ │   A3 ●────────● A2   │ │ [TX RATE 20] [LATE TX 0] [RX ERRORS 3] │
+ *  │ │    │  ⟋(⑥)   │     │ │ NEIGHBORS                3 LINKED │
+ *  │ │   A0 ●────────◎ A1   │ │ (A0) ANCHOR 0 [MASTER] [20 Hz] [▂▄▆█]│
  *  │ └──────────────────────┘ └──────────────────────────────────┘ │
- *  └ DEV 0xDECA0302 / コード 9 / アンテナ遅延 ...          [⚙ 設定] ┘
+ *  └ DEV 0xDECA0302 / CODE 9 / ANT DELAY ...         [⚙ SETTINGS] ┘
  *
- * 日本語は Noto Sans CJK JP から必要な文字だけを抜き出したフォント（fonts/）を使う。
- * 文字を増やしたら fonts/gen_fonts.py を実行し直すこと。
+ * 表示は英語。フォントは Montserrat（SIL OFL）の太さ違いを LVGL 形式にしたもの（fonts/）。
+ * ASCII 以外の文字を使ったら fonts/gen_fonts.py を実行し直すこと。
  */
 #include <math.h>
 #include <stdio.h>
@@ -21,10 +21,10 @@
 
 #include "anchor_ui.h"
 
-LV_FONT_DECLARE(jp_16);
-LV_FONT_DECLARE(jp_20);
-LV_FONT_DECLARE(jp_24b);
-LV_FONT_DECLARE(jp_32b);
+LV_FONT_DECLARE(ui_16);
+LV_FONT_DECLARE(ui_20);
+LV_FONT_DECLARE(ui_24b);
+LV_FONT_DECLARE(ui_32b);
 LV_FONT_DECLARE(num_56b);
 
 /* ---- 色（CoRE のツールに合わせる） ---- */
@@ -55,6 +55,7 @@ static app_state_t *s_app;
 
 /* ヘッダ */
 static lv_obj_t *l_node, *o_chip[3], *l_chip[3], *o_line;
+static int s_chip_w[3];
 /* バナー・指標 */
 static lv_obj_t *o_banner, *l_banner;
 static lv_obj_t *o_tile[3], *l_tile_cap[3], *l_tile_val[3], *l_tile_unit[3];
@@ -101,6 +102,13 @@ static lv_obj_t *text(lv_obj_t *p, const lv_font_t *f, uint32_t col, int x, int 
     return l;
 }
 
+/* 大文字のラベルは字間を空けて、ツールらしい見た目にする */
+static lv_obj_t *caps_style(lv_obj_t *l, int space)
+{
+    lv_obj_set_style_text_letter_space(l, space, 0);
+    return l;
+}
+
 static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, uint32_t border, const char *s,
                         lv_event_cb_t cb)
 {
@@ -116,8 +124,9 @@ static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, ui
         outline(b, border, 2);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *l = lv_label_create(b);
-    lv_obj_set_style_text_font(l, &jp_24b, 0);
+    lv_obj_set_style_text_font(l, &ui_24b, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
+    lv_obj_set_style_text_letter_space(l, 1, 0);
     lv_label_set_text(l, s);
     lv_obj_center(l);
     return b;
@@ -160,7 +169,7 @@ static void set_refresh(void)
     lv_label_set_text_fmt(l_set_id, "%u", s_app->pending.anchor_id);
     lv_obj_align(l_set_id, LV_ALIGN_TOP_MID, 0, 140);
     lv_label_set_text(l_set_note, s_app->pending.anchor_id != s_app->settings.anchor_id
-                                      ? "保存して再起動すると反映されます" : "現在の ID");
+                                      ? "APPLIES AFTER REBOOT" : "CURRENT ID");
     lv_obj_align(l_set_note, LV_ALIGN_TOP_MID, 0, 232);
 }
 static void on_open(lv_event_t *e) { anchor_ui_view_show_settings(true); }
@@ -202,22 +211,22 @@ static void build_modal(void)
     lv_obj_t *m = box(o_modal, (W - mw) / 2, (H - mh) / 2, mw, mh, C_PANEL, 16);
     outline(m, C_BORDER, 1);
     box(m, 32, 30, 6, 36, C_ORANGE, 3);
-    text(m, &jp_32b, C_TEXT, 52, 28, "設定");
+    caps_style(text(m, &ui_32b, C_TEXT, 52, 28, "SETTINGS"), 2);
     /* Anchor ID のグループ（Auto Referee の「スタンドアロン設定」の枠に合わせる） */
     lv_obj_t *g = box(m, 32, 90, mw - 64, 180, C_PANEL, 10);
     outline(g, C_BORDER, 1);
-    text(g, &jp_20, C_MUTED, 20, 12, "Anchor ID（スロット番号）");
+    caps_style(text(g, &ui_16, C_MUTED, 20, 14, "ANCHOR ID  /  TDMA SLOT"), 2);
     const int cx = (mw - 64) / 2;
     button(g, cx - 66 - 16 - 90, 50, 90, 90, C_CARD, C_BORDER, LV_SYMBOL_MINUS, on_minus);
     lv_obj_t *v = box(g, cx - 66, 50, 132, 90, C_BG, 10);
     outline(v, C_FIELD, 2);
     button(g, cx + 66 + 16, 50, 90, 90, C_CARD, C_BORDER, LV_SYMBOL_PLUS, on_plus);
     l_set_id = text(m, &num_56b, C_TEXT, 0, 140, "0");
-    l_set_note = text(m, &jp_16, C_MUTED, 0, 232, "");
-    text(m, &jp_16, C_DIM, 32, 288, "アンテナ遅延などは、シリアルコンソールの set / save で変更します");
+    l_set_note = text(m, &ui_16, C_MUTED, 0, 232, "");
+    text(m, &ui_16, C_DIM, 32, 288, "Antenna delay and preamble code: serial console (set / save)");
     const int bw = (mw - 64 - 16) / 2;
-    button(m, 32, mh - 32 - 72, bw, 72, C_CARD, C_BORDER, "キャンセル", on_cancel);
-    button(m, 32 + bw + 16, mh - 32 - 72, bw, 72, C_ORANGE, 0, "保存して再起動", on_save);
+    button(m, 32, mh - 32 - 72, bw, 72, C_CARD, C_BORDER, "CANCEL", on_cancel);
+    button(m, 32 + bw + 16, mh - 32 - 72, bw, 72, C_ORANGE, 0, "SAVE & REBOOT", on_save);
     lv_obj_add_flag(o_modal, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -226,8 +235,8 @@ static void build_map(lv_obj_t *scr)
 {
     lv_obj_t *p = box(scr, 24, 104, 552, 556, C_PANEL, 14);
     outline(p, C_BORDER, 1);
-    text(p, &jp_24b, C_TEXT, 24, 18, "フィールド");
-    text(p, &jp_16, C_ORANGE, 160, 26, "ANCHOR MAP");
+    caps_style(text(p, &ui_24b, C_TEXT, 24, 18, "FIELD"), 2);
+    caps_style(text(p, &ui_16, C_ORANGE, 124, 25, "ANCHOR MAP  12 x 8 m"), 2);
 
     s_fx = 36;
     s_fy = 92 + 8 * S_PX + 16;
@@ -293,20 +302,20 @@ static void build_map(lv_obj_t *scr)
         o_node[i] = box(p, (int)c.x - 14, (int)c.y - 14, 28, 28, C_TRACK, LV_RADIUS_CIRCLE);
         outline(o_node[i], C_BG, 3);
         bool top = k_anchor_pos[i][1] > 4;
-        l_node_id[i] = text(p, &jp_20, C_MUTED, (int)c.x - 14, top ? (int)c.y - 46 : (int)c.y + 20, "");
+        l_node_id[i] = text(p, &ui_20, C_MUTED, (int)c.x - 14, top ? (int)c.y - 46 : (int)c.y + 20, "");
     }
     /* 凡例 */
     const int ly = 498;
     const struct { uint32_t c; const char *t; } leg[4] = {
-        { C_GREEN_L, "受信中" }, { C_AMBER, "弱い" }, { C_TRACK, "未受信" }, { C_ORANGE, "自分" } };
+        { C_GREEN_L, "LINKED" }, { C_AMBER, "WEAK" }, { C_TRACK, "NO SIGNAL" }, { C_ORANGE, "THIS NODE" } };
     int lx = 24;
     for (int k = 0; k < 4; k++) {
         box(p, lx, ly + 6, 16, 16, leg[k].c, LV_RADIUS_CIRCLE);
-        lv_obj_t *l = text(p, &jp_16, C_MUTED, lx + 24, ly + 2, leg[k].t);
+        lv_obj_t *l = text(p, &ui_16, C_MUTED, lx + 24, ly + 2, leg[k].t);
         lv_obj_update_layout(l);
         lx += 24 + lv_obj_get_width(l) + 28;
     }
-    text(p, &jp_16, C_DIM, 24, 526, "位置は ID からの想定（四隅 → 長辺の中央）");
+    text(p, &ui_16, C_DIM, 24, 526, "Positions assumed from ID: corners, then long-side centers");
 }
 
 /* ---- 本体 ---- */
@@ -321,12 +330,13 @@ void anchor_ui_view_build(lv_display_t *disp, app_state_t *app)
 
     /* ヘッダ */
     box(scr, 24, 22, 6, 40, C_ORANGE, 3);
-    lv_obj_t *title = text(scr, &jp_32b, C_TEXT, 44, 20, "UWB Anchor");
+    lv_obj_t *title = text(scr, &ui_32b, C_TEXT, 44, 20, "UWB ANCHOR");
+    caps_style(title, 3);
     lv_obj_update_layout(title);
-    l_node = text(scr, &jp_32b, C_ORANGE, 44 + lv_obj_get_width(title) + 20, 20, "");
+    l_node = text(scr, &ui_32b, C_ORANGE, 44 + lv_obj_get_width(title) + 20, 20, "");
     for (int i = 0; i < 3; i++) {
         o_chip[i] = box(scr, W - 24 - (3 - i) * 196 + 16, 14, 180, 56, C_CARD, 10);
-        l_chip[i] = text(o_chip[i], &jp_24b, C_TEXT, 0, 0, "");
+        l_chip[i] = caps_style(text(o_chip[i], &ui_24b, C_TEXT, 0, 0, ""), 1);
     }
     o_line = box(scr, 0, 84, W, 3, C_GREEN_L, 0);
     glow(o_line, C_GREEN_L, 20);
@@ -336,42 +346,43 @@ void anchor_ui_view_build(lv_display_t *disp, app_state_t *app)
     /* 右側: バナー・指標・一覧 */
     const int rx = 600, rw = W - 24 - rx;
     o_banner = box(scr, rx, 104, rw, 72, C_GREEN, 10);
-    l_banner = text(o_banner, &jp_32b, C_TEXT, 24, 0, "");
+    l_banner = caps_style(text(o_banner, &ui_32b, C_TEXT, 24, 0, ""), 2);
 
-    const char *caps[3] = { "送信レート", "送信の遅れ", "受信エラー" };
+    const char *caps[3] = { "TX RATE", "LATE TX", "RX ERRORS" };
     const int tw = (rw - 2 * 16) / 3;
     for (int i = 0; i < 3; i++) {
         o_tile[i] = box(scr, rx + i * (tw + 16), 192, tw, 120, C_CARD, 12);
         outline(o_tile[i], C_BORDER, 1);
-        l_tile_cap[i] = text(o_tile[i], &jp_20, C_MUTED, 20, 12, caps[i]);
+        l_tile_cap[i] = caps_style(text(o_tile[i], &ui_16, C_MUTED, 20, 14, caps[i]), 2);
         l_tile_val[i] = text(o_tile[i], &num_56b, C_TEXT, 20, 42, "");
-        l_tile_unit[i] = text(o_tile[i], &jp_20, C_MUTED, 0, 72, "");
+        l_tile_unit[i] = text(o_tile[i], &ui_20, C_MUTED, 0, 72, "");
     }
 
-    text(scr, &jp_20, C_MUTED, rx, 330, "受信中の Anchor");
-    l_nb_count = text(scr, &jp_20, C_MUTED, rx + rw - 60, 330, "");
-    l_nb_empty = text(scr, &jp_24b, C_DIM, rx, 380, "まだ受信していません");
+    caps_style(text(scr, &ui_20, C_MUTED, rx, 330, "NEIGHBORS"), 2);
+    l_nb_count = caps_style(text(scr, &ui_20, C_MUTED, rx + rw - 60, 330, ""), 2);
+    l_nb_empty = text(scr, &ui_24b, C_DIM, rx, 380, "NO ANCHORS RECEIVED YET");
     for (int i = 0; i < ANCHOR_MAX_IDS; i++) {
         lv_obj_t *c = box(scr, rx, 366, rw, 72, C_CARD, 12);
         outline(c, C_BORDER, 1);
         s_row[i].card = c;
         s_row[i].badge = box(c, 14, 10, 52, 52, C_TRACK, LV_RADIUS_CIRCLE);
-        s_row[i].badge_l = text(s_row[i].badge, &jp_24b, C_TEXT, 0, 0, "");
-        s_row[i].name = text(c, &jp_24b, C_TEXT, 84, 0, "");
-        s_row[i].tag = box(c, 210, 0, 96, 32, C_ORANGE, 16);
-        lv_obj_t *tl = text(s_row[i].tag, &jp_16, C_INK, 0, 0, "マスター");
+        s_row[i].badge_l = text(s_row[i].badge, &ui_24b, C_TEXT, 0, 0, "");
+        s_row[i].name = caps_style(text(c, &ui_20, C_TEXT, 84, 0, ""), 1);
+        s_row[i].tag = box(c, 210, 0, 104, 30, C_ORANGE, 15);
+        lv_obj_t *tl = text(s_row[i].tag, &ui_16, C_INK, 0, 0, "MASTER");
+        caps_style(tl, 1);
         lv_obj_center(tl);
         s_row[i].rate_box = box(c, rw - 330, 8, 150, 56, C_BG, 10);
-        s_row[i].rate = text(s_row[i].rate_box, &jp_24b, C_GREEN_L, 0, 0, "");
+        s_row[i].rate = text(s_row[i].rate_box, &ui_24b, C_GREEN_L, 0, 0, "");
         for (int k = 0; k < 4; k++)
             s_row[i].sig[k] = box(c, rw - 160 + k * 13, 30, 9, 10, C_TRACK, 2);
-        s_row[i].dbm = text(c, &jp_16, C_MUTED, rw - 100, 0, "");
+        s_row[i].dbm = text(c, &ui_16, C_MUTED, rw - 100, 0, "");
         lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* フッタ */
-    l_footer = text(scr, &jp_16, C_MUTED, 24, 684, "");
-    button(scr, W - 24 - 180, 670, 180, 44, C_CARD, C_BORDER, LV_SYMBOL_SETTINGS "  設定", on_open);
+    l_footer = text(scr, &ui_16, C_MUTED, 24, 684, "");
+    button(scr, W - 24 - 230, 670, 230, 44, C_CARD, C_BORDER, LV_SYMBOL_SETTINGS "  SETTINGS", on_open);
 
     build_modal();
     anchor_ui_view_update(app);
@@ -383,7 +394,21 @@ static void chip(int i, const char *s, uint32_t bg, uint32_t border, uint32_t fg
     lv_obj_set_style_text_color(l_chip[i], lv_color_hex(fg), 0);
     lv_obj_set_style_bg_color(o_chip[i], lv_color_hex(bg), 0);
     outline(o_chip[i], border, border == bg ? 0 : 2);
+    int w = lv_text_get_width(s, strlen(s), &ui_24b, 1) + 56;
+    s_chip_w[i] = w < 150 ? 150 : w;
+    lv_obj_set_width(o_chip[i], s_chip_w[i]);
     lv_obj_center(l_chip[i]);
+}
+
+/* チップを右から詰めて並べる */
+static void layout_chips(void)
+{
+    int x = W - 24;
+    for (int i = 2; i >= 0; i--) {
+        x -= s_chip_w[i];
+        lv_obj_set_x(o_chip[i], x);
+        x -= 14;
+    }
 }
 
 static uint32_t quality_color(float hz)
@@ -398,48 +423,49 @@ void anchor_ui_view_update(const app_state_t *app)
     char t[128];
 
     /* ---- ヘッダ ---- */
-    lv_label_set_text_fmt(l_node, "Node A%d", me);
+    lv_label_set_text_fmt(l_node, "NODE A%d", me);
     uint32_t line_col;
     if (!app->uwb_ok) {
         chip(0, "---", C_CARD, C_BORDER, C_MUTED);
-        chip(1, "同期: ---", C_CARD, C_BORDER, C_MUTED);
-        chip(2, "UWB: エラー", C_RED, C_RED, C_TEXT);
+        chip(1, "SYNC ---", C_CARD, C_BORDER, C_MUTED);
+        chip(2, "UWB ERROR", C_RED, C_RED, C_TEXT);
         line_col = C_RED_L;
     } else {
         if (s->is_master)
-            chip(0, LV_SYMBOL_OK " マスター", 0x3A2606, C_ORANGE, C_ORANGE);
+            chip(0, LV_SYMBOL_OK " MASTER", 0x3A2606, C_ORANGE, C_ORANGE);
         else
-            chip(0, "スレーブ", C_CARD, C_BORDER, C_TEXT);
+            chip(0, "SLAVE", C_CARD, C_BORDER, C_TEXT);
         if (s->synced)
-            chip(1, "同期: OK", C_GREEN, C_GREEN, C_TEXT);
+            chip(1, "SYNC OK", C_GREEN, C_GREEN, C_TEXT);
         else
-            chip(1, "同期: 探索中", C_AMBER_D, C_AMBER_D, C_AMBER);
-        chip(2, "UWB: 接続", C_GREEN, C_GREEN, C_TEXT);
+            chip(1, "SEARCHING", C_AMBER_D, C_AMBER_D, C_AMBER);
+        chip(2, "UWB ONLINE", C_GREEN, C_GREEN, C_TEXT);
         line_col = s->synced ? C_GREEN_L : C_AMBER;
     }
+    layout_chips();
     lv_obj_set_style_bg_color(o_line, lv_color_hex(line_col), 0);
     lv_obj_set_style_shadow_color(o_line, lv_color_hex(line_col), 0);
 
     /* ---- バナー ---- */
     uint32_t bcol = C_GREEN;
     if (!app->uwb_ok) {
-        const char *e = "UWB を初期化しています…";
+        const char *e = "INITIALIZING UWB...";
         switch (app->uwb_err_code) {
-        case DW3K_ERR_SPI: e = "UWB エラー: SPI / GPIO の初期化に失敗"; break;
-        case DW3K_ERR_NO_DEVICE: e = "UWB エラー: チップが見つかりません"; break;
-        case DW3K_ERR_RCINIT: e = "UWB エラー: チップが起動しません"; break;
-        case DW3K_ERR_PLL: e = "UWB エラー: PLL がロックしません"; break;
-        case DW3K_ERR_PGF_CAL: e = "UWB エラー: 受信機の校正に失敗"; break;
+        case DW3K_ERR_SPI: e = "UWB ERROR  /  SPI OR GPIO INIT FAILED"; break;
+        case DW3K_ERR_NO_DEVICE: e = "UWB ERROR  /  CHIP NOT FOUND"; break;
+        case DW3K_ERR_RCINIT: e = "UWB ERROR  /  CHIP DID NOT START"; break;
+        case DW3K_ERR_PLL: e = "UWB ERROR  /  PLL NOT LOCKED"; break;
+        case DW3K_ERR_PGF_CAL: e = "UWB ERROR  /  RX CALIBRATION FAILED"; break;
         default: break;
         }
         snprintf(t, sizeof t, "%s", e);
         bcol = app->uwb_err_code ? C_RED : C_CARD;
     } else if (s->is_master) {
-        snprintf(t, sizeof t, "マスターとして動作中");
+        snprintf(t, sizeof t, "RUNNING AS MASTER");
     } else if (s->synced) {
-        snprintf(t, sizeof t, "A%d に同期して動作中", s->master_id);
+        snprintf(t, sizeof t, "SYNCED TO A%d", s->master_id);
     } else {
-        snprintf(t, sizeof t, "マスターを探しています…");
+        snprintf(t, sizeof t, "SEARCHING FOR MASTER...");
         bcol = C_AMBER_D;
     }
     lv_label_set_text(l_banner, t);
@@ -452,9 +478,9 @@ void anchor_ui_view_update(const app_state_t *app)
     lv_label_set_text(l_tile_val[0], app->uwb_ok ? t : "-");
     lv_label_set_text(l_tile_unit[0], app->uwb_ok ? "Hz" : "");
     lv_label_set_text_fmt(l_tile_val[1], "%lu", late);
-    lv_label_set_text(l_tile_unit[1], "回");
+    lv_label_set_text(l_tile_unit[1], "");
     lv_label_set_text_fmt(l_tile_val[2], "%lu", (unsigned long)s->rx_err);
-    lv_label_set_text(l_tile_unit[2], "回");
+    lv_label_set_text(l_tile_unit[2], "");
     for (int i = 0; i < 3; i++) {
         /* 問題があるタイルは黄色で塗る（審判パネルのカウントダウンと同じ見せ方） */
         bool warn = (i == 0 && app->uwb_ok && app->tx_rate_hz < 18) || (i == 1 && late > 0);
@@ -491,19 +517,20 @@ void anchor_ui_view_update(const app_state_t *app)
         lv_obj_set_pos(s_row[i].badge, 14, 10);
         lv_obj_set_style_bg_color(s_row[i].badge, lv_color_hex(s->master_id == i ? C_ORANGE : 0x2B3A55), 0);
         lv_label_set_text_fmt(s_row[i].badge_l, "A%d", i);
-        lv_obj_set_style_text_font(s_row[i].badge_l, big ? &jp_24b : &jp_16, 0);
+        lv_obj_set_style_text_font(s_row[i].badge_l, big ? &ui_24b : &ui_16, 0);
         lv_obj_set_style_text_color(s_row[i].badge_l, lv_color_hex(s->master_id == i ? C_INK : C_TEXT), 0);
         lv_obj_center(s_row[i].badge_l);
-        lv_label_set_text_fmt(s_row[i].name, "Anchor %d", i);
+        lv_label_set_text_fmt(s_row[i].name, "ANCHOR %d", i);
         lv_obj_align(s_row[i].name, LV_ALIGN_LEFT_MID, 14 + bd + 18, 0);
         if (s->master_id == i)
             lv_obj_remove_flag(s_row[i].tag, LV_OBJ_FLAG_HIDDEN);
         else
             lv_obj_add_flag(s_row[i].tag, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_align(s_row[i].tag, LV_ALIGN_LEFT_MID, 14 + bd + 18 + 140, 0);
+        lv_obj_update_layout(s_row[i].name);
+        lv_obj_align(s_row[i].tag, LV_ALIGN_LEFT_MID, 14 + bd + 18 + lv_obj_get_width(s_row[i].name) + 14, 0);
         /* 受信レート（審判パネルの「ピットイン」ボタンのような枠） */
-        lv_obj_set_size(s_row[i].rate_box, 150, rh - 16);
-        lv_obj_set_pos(s_row[i].rate_box, cw - 330, 8);
+        lv_obj_set_size(s_row[i].rate_box, 130, rh - 16);
+        lv_obj_set_pos(s_row[i].rate_box, cw - 306, 8);
         outline(s_row[i].rate_box, qc, 2);
         lv_obj_set_style_bg_color(s_row[i].rate_box, lv_color_hex(qc == C_GREEN_L ? 0x10231A : 0x2A2008), 0);
         snprintf(t, sizeof t, "%.0f Hz", hz);
@@ -524,7 +551,9 @@ void anchor_ui_view_update(const app_state_t *app)
         lv_label_set_text(s_row[i].dbm, t);
         lv_obj_align(s_row[i].dbm, LV_ALIGN_LEFT_MID, cw - 100, 0);
     }
-    lv_label_set_text_fmt(l_nb_count, "%d 台", n);
+    lv_label_set_text_fmt(l_nb_count, "%d LINKED", n);
+    lv_obj_update_layout(l_nb_count);
+    lv_obj_set_x(l_nb_count, W - 24 - lv_obj_get_width(l_nb_count));
     if (n)
         lv_obj_add_flag(l_nb_empty, LV_OBJ_FLAG_HIDDEN);
     else
@@ -553,9 +582,9 @@ void anchor_ui_view_update(const app_state_t *app)
             lv_obj_set_style_shadow_width(o_node[i], 0, 0);
         lv_obj_set_style_text_color(l_node_id[i], lv_color_hex(i == me ? C_ORANGE : heard ? C_TEXT : C_MUTED), 0);
         if (i == me)
-            lv_label_set_text_fmt(l_node_id[i], "A%d 自分", i);
+            lv_label_set_text_fmt(l_node_id[i], "A%d  YOU", i);
         else if (s->master_id == i)
-            lv_label_set_text_fmt(l_node_id[i], "A%d マスター", i);
+            lv_label_set_text_fmt(l_node_id[i], "A%d  MASTER", i);
         else
             lv_label_set_text_fmt(l_node_id[i], "A%d", i);
         /* 右端のノードはラベルを左に寄せる */
@@ -581,7 +610,7 @@ void anchor_ui_view_update(const app_state_t *app)
     }
 
     /* ---- フッタ ---- */
-    lv_label_set_text_fmt(l_footer, "DEV 0x%08lX  /  コード %u  /  アンテナ遅延 %u / %u  /  cfg %u",
+    lv_label_set_text_fmt(l_footer, "DEV 0x%08lX   /   CODE %u   /   ANT DELAY %u / %u   /   CFG %u",
                           (unsigned long)app->dev_id, app->settings.preamble_code, app->settings.rx_ant_delay,
                           app->settings.tx_ant_delay, app->settings.cfg_ver);
 }

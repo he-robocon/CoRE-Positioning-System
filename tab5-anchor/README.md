@@ -54,22 +54,22 @@ anchor> save                 保存して再起動
 画面ありのビルドでは、画面の「ID −／ID ＋」と「SAVE & REBOOT」でも ID を変えられます。
 
 ### 画面（横長 1280×720）
-CoRE の大会ツール（Auto Referee・審判パネル・フィールドビュー）に合わせたデザインです。
+CoRE の大会ツール（Auto Referee・審判パネル・フィールドビュー）に合わせたデザインで、表示は英語です。
 実際の LVGL 9.2 で描画した画像（`make -C test ui LVGL_DIR=...` で再生成できる。Tab5 実機の写真ではない）:
 
 ![画面](docs/ui_all.png)
 
-- **ヘッダ**: ノード名（Node A2）と、役割・同期・UWB の状態チップ。下のラインが状態色（緑・黄・赤）で光る
-- **フィールド（左）**: 12m×8m のフィールド図に Anchor を ID の想定位置で表示。自分はオレンジで大きく光り、
-  受信中の相手へ線を引く（受信が弱いと赤い線）。ノードの色は 緑＝受信中、黄＝弱い、灰＝未受信
-- **バナー**: 「A0 に同期して動作中」「マスターとして動作中」「UWB エラー: …」を状態色で表示
-- **指標**: 送信レート・送信の遅れ・受信エラー。問題があるタイルは黄色で塗る
-- **受信中の Anchor**: 1台ずつ、受信レート（枠の色で良し悪し）と電波の強さ（4本）。マスターには印。5台までは1画面に収まる
-- **設定**: 右下のボタンで開く。Anchor ID を − / ＋ で選び、「保存して再起動」
+- **ヘッダ**: `UWB ANCHOR  NODE A2` と状態チップ（`MASTER`/`SLAVE`、`SYNC OK`/`SEARCHING`、`UWB ONLINE`/`UWB ERROR`）。下のラインが状態色で光る
+- **FIELD（左）**: 12m×8m のフィールド図に Anchor を ID の想定位置で表示。自分（`YOU`）はオレンジで光り、
+  受信中の相手へ線を引く（弱いと赤）。ノードの色は `LINKED` 緑、`WEAK` 黄、`NO SIGNAL` 灰
+- **バナー**: `SYNCED TO A0` / `RUNNING AS MASTER` / `SEARCHING FOR MASTER...` / `UWB ERROR / ...`
+- **指標**: `TX RATE`・`LATE TX`・`RX ERRORS`。問題があるタイルは黄色で塗る
+- **NEIGHBORS**: 1台ずつ、受信レート（枠の色で良し悪し）と電波の強さ（4本）、マスターには `MASTER`。5台まで1画面に収まる
+- **SETTINGS**: 右下のボタンで開く。Anchor ID を − / ＋ で選び、`SAVE & REBOOT`
 
-日本語は Noto Sans CJK JP（SIL OFL）から必要な文字だけを抜き出したフォント（`components/anchor_ui/fonts/`）を使っています。
-画面の文字列を増やしたら `fonts/gen_fonts.py` を実行し直してください。
-Tab5 のパネルは縦長なので、LVGL のソフトウェア回転で 90° 回して横長にしています（menuconfig → UWB Anchor 画面）。
+フォントは Montserrat（SIL OFL）の Medium / SemiBold / Bold を LVGL 形式にしたもの（`components/anchor_ui/fonts/`、
+生成は `fonts/gen_fonts.py`）。Tab5 のパネルは縦長なので、LVGL のソフトウェア回転で 90° 回して横長にしています
+（menuconfig → UWB Anchor 画面）。
 
 画面とログ（5秒ごと）には、役割（MASTER/slave）、同期の状態、送信レート、間に合わなかった回数、
 Anchorごとの受信レートと第1到来波の電力が出ます。

@@ -1,8 +1,7 @@
-このフォルダのフォント（jp_*.c, num_56b.c）は、次のフォントから必要な文字だけを抜き出して LVGL 形式に変換したものです。
-どちらも SIL Open Font License 1.1 で、変換後も同じライセンスに従います。
+このフォルダのフォント（ui_*.c, num_56b.c）は、Montserrat の可変フォントから太さ（Medium / SemiBold / Bold）を
+切り出し、ASCII の範囲だけを LVGL 形式に変換したものです。SIL Open Font License 1.1 に従います。
 
-- jp_16 / jp_20 / jp_24b / jp_32b: Noto Sans CJK JP — © 2014-2021 Adobe (http://www.adobe.com/)
-- num_56b: Montserrat Bold — Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git)
+Montserrat — Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git)
 
 ----
 
