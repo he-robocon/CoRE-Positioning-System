@@ -1,0 +1,68 @@
+/* M5-Bus の 5V を入れる（画面なしのビルド用。I2C で IO エキスパンダのレジスタを直接書く）
+ *
+ * PI4IOE5V6408 のレジスタ（espressif/esp_io_expander_pi4ioe5v6408 のドライバと同じ番号）:
+ *   0x03 入出力の向き（1 = 出力）
+ *   0x05 出力の値（1 = High）
+ *   0x07 出力を切り離す（1 = ハイインピーダンス、0 = プッシュプルで出力）
+ * ほかのピン（画面・タッチ・スピーカーなど）を変えないよう、読んでから自分のビットだけ変える。
+ * 一瞬 Low が出ないよう、出力の値 → 切り離しの解除 → 向き の順に書く。
+ */
+#include "board_power.h"
+
+#include "driver/i2c_master.h"
+#include "esp_check.h"
+#include "esp_log.h"
+
+#define I2C_SDA     31  /* Tab5 の内部 I2C（BSP の BSP_I2C_SDA / SCL、公式 PinMap の G31 / G32） */
+#define I2C_SCL     32
+#define I2C_HZ      400000
+#define I2C_TIMEOUT 50  /* ms */
+
+#define REG_IO_DIR  0x03
+#define REG_OUT_SET 0x05
+#define REG_OUT_HIZ 0x07
+
+static const char *TAG = "power";
+
+static esp_err_t set_bit(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t mask, int on)
+{
+    uint8_t v = 0;
+    ESP_RETURN_ON_ERROR(i2c_master_transmit_receive(dev, &reg, 1, &v, 1, I2C_TIMEOUT), TAG, "read 0x%02x", reg);
+    uint8_t w[2] = {reg, (uint8_t)(on ? (v | mask) : (v & ~mask))};
+    if (w[1] == v)
+        return ESP_OK;
+    return i2c_master_transmit(dev, w, sizeof w, I2C_TIMEOUT);
+}
+
+__attribute__((weak)) esp_err_t board_ext5v_enable(void)
+{
+    i2c_master_bus_handle_t bus = NULL;
+    const i2c_master_bus_config_t bc = {
+        .i2c_port = -1, /* 空いているポートを自動で選ぶ */
+        .sda_io_num = I2C_SDA,
+        .scl_io_num = I2C_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .flags.enable_internal_pullup = true,
+    };
+    ESP_RETURN_ON_ERROR(i2c_new_master_bus(&bc, &bus), TAG, "I2C bus");
+
+    i2c_master_dev_handle_t dev = NULL;
+    const i2c_device_config_t dc = {
+        .device_address = BOARD_EXT5V_EXPANDER_ADDR,
+        .scl_speed_hz = I2C_HZ,
+    };
+    esp_err_t e = i2c_master_bus_add_device(bus, &dc, &dev);
+    const uint8_t m = 1u << BOARD_EXT5V_EXPANDER_PIN;
+    if (e == ESP_OK)
+        e = set_bit(dev, REG_OUT_SET, m, 1);
+    if (e == ESP_OK)
+        e = set_bit(dev, REG_OUT_HIZ, m, 0);
+    if (e == ESP_OK)
+        e = set_bit(dev, REG_IO_DIR, m, 1);
+
+    /* 5V は入ったままになる（エキスパンダが値を保つ）。バスは他で使わないので片付ける */
+    if (dev)
+        i2c_master_bus_rm_device(dev);
+    i2c_del_master_bus(bus);
+    return e;
+}

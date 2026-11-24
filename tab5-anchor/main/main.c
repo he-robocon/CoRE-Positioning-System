@@ -10,6 +10,7 @@
 
 #include "anchor_core.h"
 #include "app.h"
+#include "board_power.h"
 #include "dw3k.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -131,7 +132,17 @@ void app_main(void)
     ESP_LOGI(TAG, "設定: id=%u code=%u ant=%u/%u", g_app.settings.anchor_id, g_app.settings.preamble_code,
              g_app.settings.rx_ant_delay, g_app.settings.tx_ant_delay);
 
+    /* 画面を先に起動する（BSP が IO エキスパンダをリセットするので、5V はその後に入れる） */
     anchor_ui_start(&g_app);
+#if CONFIG_ANCHOR_EXT5V_ENABLE
+    /* Stamp UWB の電源（M5-Bus の 5V → 基板の LDO → 3.3V）。入れてから少し待って UWB を初期化する */
+    e = board_ext5v_enable();
+    if (e == ESP_OK)
+        ESP_LOGI(TAG, "M5-Bus の 5V（EXT5V_EN）を入れました");
+    else
+        ESP_LOGE(TAG, "M5-Bus の 5V（EXT5V_EN）を入れられません: %s", esp_err_to_name(e));
+    vTaskDelay(pdMS_TO_TICKS(50));
+#endif
     xTaskCreatePinnedToCore(uwb_task, "uwb", 6144, NULL, configMAX_PRIORITIES - 2, NULL, 1);
     xTaskCreatePinnedToCore(stats_task, "stats", 4096, NULL, 3, NULL, 0);
     console_start();

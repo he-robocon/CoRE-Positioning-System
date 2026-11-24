@@ -42,7 +42,7 @@ Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。
 
 ## 実機の状況（2026-11-24）
 - ハードは完成済み: **Anchor 4台、UWB 付き RPi 1台**（増設の予定なし）。ただし開発環境から実機に触れない時期がある
-- **ドライバ・ファームは実機で未確認**。未確認の値: DEV_ID の model、OTP の有無、受信電力の式（A=121.7）、送信電力、Tab5 の画面の回転（画面ありのビルドは v5.4.4 で通ることを確認済み）、M5-Bus 5V（BSP に有効にする関数がない。`tab5-anchor/README.md`）
+- **ドライバ・ファームは実機で未確認**。未確認の値: DEV_ID の model、OTP の有無、受信電力の式（A=121.7）、送信電力、Tab5 の画面の回転（画面ありのビルドは v5.4.4 で通ることを確認済み）。Tab5 実機（2026-11-24）: M5-Bus 5V はファームで EXT5V_EN を入れて解決、DEV_ID=0xDECA0314、送信が約17秒周期で半分 late になる問題が未解決（`tab5-anchor/README.md`）
 - ピン: Tab5 は Stamp UWB 基板の回路図から決めた値（Kconfig。`tab5-anchor/README.md` の配線の表）。RPi は仮の値（`uwb-tagd.conf`）で、実配線と照合が必要
 - 実機がないときは、シミュレータ・疑似無線（`radio = fake`）・モックチップ・ログ再生で確かめる。実機で確かめるべきことは、推測で値を決めずに TODO とチェックリストに残す
 

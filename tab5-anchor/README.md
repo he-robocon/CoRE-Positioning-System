@@ -154,15 +154,13 @@ test/                ホストPCでの複数台シミュレーション
   `ID −／ID ＋` が押した位置で反応するかを見る
 - **画面の速さ**: 回転は CPU で行う（esp_lvgl_port の PPA＝画像処理の回路を使う設定 `LVGL_PORT_ENABLE_PPA` は既定で無効のまま）。
   1秒ごとの更新が UWB の処理（コア1）の邪魔をしないか、ログの `late=` が 0 のままか見る。重ければ PPA を有効にして試す
-- **M5-Bus の 5V（EXT5V_EN）**: BSP 1.3.3 には 5V を入れる関数がない（`bsp_feature_enable` の項目は
-  LCD・TOUCH・SPEAKER・CAMERA・USB・WIFI だけ）。さらに **画面ありのビルドでは、BSP が画面の電源を入れるときに
-  1つ目の IO エキスパンダ（PI4IOE5V6408、I2C のピン増設チップ）をリセットし、全ピンを入力・プルなしにする**。
-  EXT5V_EN がこのチップにつながっていれば、画面ありでは 5V が出ない可能性がある（画面なしではこのチップに触らない）。
-  画面の起動は UWB の初期化より前なので、動作中に急に切れることはない。
-  実機で、画面あり・なしの両方で M5-Bus の 28番ピンをテスターで測る。出ていなければ、回路図で EXT5V_EN が
-  どちらのエキスパンダの何番ピンかを確かめ、`bsp_io_expander_init()`（または `bsp_io_expander1_init()`）で得たハンドルに
-  `esp_io_expander_set_dir(..., IO_EXPANDER_OUTPUT)` と `esp_io_expander_set_level(..., 1)` をする処理を、
-  UWB の初期化より前に足す（ピン番号は推測で決めない）
+- **M5-Bus の 5V（EXT5V_EN）**: Tab5 の 5V は、IO エキスパンダ PI4IOE5V6408-1（I2C 0x43）の **P2 = EXT5V_EN** で
+  切り替わる（M5Stack 公式の Tab5 PinMap）。入れないと出ない（2026-11-24 実機で 0V を確認）。
+  起動時に `board_ext5v_enable()` で High にする（menuconfig → UWB Anchor → `ANCHOR_EXT5V_ENABLE`、既定で有効）。
+  画面ありでは BSP がエキスパンダを管理していて値を覚えているので、`anchor_ui.c` が BSP の API で入れる。
+  画面なしでは `main/board_power.c` が I2C で直接書く。BSP が画面の起動時にエキスパンダをリセットするので、
+  5V は画面の起動の後、UWB の初期化の前に入れる。High で有効なことは公式ページに書かれていないが、
+  実機で入れた後に Stamp UWB が応答した（画面あり・なしとも）
 - **MISO（G19）と BSP の USB**: BSP のヘッダでは `BSP_USB_NEG` が GPIO19、`BSP_USB_POS` が GPIO20。
   このファームは USB ホストを起動しない（`bsp_usb_host_start` を呼ばない）ので BSP が触ることはないが、
   回路図で G19 が M5-Bus の 9番ピンと USB のどちらにつながっているか確認する
@@ -171,7 +169,9 @@ test/                ホストPCでの複数台シミュレーション
   - 最初は画面の描画中に落ちた（LVGL 内蔵のメモリ 64KB では影の一時バッファが取れない）。
     `sdkconfig.defaults.ui` で `CONFIG_LV_USE_CLIB_MALLOC=y`（PSRAM を使う）にして直した。
     ホストの描画テストは `LV_MEM_SIZE=4MB` で動かしていたので気づけなかった
-  - 回路図どおりのピンにしても、**画面あり・なしの両方で DEV_ID が 0x00000000**（Stamp UWB から応答がない）。
-    画面なしでも同じなので、BSP の IO エキスパンダのリセットだけが原因ではない。M5-Bus 28番の 5V と、
-    LDO の出口の 3.3V をテスターで測るところから
+  - M5-Bus の 5V は既定で出ていなかった（テスターで 0V）。EXT5V_EN を入れる処理を足した後は、
+    画面あり・なしとも **DEV_ID = 0xDECA0314** で初期化に成功し、Anchor 0 がマスターとして送信する
+  - **未解決: 送信の遅れ（late）**。約17秒ごとに、約8〜9秒はすべての送信が間に合わず（tx 0Hz・late 約20回/秒）、
+    残りは正常（tx 20Hz）。画面あり・なしで同じ。17秒は DW3000 の 40bit の時刻が一周する時間（2^40 tick ≒ 17.2秒）と
+    一致するので、時刻の一周の扱いを疑っている（ホストのモックでは出ない）
 - 送信電力はチップの既定値のまま

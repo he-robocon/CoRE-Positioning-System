@@ -24,6 +24,12 @@ menu "UWB Anchor"
         config ANCHOR_PIN_WAKEUP
             int "WAKEUP（M5-Bus 22番）。-1 で未接続"
             default 48
+        config ANCHOR_EXT5V_ENABLE
+            bool "起動時に M5-Bus の 5V（EXT5V_EN = IO エキスパンダ 0x43 の P2）を入れる"
+            default y
+            help
+                Stamp UWB 基板は M5-Bus の 5V から 3.3V を作る。Tab5 の 5V は EXT5V_EN で切り替わり、
+                入れないと出ない（2026-11-24 実機で 0V を確認）。
         config ANCHOR_SPI_SLOW_HZ
             int "初期化中のSPIクロック [Hz]"
             default 2000000

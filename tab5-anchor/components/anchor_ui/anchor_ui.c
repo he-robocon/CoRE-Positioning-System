@@ -14,6 +14,7 @@
  */
 #include "anchor_ui.h"
 
+#include "board_power.h"
 #include "bsp/esp-bsp.h"
 #include "sdkconfig.h"
 
@@ -47,6 +48,23 @@ void anchor_ui_start(app_state_t *app)
 #endif
     anchor_ui_view_build(disp, app);
     bsp_display_unlock();
+}
+
+/* M5-Bus の 5V を入れる（main/board_power.c の弱いシンボルを上書きする）。
+ * BSP がエキスパンダのレジスタの値を覚えているので、直接 I2C で書かずに BSP の API を通す。
+ * 手順は BSP が USB5V_EN を入れるとき（bsp_feature_enable の BSP_FEATURE_USB）と同じ */
+esp_err_t board_ext5v_enable(void)
+{
+    esp_io_expander_handle_t io = bsp_io_expander_init();
+    if (io == NULL)
+        return ESP_FAIL;
+    const uint32_t pin = 1u << BOARD_EXT5V_EXPANDER_PIN;
+    esp_err_t e = esp_io_expander_set_dir(io, pin, IO_EXPANDER_OUTPUT);
+    if (e == ESP_OK)
+        e = esp_io_expander_set_level(io, pin, 1);
+    if (e == ESP_OK)
+        e = esp_io_expander_set_output_mode(io, pin, IO_EXPANDER_OUTPUT_MODE_PUSH_PULL);
+    return e;
 }
 
 void anchor_ui_update(const app_state_t *app)
