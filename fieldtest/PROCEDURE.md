@@ -56,6 +56,9 @@ sudo systemctl start uwb-tagd
 フッターの `RECORDING raw_YYYYMMDD_HHMMSS.log` がこのあと評価に使うログ名。
 
 ## E. アンテナ遅延の校正（20分）
+
+> Tab5 だけで、1 m ごとに一直線に並べて行う方法もある（`tab5-anchor/README.md` の「校正: アンテナ遅延と距離の目盛り」。
+> 画面の `CAL`。RPi もサーバも要らない）。下は、Anchor を実際の配置のまま、レーザー距離計で測って行う方法。
 1. Anchor の間に人が立たないようにして、**5分**そのまま記録する（RPi はどこに置いてもよい。Anchor のパケットを中継するだけ）。
 2. ログを指定して計算:
    ```bash

@@ -32,3 +32,4 @@ rpi-tagd/test/test_hw_close
 rpi-tagd/test/test_sd_notify
 rpi-tagd/test/frames_*.txt
 rpi-tagd/test/sim/
+tab5-anchor/test/test_cal

@@ -102,6 +102,27 @@ static void handle_frame(anchor_t *a, const uint8_t *f, int len, uint64_t rx_ts,
     a->last_rx[aid].valid = true;
     a->last_rx[aid].seq = seq;
     a->last_rx[aid].ts = rx_ts;
+    /* 校正用: このパケットの受信記録（ほかの Anchor を受信した時刻）を渡して、Anchor 同士の距離を集める */
+    {
+        int n = p[10];
+        if (11 + 7 * n > plen)
+            n = (plen - 11) / 7;
+        cal_rx_t er[CAL_RX_MAX];
+        if (n > CAL_RX_MAX)
+            n = CAL_RX_MAX;
+        for (int k = 0; k < n; k++) {
+            const uint8_t *e = p + 11 + 7 * k;
+            er[k].id = e[0];
+            er[k].seq = e[1];
+            er[k].rx_ts = 0;
+            for (int b = 0; b < 5; b++)
+                er[k].rx_ts |= (uint64_t)e[2 + b] << (8 * b);
+        }
+        uint64_t txs = 0;
+        for (int b = 0; b < 5; b++)
+            txs |= (uint64_t)p[4 + b] << (8 * b);
+        anchor_cal_feed(&a->cal, aid, seq, txs, n, er, now);
+    }
     a->st.rx_anchor[aid]++;
     a->st.fp_pwr[aid] = dg->fp_pwr;
     a->st.rx_pwr[aid] = dg->rx_pwr;
@@ -148,12 +169,18 @@ static void do_tx(anchor_t *a)
         p[4 + i] = (uint8_t)(tx_ts >> (8 * i));
     p[9] = (uint8_t)((a->is_master ? FLAG_MASTER : 0) | (a->is_master || a->sf_without_master == 0 ? 0 : FLAG_SYNC_LOST));
     int n = 0;
+    cal_rx_t own_rx[CAL_RX_MAX];
     for (int i = 0; i < ANCHOR_MAX_IDS; i++) {
         if (i == me || !a->last_rx[i].valid)
             continue;
         int64_t age = anchor_ts_diff(a->next_tx, a->last_rx[i].ts);
         if (age <= 0 || age >= (int64_t)a->sf_ticks)
             continue;            /* 直近1スーパーフレーム以内のものだけ */
+        if (n < CAL_RX_MAX) {
+            own_rx[n].id = (uint8_t)i;
+            own_rx[n].seq = a->last_rx[i].seq;
+            own_rx[n].rx_ts = a->last_rx[i].ts;
+        }
         uint8_t *e = p + 11 + 7 * n++;
         e[0] = (uint8_t)i;
         e[1] = a->last_rx[i].seq;
@@ -175,6 +202,8 @@ static void do_tx(anchor_t *a)
             a->dw->hal.delay_us(a->dw->hal.ctx, 5);
         if (done) {
             a->st.tx_ok++;
+            /* 校正用: 実際に送れた自分のパケットも渡す（自分が関わる組み合わせの距離に要る） */
+            anchor_cal_feed(&a->cal, me, a->next_seq, tx_ts, n, own_rx, chip_now(a));
             a->st.tx_ts = got;
             a->st.tx_ts_err = (int32_t)anchor_ts_diff(got, tx_ts);
         } else {

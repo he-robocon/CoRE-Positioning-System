@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "anchor_cal.h"
 #include "dw3k.h"
 
 #ifdef __cplusplus
@@ -72,6 +73,7 @@ typedef struct {
     struct { bool valid; uint8_t seq; uint64_t ts; } last_rx[ANCHOR_MAX_IDS];
     uint8_t  mac_seq;
     anchor_stats_t st;
+    anchor_cal_t cal;           /* Anchor 同士の距離（DS-TWR）の集計。校正に使う（anchor_cal.h） */
 } anchor_t;
 
 void     anchor_init(anchor_t *a, dw3k_t *dw, const anchor_cfg_t *cfg);

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "anchor_cal.h"
 #include "anchor_ui.h"
 #include "battery.h"
 #include "logbuf.h"
@@ -14,6 +15,8 @@
 
 app_state_t g_app;
 void app_save_and_reboot(void) {}
+const char *app_cal_apply(void) { return "APPLIED"; }
+void app_cal_reset(void) {}
 
 /* ログのページ用の見本（実機では main/logbuf.c が ESP_LOG から集める） */
 static const char *k_log[] = {
@@ -126,7 +129,37 @@ static void neighbor_age(int i, float hz, float dbm, double age_ms)
 }
 static void neighbor(int i, float hz, float dbm) { neighbor_age(i, hz, dbm, 8.0 + 11.0 * i); }
 
-/* page: 0 MAIN、1 DETAILS、2 LOG */
+/* 校正のページの見本: 4 台を一直線に置いて、アンテナ遅延が (27, -19, 47, 0) mm ずれているとき。
+ * bad = 1: A1–A3 が 40 cm 外れる（遮り）、bad = 2: A2–A3 の距離が途中で 45 mm 動く */
+static anchor_cal_t s_cal;
+static void cal_state(int bad, int samples)
+{
+    const float d[4] = { 0.027f, -0.019f, 0.047f, 0.0f };
+    anchor_cal_reset(&s_cal);
+    srand(3);
+    for (int i = 0; i < 4; i++)
+        for (int j = i + 1; j < 4; j++) {
+            const int p = anchor_cal_pair(i, j);
+            for (int k = 0; k < samples; k++) {
+                float v = 1.0005f * (float)(j - i) + d[i] + d[j] + ((float)rand() / RAND_MAX - 0.5f) * 0.006f;
+                if (bad == 1 && i == 1 && j == 3) v += 0.40f;
+                if (bad == 2 && i == 2 && j == 3 && k >= samples / 2) v += 0.045f;
+                s_cal.samples[p][k] = v;
+            }
+            s_cal.count[p] = (uint16_t)samples;
+            s_cal.total[p] = (uint32_t)samples;
+        }
+    for (int p = 0; p < CAL_PAIRS; p++) {
+        int i, j;
+        anchor_cal_pair_ids(p, &i, &j);
+        anchor_cal_pair_stat(&s_cal, i, j, &g_app.cal_pair[p]);
+    }
+    g_app.cal_spacing_m = 1.0f;
+    anchor_cal_solve(&s_cal, 1.0f, CAL_MIN_SAMPLES, &g_app.cal_sol);
+    g_app.cal_check = anchor_cal_check(g_app.cal_pair, &g_app.cal_sol, CAL_MAX_RESID_M, CAL_MAX_DRIFT_M);
+}
+
+/* page: 0 MAIN、1 DETAILS、2 LOG、3 CAL */
 static void render(const char *name, int w, int h, bool settings, int page)
 {
     s_w = w;
@@ -185,6 +218,15 @@ int main(void)
     g_app.tx_rate_hz = 17;
     neighbor(0, 20, -70.2); neighbor(1, 20, -69.0); neighbor(2, 20, -74.4); neighbor(3, 20, -73.1); neighbor(5, 19, -80.5);
     render("six", 1280, 720, false, 0);
+
+    /* 3b. 校正のページ（解けて、設定に使える／当てはまりが悪い／途中で距離が動く） */
+    base_state(1);
+    g_app.stats.master_id = 0;
+    neighbor(0, 20, -60.0); neighbor(2, 20, -62.0); neighbor(3, 20, -66.0);
+    cal_state(0, 256);
+    render("cal", 1280, 720, false, 3);
+    cal_state(2, 256);
+    render("cal_unstable", 1280, 720, false, 3);
 
     /* 4. 初期化エラー（バッテリーの表示は残量が少ない: 赤） */
     base_state(1);

@@ -5,11 +5,13 @@
  *   save                      保存して再起動
  *   stats                     受信・送信の統計とタイムスタンプ
  *   reboot                    再起動
+ *   cal                       Anchor 同士の距離と、アンテナ遅延の校正の結果（cal reset: 集め直す、cal apply: このノードに適用して再起動）
  *   chipreset                 UWB チップをハードリセットする（自動復旧の動作確認用。数秒後に再初期化される）
  *
  * 出力は英語。
  */
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,6 +106,59 @@ static int cmd_reboot(int argc, char **argv)
     return 0;
 }
 
+static const char *cal_check_str(int c)
+{
+    return c == CAL_CHECK_OK         ? "READY (the fit is good and the distances are stable)"
+           : c == CAL_CHECK_RESIDUAL ? "BAD FIT (check the positions; a link is off by more than 20 mm)"
+           : c == CAL_CHECK_UNSTABLE ? "UNSTABLE (a distance moved by more than 20 mm over time)"
+                                     : "NOT READY";
+}
+
+static int cmd_cal(int argc, char **argv)
+{
+    if (argc >= 2 && !strcmp(argv[1], "reset")) {
+        app_cal_reset();
+        printf("calibration data cleared, collecting again\n");
+        return 0;
+    }
+    if (argc >= 2 && !strcmp(argv[1], "apply")) {
+        printf("%s\n", app_cal_apply());
+        return 0;
+    }
+    const float sp = g_app.cal_spacing_m;
+    printf("calibration: anchors in a line, %.3f m apart (A_i at i x %.3f m from A0, antenna centers)\n", sp, sp);
+    for (int p = 0; p < CAL_PAIRS; p++) {
+        const cal_pair_stat_t *st = &g_app.cal_pair[p];
+        if (!st->n)
+            continue;
+        int i, j;
+        anchor_cal_pair_ids(p, &i, &j);
+        const float t = (float)(j - i) * sp;
+        printf("  A%d-A%d: true %.3f m, measured %.4f m, error %+.1f mm, sd %.1f mm, drift %.1f mm, n %d", i, j, t,
+               st->median_m, (st->median_m - t) * 1000, st->sd_m * 1000, st->drift_m * 1000, st->n);
+        if (g_app.cal_sol.used_mask & (1u << p))
+            printf(", fit residual %+.1f mm", g_app.cal_sol.resid_m[p] * 1000);
+        printf("\n");
+    }
+    const cal_solution_t *s = &g_app.cal_sol;
+    if (s->status != CAL_OK) {
+        printf("  %s\n", s->status == CAL_NOT_SEPARABLE ? "cannot separate the antenna delays: put at least 3 anchors in the line (A0, A1, A2)"
+                       : s->status == CAL_COLLECTING   ? "collecting distances..."
+                                                       : "no distances yet (is another anchor running?)");
+        return 0;
+    }
+    for (int k = 0; k < CAL_IDS; k++)
+        if (s->present & (1u << k))
+            printf("  A%d: delta %+.1f mm -> add %+d tick to tx and rx%s\n", k, s->delta_m[k] * 1000,
+                   (int)lroundf(anchor_cal_delta_to_ticks(s->delta_m[k])), k == g_app.settings.anchor_id ? "   <- this node" : "");
+    if (s->scale_valid)
+        printf("  scale error %+.3f %%\n", s->scale * 100);
+    else
+        printf("  scale error: needs 4 anchors\n");
+    printf("  max fit residual %.1f mm: %s\n", s->max_resid_m * 1000, cal_check_str(g_app.cal_check));
+    return 0;
+}
+
 static int cmd_chipreset(int argc, char **argv)
 {
     printf("resetting the UWB chip; the health check should re-initialize it within a few seconds\n");
@@ -122,6 +177,7 @@ void console_start(void)
         { .command = "set", .help = "set <id|code|rx_ant|tx_ant|cfg_ver> <value>", .func = cmd_set },
         { .command = "save", .help = "save settings and reboot", .func = cmd_save },
         { .command = "reboot", .help = "reboot without saving", .func = cmd_reboot },
+        { .command = "cal", .help = "anchor distances and antenna-delay calibration (cal | cal reset | cal apply)", .func = cmd_cal },
         { .command = "chipreset", .help = "hard-reset the UWB chip (tests auto-recovery)", .func = cmd_chipreset },
     };
     for (size_t i = 0; i < sizeof cmds / sizeof cmds[0]; i++)

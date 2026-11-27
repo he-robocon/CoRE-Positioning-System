@@ -14,5 +14,5 @@ void anchor_ui_show_settings(bool show);         /* 設定シートの表示（�
 void anchor_ui_view_build(lv_display_t *disp, app_state_t *app);
 void anchor_ui_view_update(const app_state_t *app);
 void anchor_ui_view_show_settings(bool show);
-/* ページの切り替え（0: MAIN、1: DETAILS = タイムスタンプの表と動作の情報、2: LOG = ログ）。フッタのボタンからも切り替わる */
+/* ページの切り替え（0: MAIN、1: DETAILS = タイムスタンプの表と動作の情報、2: LOG = ログ、3: CAL = 校正）。フッタのボタンからも切り替わる */
 void anchor_ui_view_show_page(int page);

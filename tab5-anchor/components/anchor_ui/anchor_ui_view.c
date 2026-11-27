@@ -17,6 +17,8 @@
  *   DETAILS  近隣の Anchor ごとの受信レート・シーケンス・受信タイムスタンプ・経過・電波の表と、
  *            このノードの動作の情報（稼働時間、チップ時刻、送信タイムスタンプ、カウンタ、メモリ）
  *   LOG      ファームのログ（各行に起動からのミリ秒つき）。1秒ごとに更新
+ *   CAL      Anchor 同士の距離（DS-TWR）と、アンテナ遅延・距離の目盛りの校正。A0 を 0 m として 1 m ごとに
+ *            一直線に並べると、各 Anchor の遅延が求まり、APPLY でこのノードの設定に足して再起動する
  *
  * 表示は英語。フォントは Montserrat（SIL OFL）の太さ違いを LVGL 形式にしたもの（fonts/）。
  * ASCII 以外の文字を使ったら fonts/gen_fonts.py を実行し直すこと。
@@ -81,7 +83,8 @@ static int s_fx, s_fy;   /* フィールド左下（0,0）の画面座標（パ�
 static lv_obj_t *l_footer, *o_modal, *l_set_id, *l_set_note;
 /* ページ（0: MAIN は本体の画面そのもの、1: DETAILS、2: LOG） */
 static int s_page;
-static lv_obj_t *o_page[3], *o_nav[3];
+static lv_obj_t *o_page[4], *o_nav[4];
+static char s_cal_msg[64];   /* CAL ページの、操作の結果の一言（APPLY できなかった理由など） */
 /* DETAILS: 近隣の表（行 = Anchor ID、列は下の k_col）と、このノードの情報 */
 #define TBL_COLS 9
 #define KV_ROWS  17
@@ -352,19 +355,19 @@ static uint32_t quality_color(float hz);
 static void show_page(int p)
 {
     s_page = p;
-    for (int i = 1; i < 3; i++) {
+    for (int i = 1; i < 4; i++) {
         if (i == p)
             lv_obj_remove_flag(o_page[i], LV_OBJ_FLAG_HIDDEN);
         else
             lv_obj_add_flag(o_page[i], LV_OBJ_FLAG_HIDDEN);
     }
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         lv_obj_set_style_bg_color(o_nav[i], lv_color_hex(i == p ? C_ORANGE : C_CARD), 0);
         lv_obj_set_style_text_color(lv_obj_get_child(o_nav[i], 0), lv_color_hex(i == p ? C_INK : C_TEXT), 0);
     }
     anchor_ui_view_update(s_app);
 }
-void anchor_ui_view_show_page(int page) { show_page(page < 0 || page > 2 ? 0 : page); }
+void anchor_ui_view_show_page(int page) { show_page(page < 0 || page > 3 ? 0 : page); }
 static void on_nav(lv_event_t *e) { show_page((int)(intptr_t)lv_event_get_user_data(e)); }
 
 /* 40bit のチップ時刻 [tick] → 秒（一周 ≒ 17.2 秒の中での時刻） */
@@ -515,6 +518,197 @@ static void update_details(const app_state_t *app)
     lv_label_set_text_fmt(l_kv[k++], "%luk", (unsigned long)app->psram_free_kb);
 }
 
+/* ---- CAL ページ: Anchor 同士の距離と、アンテナ遅延の校正 ---- */
+#define CAL_COLS 8
+static const int k_cal_x[CAL_COLS] = { 20, 92, 190, 332, 442, 532, 634, 700 };
+static const char *k_cal_name[CAL_COLS] = { "PAIR", "TRUE M", "MEASURED M", "ERROR MM", "SD MM", "DRIFT MM", "N", "FIT MM" };
+static lv_obj_t *o_crow[CAL_PAIRS], *c_ccell[CAL_PAIRS][CAL_COLS];
+static lv_obj_t *l_cal_sub, *l_cal_status, *l_cal_kn[CAL_IDS + 3], *l_cal_kv[CAL_IDS + 3], *o_cal_apply, *o_cal_reset, *l_cal_msg;
+
+static void on_cal_reset(lv_event_t *e)
+{
+    app_cal_reset();
+    snprintf(s_cal_msg, sizeof s_cal_msg, "COLLECTING AGAIN");
+}
+static void on_cal_apply(lv_event_t *e)
+{
+    /* app_cal_apply() は、適用できれば再起動する。できなければ理由を返す */
+    snprintf(s_cal_msg, sizeof s_cal_msg, "%s", app_cal_apply());
+    anchor_ui_view_update(s_app);
+}
+
+static void build_cal(lv_obj_t *scr)
+{
+    lv_obj_t *pg = box(scr, 0, 96, W, 568, C_BG, 0);
+    o_page[3] = pg;
+    const int tw = 868;
+    lv_obj_t *t = box(pg, 24, 8, tw, 552, C_PANEL, 14);
+    outline(t, C_BORDER, 1);
+    caps_style(text(t, &ui_24b, C_TEXT, 24, 14, "CALIBRATION"), 2);
+    l_cal_sub = text(t, &ui_16, C_ORANGE, 24, 46, "");
+    for (int c = 0; c < CAL_COLS; c++)
+        caps_style(text(t, &ui_16, C_MUTED, k_cal_x[c], 74, k_cal_name[c]), 1);
+    for (int p = 0; p < CAL_PAIRS; p++) {
+        const int y = 98 + p * 30;
+        o_crow[p] = box(t, 8, y, tw - 16, 27, C_CARD, 8);
+        for (int c = 0; c < CAL_COLS; c++) {
+            c_ccell[p][c] = text(t, &ui_16, C_TEXT, k_cal_x[c], y + 4, "");
+            lv_obj_set_width(c_ccell[p][c], (c + 1 < CAL_COLS ? k_cal_x[c + 1] : tw - 8) - k_cal_x[c] - 4);
+            lv_label_set_long_mode(c_ccell[p][c], LV_LABEL_LONG_CLIP);
+        }
+    }
+    const int rx = 24 + tw + 16, rw = W - 24 - rx;
+    lv_obj_t *r = box(pg, rx, 8, rw, 552, C_PANEL, 14);
+    outline(r, C_BORDER, 1);
+    caps_style(text(r, &ui_24b, C_TEXT, 24, 14, "RESULT"), 2);
+    l_cal_status = text(r, &ui_20, C_TEXT, 16, 54, "");
+    lv_obj_set_width(l_cal_status, rw - 32);
+    lv_label_set_long_mode(l_cal_status, LV_LABEL_LONG_WRAP);
+    for (int k = 0; k < CAL_IDS + 3; k++) {
+        const int y = 124 + k * 30;
+        l_cal_kn[k] = caps_style(text(r, &ui_16, C_MUTED, 16, y + 2, ""), 1);
+        l_cal_kv[k] = text(r, &ui_16, C_TEXT, 120, y + 1, "");
+        lv_obj_set_width(l_cal_kv[k], rw - 120 - 16);
+        lv_obj_set_style_text_align(l_cal_kv[k], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_long_mode(l_cal_kv[k], LV_LABEL_LONG_CLIP);
+    }
+    l_cal_msg = text(r, &ui_16, C_AMBER, 16, 398, "");
+    lv_obj_set_width(l_cal_msg, rw - 32);
+    lv_label_set_long_mode(l_cal_msg, LV_LABEL_LONG_WRAP);
+    lv_obj_t *n = text(r, &ui_16, C_DIM, 16, 428, "APPLY: ADD THIS NODE'S DELTA TO ITS TX/RX DELAY, THEN REBOOT");
+    lv_obj_set_width(n, rw - 32);
+    lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
+    o_cal_reset = button(r, 16, 488, 130, 48, C_CARD, C_BORDER, "RESET", on_cal_reset);
+    o_cal_apply = button(r, 162, 488, rw - 162 - 16, 48, C_ORANGE, 0, "APPLY", on_cal_apply);
+    lv_obj_add_flag(pg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static uint32_t cal_err_color(float mm)
+{
+    mm = fabsf(mm);
+    return mm < 3 ? C_GREEN_L : mm < 10 ? C_AMBER : C_RED_L;
+}
+
+static void update_cal(const app_state_t *app)
+{
+    const float sp = app->cal_spacing_m;
+    const cal_solution_t *sol = &app->cal_sol;
+    char t[96];
+    snprintf(t, sizeof t, "ANTENNA CENTERS IN A LINE, %.3f M APART: A0 AT 0, A1 AT %.3f, A2 AT %.3f, A3 AT %.3f M", sp, sp,
+             2 * sp, 3 * sp);
+    lv_label_set_text(l_cal_sub, t);
+    int vis = 0;   /* 距離のある組み合わせだけを、上から詰めて並べる */
+    for (int p = 0; p < CAL_PAIRS; p++) {
+        const cal_pair_stat_t *st = &app->cal_pair[p];
+        int i, j;
+        anchor_cal_pair_ids(p, &i, &j);
+        if (st->n == 0) {
+            lv_obj_add_flag(o_crow[p], LV_OBJ_FLAG_HIDDEN);
+            for (int c = 0; c < CAL_COLS; c++)
+                lv_label_set_text(c_ccell[p][c], "");
+            continue;
+        }
+        lv_obj_remove_flag(o_crow[p], LV_OBJ_FLAG_HIDDEN);
+        const int y = 98 + vis++ * 30;
+        lv_obj_set_y(o_crow[p], y);
+        for (int c = 0; c < CAL_COLS; c++)
+            lv_obj_set_y(c_ccell[p][c], y + 4);
+        const float tru = (float)(j - i) * sp, err = (st->median_m - tru) * 1000.0f;
+        snprintf(t, sizeof t, "A%d - A%d", i, j);
+        cell_set(c_ccell[p][0], C_TEXT, t);
+        snprintf(t, sizeof t, "%.3f", tru);
+        cell_set(c_ccell[p][1], C_MUTED, t);
+        snprintf(t, sizeof t, "%.4f", st->median_m);
+        cell_set(c_ccell[p][2], C_TEXT, t);
+        snprintf(t, sizeof t, "%+.1f", err);
+        cell_set(c_ccell[p][3], cal_err_color(err), t);
+        snprintf(t, sizeof t, "%.1f", st->sd_m * 1000);
+        cell_set(c_ccell[p][4], st->sd_m * 1000 > 5 ? C_AMBER : C_TEXT, t);
+        snprintf(t, sizeof t, "%.1f", st->drift_m * 1000);
+        cell_set(c_ccell[p][5], st->drift_m > CAL_MAX_DRIFT_M ? C_RED_L : st->drift_m * 1000 > 5 ? C_AMBER : C_TEXT, t);
+        snprintf(t, sizeof t, "%d", st->n);
+        cell_set(c_ccell[p][6], st->n < CAL_MIN_SAMPLES ? C_AMBER : C_TEXT, t);
+        if (sol->used_mask & (1u << p)) {
+            snprintf(t, sizeof t, "%+.1f", sol->resid_m[p] * 1000);
+            cell_set(c_ccell[p][7], fabsf(sol->resid_m[p]) > CAL_MAX_RESID_M ? C_RED_L : C_TEXT, t);
+        } else {
+            cell_set(c_ccell[p][7], C_DIM, "-");
+        }
+    }
+
+    /* 結果 */
+    const char *msg;
+    uint32_t col = C_AMBER;
+    const bool ready = app->cal_check == CAL_CHECK_OK;
+    switch (sol->status) {
+    case CAL_NO_DATA: msg = "NO DISTANCES YET. POWER ON ANOTHER ANCHOR."; col = C_MUTED; break;
+    case CAL_COLLECTING: msg = "COLLECTING DISTANCES..."; break;
+    case CAL_NOT_SEPARABLE: msg = "PUT AT LEAST 3 ANCHORS IN THE LINE (A0, A1, A2) TO SEPARATE THE DELAYS"; break;
+    default:
+        if (ready) { msg = "READY: THE FIT IS GOOD AND THE DISTANCES ARE STABLE"; col = C_GREEN_L; }
+        else if (app->cal_check == CAL_CHECK_RESIDUAL) { msg = "BAD FIT: CHECK THE POSITIONS, A LINK IS OFF"; col = C_RED_L; }
+        else { msg = "UNSTABLE: A DISTANCE MOVES OVER TIME"; col = C_RED_L; }
+    }
+    lv_label_set_text(l_cal_status, msg);
+    lv_obj_set_style_text_color(l_cal_status, lv_color_hex(col), 0);
+
+    int k = 0;
+    const int me = app->settings.anchor_id;
+    for (int a = 0; a < CAL_IDS; a++) {
+        if (!(sol->present & (1u << a)) || sol->status != CAL_OK) {
+            lv_label_set_text(l_cal_kn[k], "");
+            lv_label_set_text(l_cal_kv[k], "");
+            k++;
+            continue;
+        }
+        const int tk = (int)lroundf(anchor_cal_delta_to_ticks(sol->delta_m[a]));
+        snprintf(t, sizeof t, "A%d%s", a, a == me ? " YOU" : "");
+        lv_label_set_text(l_cal_kn[k], t);
+        lv_obj_set_style_text_color(l_cal_kn[k], lv_color_hex(a == me ? C_ORANGE : C_MUTED), 0);
+        snprintf(t, sizeof t, "%+.1f mm  %+d tick", sol->delta_m[a] * 1000, tk);
+        lv_label_set_text(l_cal_kv[k], t);
+        lv_obj_set_style_text_color(l_cal_kv[k], lv_color_hex(a == me ? C_ORANGE : C_TEXT), 0);
+        k++;
+    }
+    /* 目盛りのずれ、当てはめの残り、集めた数 */
+    lv_label_set_text(l_cal_kn[k], "SCALE ERROR");
+    if (sol->status == CAL_OK && sol->scale_valid) {
+        snprintf(t, sizeof t, "%+.3f %%", sol->scale * 100);
+        lv_label_set_text(l_cal_kv[k], t);
+    } else {
+        lv_label_set_text(l_cal_kv[k], sol->status == CAL_OK ? "needs 4 anchors" : "-");
+    }
+    lv_obj_set_style_text_color(l_cal_kv[k], lv_color_hex(C_TEXT), 0);
+    k++;
+    lv_label_set_text(l_cal_kn[k], "MAX FIT RESIDUAL");
+    if (sol->status == CAL_OK) {
+        snprintf(t, sizeof t, "%.1f mm", sol->max_resid_m * 1000);
+        lv_label_set_text(l_cal_kv[k], t);
+        lv_obj_set_style_text_color(l_cal_kv[k], lv_color_hex(sol->max_resid_m > CAL_MAX_RESID_M ? C_RED_L : C_TEXT), 0);
+    } else {
+        lv_label_set_text(l_cal_kv[k], "-");
+    }
+    k++;
+    int nmin = 0;
+    for (int p = 0; p < CAL_PAIRS; p++)
+        if (app->cal_pair[p].n > 0 && (nmin == 0 || app->cal_pair[p].n < nmin))
+            nmin = app->cal_pair[p].n;
+    lv_label_set_text(l_cal_kn[k], "FEWEST SAMPLES");
+    snprintf(t, sizeof t, "%d / %d", nmin, CAL_MIN_SAMPLES);
+    lv_label_set_text(l_cal_kv[k], t);
+    lv_obj_set_style_text_color(l_cal_kv[k], lv_color_hex(nmin >= CAL_MIN_SAMPLES ? C_TEXT : C_AMBER), 0);
+
+    lv_label_set_text(l_cal_msg, s_cal_msg);
+    /* APPLY は、解が使える状態のときだけ押せる */
+    lv_obj_set_style_bg_color(o_cal_apply, lv_color_hex(ready ? C_ORANGE : C_CARD), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(o_cal_apply, 0), lv_color_hex(ready ? C_INK : C_DIM), 0);
+    outline(o_cal_apply, ready ? C_ORANGE : C_BORDER, ready ? 0 : 1);
+    if (ready)
+        lv_obj_add_flag(o_cal_apply, LV_OBJ_FLAG_CLICKABLE);
+    else
+        lv_obj_remove_flag(o_cal_apply, LV_OBJ_FLAG_CLICKABLE);
+}
+
 static void build_log(lv_obj_t *scr)
 {
     lv_obj_t *pg = box(scr, 0, 96, W, 568, C_BG, 0);
@@ -618,15 +812,16 @@ void anchor_ui_view_build(lv_display_t *disp, app_state_t *app)
     /* 追加のページ（本体の画面の上に重ねる。フッタのボタンはその上に出す） */
     build_details(scr);
     build_log(scr);
+    build_cal(scr);
 
     /* フッタ: 稼働時間とバージョン、ページ切り替えのボタン、設定 */
     l_footer = text(scr, &ui_16, C_MUTED, 24, 684, "");
-    lv_obj_set_width(l_footer, 570);
+    lv_obj_set_width(l_footer, 496);
     lv_label_set_long_mode(l_footer, LV_LABEL_LONG_CLIP);
-    static const char *nav_name[3] = { "MAIN", "DETAILS", "LOG" };
-    static const int nav_w[3] = { 120, 160, 110 };
-    int nx = 610;
-    for (int i = 0; i < 3; i++) {
+    static const char *nav_name[4] = { "MAIN", "DETAILS", "LOG", "CAL" };
+    static const int nav_w[4] = { 110, 150, 100, 100 };
+    int nx = 528;
+    for (int i = 0; i < 4; i++) {
         o_nav[i] = button_ud(scr, nx, 670, nav_w[i], 44, C_CARD, C_BORDER, nav_name[i], on_nav, (void *)(intptr_t)i);
         nx += nav_w[i] + 12;
     }
@@ -889,12 +1084,14 @@ void anchor_ui_view_update(const app_state_t *app)
 
     /* ---- フッタ ---- */
     const unsigned long up = app->uptime_ms / 1000;
-    lv_label_set_text_fmt(l_footer, "UP %02lu:%02lu:%02lu   /   FW %s   /   DEV 0x%08lX   /   CODE %u", up / 3600,
-                          up / 60 % 60, up % 60, app->fw_ver, (unsigned long)app->dev_id, app->settings.preamble_code);
+    lv_label_set_text_fmt(l_footer, "UP %02lu:%02lu:%02lu  /  FW %s  /  DEV 0x%08lX", up / 3600, up / 60 % 60, up % 60,
+                          app->fw_ver, (unsigned long)app->dev_id);
 
     /* ---- 表示中のページだけ更新する ---- */
     if (s_page == 1)
         update_details(app);
     else if (s_page == 2)
         update_log();
+    else if (s_page == 3)
+        update_cal(app);
 }

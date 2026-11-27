@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <math.h>
+
+#include "anchor_cal.h"
 #include "anchor_core.h"
 #include "app.h"
 #include "battery.h"
@@ -54,6 +57,33 @@ void app_save_and_reboot(void)
         esp_restart();
     }
     ESP_LOGE(TAG, "failed to save settings");
+}
+
+const char *app_cal_apply(void)
+{
+    if (g_app.cal_check != CAL_CHECK_OK)
+        return g_app.cal_check == CAL_CHECK_RESIDUAL   ? "NOT APPLIED: bad fit, check the positions"
+               : g_app.cal_check == CAL_CHECK_UNSTABLE ? "NOT APPLIED: distances are moving"
+                                                       : "NOT APPLIED: not enough data yet";
+    const int me = g_app.settings.anchor_id;
+    if (me >= CAL_IDS || !(g_app.cal_sol.present & (1u << me)))
+        return "NOT APPLIED: this node is not in the solution";
+    const int dt = (int)lroundf(anchor_cal_delta_to_ticks(g_app.cal_sol.delta_m[me]));
+    if (dt < -200 || dt > 200)    /* 約 ±94 cm。これを超えるのは、置き方の間違いの可能性が高い */
+        return "NOT APPLIED: the correction is too large, check the positions";
+    g_app.pending = g_app.settings;
+    g_app.pending.tx_ant_delay = (uint16_t)(g_app.settings.tx_ant_delay + dt);
+    g_app.pending.rx_ant_delay = (uint16_t)(g_app.settings.rx_ant_delay + dt);
+    ESP_LOGI(TAG, "calibration: antenna delay tx/rx %u/%u -> %u/%u (%+d tick, %+.1f mm), rebooting",
+             g_app.settings.tx_ant_delay, g_app.settings.rx_ant_delay, g_app.pending.tx_ant_delay,
+             g_app.pending.rx_ant_delay, dt, g_app.cal_sol.delta_m[me] * 1000.0f);
+    app_save_and_reboot();
+    return "APPLIED";
+}
+
+void app_cal_reset(void)
+{
+    g_app.cal_reset_req = true;   /* 集めているのは UWB タスクなので、そちらに実行してもらう */
 }
 
 static int uwb_bringup(void)
@@ -168,6 +198,10 @@ static void uwb_task(void *arg)
     for (;;) {
         esp_task_wdt_reset();
         int64_t t0 = esp_timer_get_time();
+        if (g_app.cal_reset_req) {
+            anchor_cal_reset(&s_anchor.cal);
+            g_app.cal_reset_req = false;
+        }
         uint32_t us = anchor_poll(&s_anchor);
         uint32_t dt = (uint32_t)(esp_timer_get_time() - t0);
         if (dt > s_poll_max_us)
@@ -243,6 +277,14 @@ static void stats_task(void *arg)
             g_app.rx_rate_hz[i] = (float)(s.rx_anchor[i] - prev.rx_anchor[i]) / dt;
         g_app.stats = s;
         prev = s;
+        /* 校正: Anchor 同士の距離の統計と、アンテナ遅延の解 */
+        for (int p = 0; p < CAL_PAIRS; p++) {
+            int i, j;
+            anchor_cal_pair_ids(p, &i, &j);
+            anchor_cal_pair_stat(&s_anchor.cal, i, j, &g_app.cal_pair[p]);
+        }
+        anchor_cal_solve(&s_anchor.cal, g_app.cal_spacing_m, CAL_MIN_SAMPLES, &g_app.cal_sol);
+        g_app.cal_check = anchor_cal_check(g_app.cal_pair, &g_app.cal_sol, CAL_MAX_RESID_M, CAL_MAX_DRIFT_M);
         g_app.uptime_ms = (uint32_t)(now_us / 1000);
         g_app.poll_max_us = s_poll_max_us;
         s_poll_max_us = 0;
@@ -261,6 +303,11 @@ static void stats_task(void *arg)
                      s.is_master ? "MASTER" : "slave", s.master_id, s.synced ? "sync" : "NOSYNC", g_app.tx_rate_hz,
                      (unsigned long)s.tx_late, (unsigned long)s.tx_skipped, (unsigned long)s.tx_nodone,
                      (unsigned long)s.rx_err, (unsigned long)g_app.poll_max_us, rx);
+            if (g_app.cal_sol.n_pairs > 0)
+                ESP_LOGI(TAG, "cal: %d pairs, status %d, check %d, delta mm A0 %+.1f A1 %+.1f A2 %+.1f A3 %+.1f, scale %+.3f%%, max resid %.1f mm",
+                         g_app.cal_sol.n_pairs, g_app.cal_sol.status, g_app.cal_check, g_app.cal_sol.delta_m[0] * 1000,
+                         g_app.cal_sol.delta_m[1] * 1000, g_app.cal_sol.delta_m[2] * 1000,
+                         g_app.cal_sol.delta_m[3] * 1000, g_app.cal_sol.scale * 100, g_app.cal_sol.max_resid_m * 1000);
             if (g_app.batt_ok)
                 ESP_LOGI(TAG, "battery %.2f V (~%d%%) shunt %.1f uV", g_app.batt_v, g_app.batt_pct, g_app.batt_shunt_uv);
             ESP_LOGI(TAG, "chip=0x%010llx tx_ts=0x%010llx tx_ts_err=%ld heap=%luk/min %luk psram=%luk stack_free uwb=%lu stats=%lu",
@@ -288,6 +335,7 @@ void app_main(void)
     }
     settings_load(&g_app.settings);
     g_app.pending = g_app.settings;
+    g_app.cal_spacing_m = CONFIG_ANCHOR_CAL_SPACING_MM / 1000.0f;
     snprintf(g_app.uwb_error, sizeof g_app.uwb_error, "initializing");
     ESP_LOGI(TAG, "settings: id=%u code=%u ant=%u/%u", g_app.settings.anchor_id, g_app.settings.preamble_code,
              g_app.settings.rx_ant_delay, g_app.settings.tx_ant_delay);
@@ -305,6 +353,6 @@ void app_main(void)
 #endif
     xTaskCreatePinnedToCore(uwb_task, "uwb", 6144, NULL, configMAX_PRIORITIES - 2, &s_uwb_task, 1);
     /* 画面の更新（LVGL の部品の書き換えと整形）もこのタスクで行うので、スタックに余裕を持たせる */
-    xTaskCreatePinnedToCore(stats_task, "stats", 8192, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCore(stats_task, "stats", 12288, NULL, 3, NULL, 0);
     console_start();
 }

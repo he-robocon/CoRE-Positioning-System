@@ -51,6 +51,8 @@ typedef struct {
     long double tick_base;   /* 40bit の一周を表現するための基準（ローカル時刻の上位） */
     uint32_t emitted;
     double last_emit;        /* 最後に送信した真の時刻 */
+    double phys_tx, phys_rx;       /* アンテナの本当の遅延 [tick]（チップに設定した値とのずれが、距離の誤差になる） */
+    double cfg_delay;              /* チップ・ファームに設定するアンテナ遅延 [tick]（送信・受信とも同じ値） */
     double deaf_from, deaf_until;  /* 送信の予約から送信が終わるまでは受信できない（実機と同じ） */
 } sim_anchor_t;
 
@@ -129,8 +131,8 @@ static void hook_fast(mock_chip_t *m, uint8_t cmd)
                 m->mem[0][0x44 + i] = (uint8_t)(st >> (8 * i));
             return;
         }
-        uint16_t antd = (uint16_t)mock_get(m, m->r_tx_antd, 2);
-        double t_e = true_time(&a->clk, l_dx + antd);   /* アンテナから出る時刻 */
+        /* アンテナから出る時刻 = 遅延送信の時刻 + アンテナの本当の遅延（チップが記録する送信時刻は、設定値を足した方） */
+        double t_e = true_time(&a->clk, l_dx + a->phys_tx);
         int flen = (int)(mock_get(m, m->r_tx_fctrl, 2) & 0x3FF);
         uint8_t f[128];
         memcpy(f, &m->mem[0x14][0], (size_t)(flen - 2));
@@ -164,7 +166,9 @@ static void deliver_anchor(sim_anchor_t *a, const air_ev_t *e)
     if (st & DW3K_ST_RXFCG)
         return;
     memcpy(&m->mem[0x12][0], e->frame, (size_t)e->len);
-    uint64_t ts = ticks40(local_ticks(&a->clk, g_t));
+    /* 受信時刻 = アンテナに届いた時刻 + 本当の受信遅延 − チップに設定した受信遅延（チップが補正する分） */
+    const double cfg_rx = (double)(mock_get(m, DW3K_CIA_CONF, 4) & 0xFFFF);
+    uint64_t ts = ticks40(local_ticks(&a->clk, g_t) + (long double)(a->phys_rx - cfg_rx));
     for (int i = 0; i < 5; i++)
         m->mem[0][DW3K_SUB(m->r_rx_time) + i] = (uint8_t)(ts >> (8 * i));
     m->mem[0][0x4C] = (uint8_t)e->len;
@@ -234,11 +238,22 @@ int main(int argc, char **argv)
     }
     fprintf(g_tx_csv, "anchor,t_emit,seq\n");
     srand(7);
-    const double apos[N_ANCHOR][3] = { { -0.3, -0.3, 1.5 }, { 12.3, -0.3, 1.5 }, { 12.3, 8.3, 1.5 }, { -0.3, 8.3, 1.5 } };
+    /* SIM_LINE=1: 校正の配置（A0 を 0 m として、1 m ごとに一直線）。アンテナの本当の遅延が Anchor ごとに違う。
+     * SIM_CFG_DELTAS="6,-4,10,0": ファームに設定する遅延を 16385 + 各値にする（校正の結果を入れたあとの確認用） */
+    const bool line = getenv("SIM_LINE") && atoi(getenv("SIM_LINE"));
+    const double line_x[N_ANCHOR] = { 6, -4, 10, 0 };      /* 本当の遅延の、16385 からのずれ [tick]（送信・受信とも）。1 tick ≒ 4.69 mm */
+    const double apos_field[N_ANCHOR][3] = { { -0.3, -0.3, 1.5 }, { 12.3, -0.3, 1.5 }, { 12.3, 8.3, 1.5 }, { -0.3, 8.3, 1.5 } };
+    const double apos_line[N_ANCHOR][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 2, 0, 0 }, { 3, 0, 0 } };
+    const double (*apos)[3] = line ? apos_line : apos_field;
+    double cfg_d[N_ANCHOR] = { 0 };
+    if (getenv("SIM_CFG_DELTAS"))
+        sscanf(getenv("SIM_CFG_DELTAS"), "%lf,%lf,%lf,%lf", &cfg_d[0], &cfg_d[1], &cfg_d[2], &cfg_d[3]);
     for (int i = 0; i < N_ANCHOR; i++) {
         sim_anchor_t *a = &A[i];
         a->id = i;
         memcpy(a->pos, apos[i], sizeof a->pos);
+        a->phys_tx = a->phys_rx = 16385.0 + (line ? line_x[i] : 0.0);
+        a->cfg_delay = 16385.0 + cfg_d[i];
         a->clk.offset_s = 0.5 + 3.0 * i + (rand() % 1000) * 1e-3;
         a->clk.ppm = ((rand() % 4001) - 2000) * 0.01;   /* ±20ppm */
         mock_init_qm33(&a->chip);   /* 実機の Stamp UWB は QM33120 */
@@ -270,7 +285,7 @@ int main(int argc, char **argv)
     }
     bool started[N_ANCHOR] = { false };
     int tag_seg = 0;
-    bool master_off_done = false, master_on_done = false;
+    bool master_off_done = line, master_on_done = line;   /* 校正の配置では、マスターを止めない */
     /* 画面・ログの「同期」表示（st.synced）が正しいか: スレーブが同期と判定されている時間の割合。
      * マスターを止めている間と、再開後 2 秒は数えない */
     double sync_t[N_ANCHOR] = { 0 }, sync_ok[N_ANCHOR] = { 0 }, last_poll[N_ANCHOR] = { 0 };
@@ -350,9 +365,10 @@ int main(int argc, char **argv)
                     return 2;
                 dw3k_config_t c = DW3K_CONFIG_DEFAULT;
                 dw3k_configure(&a->dw, &c);
-                dw3k_set_antenna_delay(&a->dw, 16385, 16385);
+                dw3k_set_antenna_delay(&a->dw, (uint16_t)a->cfg_delay, (uint16_t)a->cfg_delay);
                 anchor_cfg_t ac = ANCHOR_CFG_DEFAULT;
                 ac.anchor_id = (uint8_t)i;
+                ac.tx_ant_delay = (uint16_t)a->cfg_delay;
                 anchor_init(&a->core, &a->dw, &ac);
                 started[i] = true;
             }
@@ -385,6 +401,23 @@ int main(int argc, char **argv)
         fprintf(fd, "\n");
     }
     fclose(fd);
+    /* 校正の結果（各 Anchor が自分で集めた距離から解いたもの）と、ペアごとの距離の統計 */
+    snprintf(path, sizeof path, "%s/cal.txt", out);
+    FILE *fc = fopen(path, "w");
+    for (int i = 0; i < N_ANCHOR; i++) {
+        cal_solution_t sol;
+        anchor_cal_solve(&A[i].core.cal, 1.0f, 100, &sol);
+        fprintf(fc, "solution %d %d %d %d %.6f %.6f %.6f %.6f %.6f %.6f %.6f\n", i, sol.status, sol.n_pairs, sol.scale_valid,
+                sol.scale, sol.delta_m[0], sol.delta_m[1], sol.delta_m[2], sol.delta_m[3], sol.max_resid_m, 0.0);
+        for (int p = 0; p < N_ANCHOR; p++)
+            for (int q = p + 1; q < N_ANCHOR; q++) {
+                cal_pair_stat_t st;
+                anchor_cal_pair_stat(&A[i].core.cal, p, q, &st);
+                const double truth = sqrt(pow(A[p].pos[0] - A[q].pos[0], 2) + pow(A[p].pos[1] - A[q].pos[1], 2) + pow(A[p].pos[2] - A[q].pos[2], 2));
+                fprintf(fc, "pair %d %d %d %d %.6f %.6f %.6f %.6f\n", i, p, q, st.n, st.median_m, st.sd_m, st.drift_m, truth);
+            }
+    }
+    fclose(fc);
     snprintf(path, sizeof path, "%s/foreign.txt", out);
     FILE *ff = fopen(path, "w");
     fprintf(ff, "%u %u %d\n", A[1].core.st.rx_anchor[5], A[1].core.st.rx_other, A[1].core.master_id);

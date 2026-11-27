@@ -30,6 +30,10 @@ menu "UWB Anchor"
             help
                 Stamp UWB 基板は M5-Bus の 5V から 3.3V を作る。Tab5 の 5V は EXT5V_EN で切り替わり、
                 入れないと出ない（2026-11-24 実機で 0V を確認）。
+        config ANCHOR_CAL_SPACING_MM
+            int "校正で並べる Anchor の間隔 [mm]（A_i を i × この値の位置に一直線に置く。アンテナの中心どうし）"
+            range 100 5000
+            default 1000
         config ANCHOR_SPI_SLOW_HZ
             int "初期化中のSPIクロック [Hz]"
             default 2000000
