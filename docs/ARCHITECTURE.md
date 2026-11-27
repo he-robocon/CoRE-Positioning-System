@@ -54,6 +54,7 @@
   シミュレーションで RMS 9.0 → 6.1cm。`simulator/test_smoothing.py`）。出力の時刻は刻みの時刻のままで、サーバから出るのが 0.3 秒遅れる。
   「止まっているか」を判定して加速度の想定を切り替える方式も試したが、雑音の大きさで振る舞いが変わり、シミュレーションと実機の両方では使えなかった
 - Anchor 同士の DS-TWR（非対称型）を Anchor パケットから計算 → 座標・アンテナ遅延の校正（`calib.py`）、移動検知（5cm）
+- 校正ページ `/calibration`（`server/calibration.py`、`server/web/calibration.html`）: 上の DS-TWR からアンテナ遅延と座標の解を出し、基準点バイアスの確認・静止点の精度測定・デバッグ表示をまとめる。校正した座標は設定ファイルを書き換えず `calibration.json` に保存して上書きに使う
 - 設定（`simulator/config/server.yaml`）: Anchor・基準点の座標、Tag ごとの antenna_z、solver の各パラメータ
 
 ## 6. シミュレーションでの精度（60秒、Tag 10台、5Hz。`run_sim.py --compare`、2026-11-27 リンクの偏りの補正・出力の遅れ 0.3 秒あり）

@@ -30,6 +30,9 @@ echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.
 python3 server/test_bias.py simulator/out/raw.log >/tmp/t_bias.log 2>&1 || { tail -40 /tmp/t_bias.log; exit 1; }
 ok server
 
+echo "== calibration page (admin screen)"; python3 server/test_calib.py >/tmp/t_calib.log 2>&1 || { tail -40 /tmp/t_calib.log; exit 1; }
+ok "calibration page"
+
 echo "== fieldtest"; python3 fieldtest/test_fieldtest.py >/tmp/t_ft.log 2>&1 || { tail -40 /tmp/t_ft.log; exit 1; }
 ok fieldtest
 

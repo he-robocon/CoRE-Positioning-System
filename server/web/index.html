@@ -27,6 +27,8 @@ header { display: flex; align-items: center; padding: 0 28px; gap: 18px; }
 .chip.ok { background: var(--green); border-color: var(--green); }
 .chip.warn { background: var(--amber-d); border-color: var(--amber-d); color: var(--amber); }
 .chip.err { background: var(--red); border-color: var(--red); }
+a.chip { color: var(--orange); border-color: var(--orange); background: transparent; text-decoration: none; cursor: pointer; }
+a.chip:hover { background: #3A2606; }
 .chip.accent { background: #3A2606; border-color: var(--orange); color: var(--orange); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
 .rec .dot { background: var(--red-l); animation: blink 1.2s infinite; }
@@ -114,6 +116,7 @@ footer .right { margin-left: auto; }
     <div class="title">UWB POSITIONING</div>
     <div class="mode" id="mode">LIVE</div>
     <div class="chips">
+      <a class="chip" href="/calibration" title="Calibration and debug page">CALIBRATION</a>
       <div class="chip" id="cAnchors">ANCHORS --</div>
       <div class="chip" id="cTags">TAGS --</div>
       <div class="chip" id="cRef">REF --</div>

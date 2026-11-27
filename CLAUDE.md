@@ -10,7 +10,7 @@ CoRE（ロボット競技）用の UWB 位置測位システム。ダウンリ�
 | `rpi-tagd/` | C | RPi のデーモン `uwb-tagd`（受信 → UDP 報告）と試験ツール `uwb-probe`（id / init / check / rx / tx） |
 | `tab5-anchor/` | C (ESP-IDF 5.4.4, esp32p4) | Anchor ファーム。`main/anchor_core.c` がハード非依存の中核。`components/anchor_ui/` は LVGL 9.2 の画面 |
 | `simulator/` | Python | 物理シミュレータ（`uwbsim/sim.py`）と測位計算（`uwbsim/server.py`）、パケット（`uwbsim/protocol.py`）、校正（`uwbsim/calib.py`） |
-| `server/` | Python | リアルタイム測位サーバ（UDP 47100 → 計算 → HTTP 8080 のダッシュボード・SSE・ログ） |
+| `server/` | Python | リアルタイム測位サーバ（UDP 47100 → 計算 → HTTP 8080 のダッシュボード・SSE・ログ）。`/calibration` は校正ページ（アンテナ遅延・Anchor 座標・基準点バイアス・静止点の精度・デバッグ。計算は `calibration.py`） |
 | `fieldtest/` | Python | 実機試験の手順書とツール（アンテナ遅延の校正、静止点の評価、マーカー） |
 | `scripts/test_all.sh` | bash | 実機なしで回せるテストを全部実行（約40秒） |
 
@@ -21,6 +21,7 @@ make -C rpi-tagd all test                 # ドライバのモックテスト＋
 make -C tab5-anchor/test run              # Anchor 4台をホストで同時に動かす
 (cd simulator && python3 run_sim.py)      # 60秒のシミュレーション → simulator/out/
 python3 server/test_live.py simulator/out/raw.log
+python3 server/test_calib.py               # 校正ページ（実機なし）
 python3 fieldtest/test_fieldtest.py
 python3 server/live_server.py --replay simulator/out/raw.log   # ダッシュボードを実機なしで見る
 (cd tab5-anchor && idf.py set-target esp32p4 && idf.py build)  # ESP-IDF v5.4.4 環境で（v5.4.2 では画面ありが通らない）
