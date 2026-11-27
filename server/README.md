@@ -44,14 +44,14 @@ python3 live_server.py --config my_server.yaml --log-dir /data/uwb  # 設定と�
 
 ## 校正ページ（管理者画面）
 ダッシュボード右上の `CALIBRATION`（または `http://<サーバのIP>:8080/calibration`）。校正に関することを 1 か所にまとめた画面で、4 つのタブがある。
-計算は `calibration.py`（HTTP なしでテストできる部分）、画面は `web/calibration.html`。認証はない（ダッシュボードの `/api/reset_bias` などと同じ。信頼できる LAN だけで使う）。
+計算は `calibration.py`（HTTP なしでテストできる部分）、画面は `web/calibration.html`。画面の文字は日本語（ダッシュボードは英語）。認証はない（ダッシュボードの `/api/reset_bias` などと同じ。信頼できる LAN だけで使う）。
 
 | タブ | できること |
 |---|---|
-| ANCHORS | **手順 1: アンテナ遅延**。Anchor 同士の DS-TWR とメジャーで測った距離との差から、Anchor ごとの遅延のずれ δ を出し、Tab5 に入れる新しい設定値（`set tx_ant` / `set rx_ant` / `save` のコマンド）を作る（`fieldtest/calib_antenna.py` と同じ計算）。今の設定値はサーバが知る手段がないので、欄に入れて `SAVE CURRENT` で覚えさせる。ペアごとの標本数が足りれば（既定 200 回）解く。`RESET SAMPLES` で数え直し。<br>**手順 2: Anchor 座標**（任意。遅延を直したあとで）。座標と遅延を一緒に解いた結果を表示し、`APPLY SOLVED POSITIONS` で使い始める。設定ファイルは書き換えず、`calibration.json` に保存して次の起動でも使う（`REVERT TO CONFIG FILE` で戻す）。使い始めると測位の状態と基準点バイアスは作り直し |
-| REFERENCE | 基準点バイアス b_ij の一覧（ペアごとの値・標本数・使用中／学習中）、基準点補正の ON/OFF（比べるための一時的な切り替え）、`SAVE NOW`、`RESET BIAS` |
-| STATIC POINTS | 既知の点に Tag を置いて精度を測る（`fieldtest/evaluate_points.py` のライブ版）。地図をクリックして点を指定 → `START`。最初の SETTLE 秒を捨て、次の DURATION 秒の出力を真の位置と比べて、偏り・ばらつき・RMS・p95・最大を出す。測定点は保存でき、結果は CSV に出せる。測定の開始と終わりにログのマーカー（点のラベルと `MOVE`）を入れ、結果は `<ログ名>.points.jsonl` にも追記するので、あとから `evaluate_points.py` でも評価できる |
-| DEBUG | カウンタ・Anchor パケットの状態・受信ノード・Tag の EKF・Anchor 間リンク（設計上の距離との差 = リンク補正が引く量）・いま使っている設定・校正の操作のイベント |
+| Anchor | **手順 1: アンテナ遅延**。Anchor 同士の DS-TWR とメジャーで測った距離との差から、Anchor ごとの遅延のずれ δ を出し、Tab5 に入れる新しい設定値（`set tx_ant` / `set rx_ant` / `save` のコマンド）を作る（`fieldtest/calib_antenna.py` と同じ計算）。今の設定値はサーバが知る手段がないので、欄に入れて 「今の値を保存」で覚えさせる。ペアごとの標本数が足りれば（既定 200 回）解く。「標本を捨てる」で数え直し。<br>**手順 2: Anchor 座標**（任意。遅延を直したあとで）。座標と遅延を一緒に解いた結果を表示し、「解の座標を使い始める」で使い始める。設定ファイルは書き換えず、`calibration.json` に保存して次の起動でも使う（「設定ファイルの座標に戻す」で戻す）。使い始めると測位の状態と基準点バイアスは作り直し |
+| 基準点 | 基準点バイアス b_ij の一覧（ペアごとの値・標本数・使用中／学習中）、基準点補正の ON/OFF（比べるための一時的な切り替え）、「今すぐ保存」、「バイアスを消す」 |
+| 静止点 | 既知の点に Tag を置いて精度を測る（`fieldtest/evaluate_points.py` のライブ版）。地図をクリックして点を指定 →「開始」。最初の待ち時間を捨て、次の測定時間の出力を真の位置と比べて、偏り・ばらつき・RMS・p95・最大を出す。測定点は保存でき、結果は CSV に出せる。測定の開始と終わりにログのマーカー（点のラベルと `MOVE`）を入れ、結果は `<ログ名>.points.jsonl` にも追記するので、あとから `evaluate_points.py` でも評価できる |
+| デバッグ | カウンタ・Anchor パケットの状態・受信ノード・Tag の EKF・Anchor 間リンク（設計上の距離との差 = リンク補正が引く量）・いま使っている設定・校正の操作のイベント |
 
 校正の設定（今のアンテナ遅延・校正した Anchor 座標・測定点）は `--calib-file`（既定 `logs/calibration.json`）に保存する。
 再生（`--replay`）では保存せず、`--calib-file` を指定したときだけ読み込む。

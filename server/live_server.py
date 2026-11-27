@@ -87,7 +87,7 @@ class Live:
             for a in self.cfg["anchors"]:
                 if a["id"] in self.store.anchors:
                     a["pos"] = list(self.store.anchors[a["id"]])
-            self.note(f"using calibrated anchor positions from {calib_file} (ids {sorted(set(self.store.anchors) & known)})")
+            self.note(f"校正した Anchor 座標を使います: {calib_file}（Anchor {sorted(set(self.store.anchors) & known)}）")
         if self.store.note:
             self.note(self.store.note)
         self.static = C.StaticCheck()
@@ -345,7 +345,7 @@ class Live:
             self.bias_note = None
         if self.bias_file and os.path.exists(self.bias_file):
             os.remove(self.bias_file)
-        self.note("reference bias cleared")
+        self.note("基準点バイアスを消しました")
 
     # ---- 校正ページ -----------------------------------------------------------
     def _twr_inputs(self):
@@ -449,7 +449,7 @@ class Live:
         """アンテナ遅延・座標の校正に使う DS-TWR の測定値を捨てて、数え直す（測位に使う直近の値は残す）"""
         with self.lock:
             self.srv.twr.samples.clear()
-        self.note("DS-TWR calibration samples cleared")
+        self.note("校正用の DS-TWR の標本を捨てました")
 
     def calib_apply_positions(self) -> dict:
         """いまの DS-TWR から求めた Anchor 座標を使い始める。設定ファイルは書き換えず、calibration.json に保存して
@@ -469,7 +469,7 @@ class Live:
             self.store.anchors = {a["id"]: list(a["pos"]) for a in self.cfg["anchors"]}
             self.store.save()
         self._after_rebuild()
-        self.note("calibrated anchor positions applied; solver and reference bias restarted: " +
+        self.note("校正した Anchor 座標を使い始めました（測位の状態と基準点バイアスは作り直し）: " +
                   ", ".join(f"A{i} ({p[0]:.3f}, {p[1]:.3f})" for i, p in sorted(new.items())))
         return {str(i): p for i, p in new.items()}
 
@@ -481,7 +481,7 @@ class Live:
             self.store.anchors = None
             self.store.save()
         self._after_rebuild()
-        self.note("anchor positions reverted to the config file; solver and reference bias restarted")
+        self.note("Anchor 座標を設定ファイルの値に戻しました（測位の状態と基準点バイアスは作り直し）")
 
     def set_antenna_current(self, values: dict):
         """今のアンテナ遅延の設定値（Tab5 のコンソールで入れた値）を覚える"""
@@ -489,7 +489,7 @@ class Live:
         with self.lock:
             self.store.antenna_current.update(new)
             self.store.save()
-        self.note("antenna delay settings saved: " + ", ".join(f"A{i}={v}" for i, v in sorted(new.items())))
+        self.note("今のアンテナ遅延の設定値を保存しました: " + ", ".join(f"A{i}={v}" for i, v in sorted(new.items())))
 
     def set_points(self, values: list):
         new = C.clean_points(values)
@@ -502,21 +502,21 @@ class Live:
         with self.lock:
             self.srv.ref_corr = bool(on)
             self.cfg["solver"]["reference_correction"] = bool(on)
-        self.note(f"reference correction {'ON' if on else 'OFF'}")
+        self.note(f"基準点補正を {'ON' if on else 'OFF'} にしました")
 
     # ---- 静止点の精度 ----
     def static_start(self, tag, label, x, y, duration_s=30.0, settle_s=3.0) -> str:
         with self.lock:
             tag = int(tag)
             if not any(t["id"] == tag for t in self.cfg["tags"]):
-                raise ValueError(f"tag {tag} is not in the config")
+                raise ValueError(f"Tag {tag} は設定にありません")
             s = self.srv
             meta = dict(ref_corr=bool(s.ref_corr), link_corr=bool(s.link_corr),
                         bias_pairs=sum(1 for b in s.bias.values() if b[1] >= s.s["bias_min_samples"]),
                         lag=float(s.s.get("output_lag_s", 0.0)))
             label = self.static.start(self.now(), tag, label, x, y, duration_s, settle_s, meta)
             self._marker(label)            # ログの区切りも入れる（fieldtest/evaluate_points.py でも同じ点を評価できる）
-        self.note(f"static check {label}: tag {tag} at ({float(x):.3f}, {float(y):.3f}) for {float(duration_s):g} s")
+        self.note(f"静止点の測定を開始 {label}: Tag {tag}、位置 ({float(x):.3f}, {float(y):.3f}) m、{float(duration_s):g} 秒")
         return label
 
     def static_cancel(self):
@@ -526,7 +526,7 @@ class Live:
             if a is not None:
                 self._marker("MOVE")
         if a is not None:
-            self.note(f"static check {a['label']} cancelled")
+            self.note(f"静止点の測定を中止 {a['label']}")
 
     def static_clear(self):
         with self.lock:
@@ -539,8 +539,8 @@ class Live:
             self.points_file.write(json.dumps({k: v for k, v in r.items() if k != "scatter"}) + "\n")
             self.points_file.flush()
         self.events.append((time.strftime("%H:%M:%S"),
-                            f"static check {r['label']} done: " + (f"RMS {r['rms'] * 1000:.0f} mm, bias {r['bias'] * 1000:.0f} mm, "
-                                                                 f"n={r['n']}" if r["ok"] else r["reason"])))
+                            f"静止点の測定が終わりました {r['label']}: " + (f"RMS {r['rms'] * 1000:.0f} mm、偏り {r['bias'] * 1000:.0f} mm、"
+                                                                 f"{r['n']} 回" if r["ok"] else r["reason"])))
 
 
 # ---------------------------------------------------------------------------
@@ -630,13 +630,13 @@ def make_handler(live: Live):
             """校正 API の本体を読む。別のサイトのページからの POST（フォームなど）を断るため、application/json だけ受け付ける
             （ブラウザは別のサイトからこの型を送るとき事前確認をするが、このサーバは応えないので届かない）"""
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
-                raise ValueError("Content-Type must be application/json")
+                raise ValueError("Content-Type は application/json にしてください")
             n = int(self.headers.get("Content-Length") or 0)
             if n > 65536:
-                raise ValueError("body too large")
+                raise ValueError("本体が大きすぎます")
             obj = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(obj, dict):
-                raise ValueError("body must be a JSON object")
+                raise ValueError("本体は JSON のオブジェクトにしてください")
             return obj
 
         def _send(self, code, body: bytes, ctype: str):
@@ -684,7 +684,7 @@ def make_handler(live: Live):
                 try:
                     out = calib_action(live, self.path[len("/api/calib/"):], self._json_body())
                 except KeyError:
-                    return self._send(404, b'{"ok":false,"error":"unknown action"}', "application/json")
+                    return self._send(404, '{"ok":false,"error":"知らない操作です"}'.encode(), "application/json")
                 except (ValueError, TypeError, AttributeError, OSError) as e:
                     return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
                 return self._send(200, json.dumps(dict(ok=True, **out)).encode(), "application/json")

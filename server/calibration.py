@@ -32,7 +32,7 @@ ANTENNA_SAMPLES = 200              # アンテナ遅延の校正に勧めるペ�
 def _finite(v) -> float:
     v = float(v)
     if not math.isfinite(v):
-        raise ValueError("not a finite number")
+        raise ValueError("数値ではありません")
     return v
 
 
@@ -72,8 +72,8 @@ def solve_antenna(rows, anc: dict, current: dict, min_samples=ANTENNA_SAMPLES, p
     ids, ok = _solvable(dists, anc)
     out = dict(ok=False, reason="", min_samples=min_samples, anchors=[], residual_rms_mm=None, pairs=[])
     if not ok:
-        out["reason"] = (f"need DS-TWR of at least 3 anchors with {min_samples} samples per pair "
-                         f"(have {len(dists)} pairs over anchors {ids})")
+        out["reason"] = (f"3 台以上の Anchor で、ペアごとに {min_samples} 回以上の DS-TWR が必要です"
+                         f"（いま {len(dists)} ペア、Anchor {ids}）")
         return out
     sub = {i: anc[i] for i in ids}
     dists = {k: v for k, v in dists.items() if k[0] in sub and k[1] in sub}
@@ -100,8 +100,8 @@ def solve_positions(rows, anc: dict, min_samples=ANTENNA_SAMPLES, prior_pos_sigm
     ids, ok = _solvable(dists, anc)
     out = dict(ok=False, reason="", min_samples=min_samples, anchors=[], residual_rms_mm=None)
     if not ok:
-        out["reason"] = (f"need DS-TWR of at least 3 anchors with {min_samples} samples per pair "
-                         f"(have {len(dists)} pairs over anchors {ids})")
+        out["reason"] = (f"3 台以上の Anchor で、ペアごとに {min_samples} 回以上の DS-TWR が必要です"
+                         f"（いま {len(dists)} ペア、Anchor {ids}）")
         return out
     sub = {i: anc[i] for i in ids}
     dists = {k: v for k, v in dists.items() if k[0] in sub and k[1] in sub}
@@ -123,17 +123,17 @@ def solve_positions(rows, anc: dict, min_samples=ANTENNA_SAMPLES, prior_pos_sigm
 def clean_positions(values, known_ids) -> dict:
     """{id: [x, y, z]} を検査して整える。知らない Anchor・おかしな値は ValueError"""
     if not isinstance(values, dict) or not values:
-        raise ValueError("positions must be an object {id: [x, y, z]}")
+        raise ValueError("positions は {id: [x, y, z]} の形にしてください")
     out = {}
     for k, v in values.items():
         i = int(k)
         if i not in known_ids:
-            raise ValueError(f"unknown anchor {i}")
+            raise ValueError(f"知らない Anchor です: {i}")
         if not isinstance(v, (list, tuple)) or len(v) != 3:
-            raise ValueError("a position must be [x, y, z]")
+            raise ValueError("座標は [x, y, z] の形にしてください")
         p = [round(_finite(c), 4) for c in v]
         if any(abs(c) > 1000 for c in p):
-            raise ValueError("position out of range")
+            raise ValueError("座標が範囲外です")
         out[i] = p
     return out
 
@@ -141,12 +141,12 @@ def clean_positions(values, known_ids) -> dict:
 def clean_antenna(values) -> dict:
     """{id: tick} を検査して整える。アンテナ遅延は 16 bit の整数"""
     if not isinstance(values, dict):
-        raise ValueError("antenna_current must be an object {id: tick}")
+        raise ValueError("antenna_current は {id: tick} の形にしてください")
     out = {}
     for k, v in values.items():
         t = int(_finite(v))
         if not 0 <= t <= 65535:
-            raise ValueError("antenna delay must be 0 to 65535")
+            raise ValueError("アンテナ遅延は 0〜65535 にしてください")
         out[int(k)] = t
     return out
 
@@ -159,14 +159,14 @@ def clean_label(label, default="P") -> str:
 def clean_points(values) -> list[dict]:
     """測定点の一覧 [{label, x, y}] を検査して整える（ラベルは大文字、重複は後のものを残す、最大 50 点）"""
     if not isinstance(values, list):
-        raise ValueError("points must be a list")
+        raise ValueError("points は配列にしてください")
     seen = {}
     for p in values[:50]:
         if not isinstance(p, dict):
-            raise ValueError("a point must be an object {label, x, y}")
+            raise ValueError("点は {label, x, y} の形にしてください")
         label = clean_label(p.get("label"), "")
         if not label:
-            raise ValueError("a point needs a label")
+            raise ValueError("点にはラベルが必要です")
         seen[label] = dict(label=label, x=round(_finite(p.get("x")), 4), y=round(_finite(p.get("y")), 4))
     return list(seen.values())
 
@@ -218,9 +218,9 @@ class StaticCheck:
     def start(self, now, tag_id, label, x, y, duration_s=30.0, settle_s=3.0, meta=None):
         duration_s, settle_s = _finite(duration_s), _finite(settle_s)
         if not 1.0 <= duration_s <= 600.0:
-            raise ValueError("duration must be 1 to 600 s")
+            raise ValueError("測定時間は 1〜600 秒にしてください")
         if not 0.0 <= settle_s <= 60.0:
-            raise ValueError("settle must be 0 to 60 s")
+            raise ValueError("待ち時間は 0〜60 秒にしてください")
         self.active = dict(tag=int(tag_id), label=clean_label(label), x=_finite(x), y=_finite(y), t0=now,
                            settle=settle_s, duration=duration_s, est=[], meta=dict(meta or {}))
         return self.active["label"]
@@ -256,7 +256,7 @@ class StaticCheck:
             r["scatter"] = [[round((e[0] - a["x"]) * 1000, 1), round((e[1] - a["y"]) * 1000, 1)]
                             for e in a["est"][::step]]
         if not r["ok"]:
-            r["reason"] = f"only {st['n'] if st else 0} fixes (need {self.MIN_FIXES}); is the tag tracking?"
+            r["reason"] = f"位置が {st['n'] if st else 0} 回しか出ませんでした（{self.MIN_FIXES} 回以上必要）。Tag は追跡できていますか？"
         self.results.append(r)
         del self.results[:-self.max_results]
         return r
@@ -304,7 +304,7 @@ class CalibStore:
             self.anchors = None if not a else {int(k): [float(c) for c in v] for k, v in a.items()}
             self.saved_at = d.get("saved_at")
         except (OSError, ValueError, TypeError, AttributeError) as e:
-            self.note = f"cannot read {self.path}: {e}"
+            self.note = f"{self.path} を読めません: {e}"
 
     def save(self) -> bool:
         """書きかけのファイルを残さないよう、一時ファイル → 名前の変更"""

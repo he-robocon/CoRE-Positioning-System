@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UWB Calibration</title>
+<title>UWB 校正</title>
 <style>
 @font-face { font-family: "Montserrat"; src: url("/fonts/Montserrat.ttf") format("truetype"); font-weight: 100 900; }
 :root {
@@ -12,7 +12,7 @@
   --red: #9E2A35; --red-l: #FF5A5F; --blue: #5B7CFF; --field: #A9C1FF;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { height: 100%; background: var(--bg); color: var(--text); font-family: Montserrat, "Segoe UI", sans-serif; overflow: hidden; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: Montserrat, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; overflow: hidden; }
 #app { display: grid; grid-template-rows: auto 3px 52px 1fr; height: 100vh; }
 a { color: inherit; text-decoration: none; }
 
@@ -125,87 +125,85 @@ canvas { width: 100%; display: block; }
 <div id="app">
   <header>
     <div class="bar"></div>
-    <div class="title">UWB CALIBRATION</div>
+    <div class="title">UWB 校正</div>
     <div class="mode" id="mode">LIVE</div>
     <div class="chips">
-      <a class="chip link" href="/">DASHBOARD</a>
-      <div class="chip" id="cAnchors">ANCHORS --</div>
-      <div class="chip" id="cRef">REF --</div>
+      <a class="chip link" href="/">ダッシュボード</a>
+      <div class="chip" id="cAnchors">Anchor --</div>
+      <div class="chip" id="cRef">基準点 --</div>
     </div>
   </header>
   <div id="glow"></div>
   <nav id="tabs">
-    <button data-tab="anchors">ANCHORS</button>
-    <button data-tab="reference">REFERENCE</button>
-    <button data-tab="static">STATIC POINTS</button>
-    <button data-tab="debug">DEBUG</button>
+    <button data-tab="anchors">Anchor</button>
+    <button data-tab="reference">基準点</button>
+    <button data-tab="static">静止点</button>
+    <button data-tab="debug">デバッグ</button>
   </nav>
   <div id="view">
 
     <!-- ============ ANCHORS ============ -->
     <section class="tab" id="tab-anchors">
       <div class="panel">
-        <h2>STEP 1  ANTENNA DELAY <small>FROM ANCHOR-TO-ANCHOR DS-TWR</small><span class="right" id="antProgress"></span></h2>
-        <div class="note">Put the anchors exactly where <b>server.yaml</b> says (tape or laser measured), keep people away from the links,
-          and let it run until every pair has enough samples. The error of each pair is explained by the delay offsets of its two anchors
-          (<b>measured &minus; tape = &delta;<sub>i</sub> + &delta;<sub>j</sub></b>); the solver finds each &delta; with the positions held fixed.
-          Then type the <b>NEW</b> value into each Tab5 serial console (commands below).</div>
+        <h2>手順 1  アンテナ遅延 <small>Anchor 間の DS-TWR から</small><span class="right" id="antProgress"></span></h2>
+        <div class="note">Anchor を <b>server.yaml</b> どおりの位置（メジャーやレーザー距離計で測った位置）に置き、Anchor の間に人を入れないようにして、すべてのペアの標本数が足りるまで動かします。
+          ペアごとの誤差は、両端の Anchor のアンテナ遅延のずれで説明できます（<b>測った距離 &minus; メジャーの距離 = &delta;<sub>i</sub> + &delta;<sub>j</sub></b>）。
+          座標を固定して各 &delta; を求めます。求めた<b>新しい設定値</b>を、Tab5 のシリアルコンソールに入れてください（下のコマンド）。</div>
         <div class="meter"><div id="antMeter" style="width:0"></div></div>
         <div class="row">
-          <button class="btn ghost" id="resetSamples" title="Throw away the DS-TWR samples used here (the live link correction is not affected)">RESET SAMPLES</button>
+          <button class="btn ghost" id="resetSamples" title="ここで使う DS-TWR の標本を捨てて数え直します（測位中のリンク補正には影響しません）">標本を捨てる</button>
           <span class="note" id="antVerdict" style="margin:0"></span>
         </div>
       </div>
       <div class="cols">
         <div class="panel">
-          <h2>ANCHOR PAIRS <small>DS-TWR vs TAPE</small></h2>
+          <h2>Anchor のペア <small>DS-TWR とメジャーの距離</small></h2>
           <div id="pairs"></div>
-          <div class="note">All values in mm. ERROR = measured &minus; tape. RESID = what is left after the delay offsets are removed (should be within &plusmn;10 mm).</div>
+          <div class="note">単位は mm。誤差 = 測った距離 &minus; メジャーの距離。残差 = アンテナ遅延のずれを引いたあとに残る分（&plusmn;10 mm 以内が目安）。</div>
         </div>
         <div class="panel">
-          <h2>ANTENNA DELAY <small>TX / RX SETTING [TICK]</small></h2>
+          <h2>アンテナ遅延 <small>送信・受信の設定値 [tick]</small></h2>
           <div id="antenna"></div>
           <div class="row">
-            <button class="btn" id="saveCurrent" title="Remember the CURRENT values on the server (it cannot read them from the Tab5)">SAVE CURRENT</button>
-            <button class="btn ghost" id="copyCmds">COPY COMMANDS</button>
+            <button class="btn" id="saveCurrent" title="今の設定値をサーバに覚えさせます（サーバは Tab5 から読み出せないため）">今の値を保存</button>
+            <button class="btn ghost" id="copyCmds">コマンドをコピー</button>
           </div>
           <textarea id="cmds" readonly spellcheck="false"></textarea>
-          <div class="note">&delta; &gt; 0 means the distance reads long, so the delay setting is too small: NEW = CURRENT + &delta; / 4.69 mm.
-            After setting, reset the samples, collect again, and check that every &delta; is within &plusmn;10 mm.</div>
+          <div class="note">&delta; &gt; 0 は距離が長く出ている（= 遅延の設定値が小さすぎる）という意味です。新しい設定値 = 今の設定値 + &delta; / 4.69 mm。
+            設定したら標本を捨てて集め直し、すべての &delta; が &plusmn;10 mm 以内になるのを確認します。</div>
         </div>
       </div>
       <div class="panel">
-        <h2>STEP 2  ANCHOR POSITIONS <small>OPTIONAL, AFTER THE DELAYS ARE SET</small><span class="right" id="ovState"></span></h2>
-        <div class="note warn">Do this only after step 1 is finished and the samples were collected again: the solver trades position against delay
-          (prior: position &plusmn;<span id="priorPos">15</span> cm, delay &plusmn;<span id="priorDelay">5</span> cm). If your tape values are good to a few cm, the move should be small;
-          a big move usually means a mismeasured anchor (check z first).</div>
+        <h2>手順 2  Anchor 座標 <small>任意。遅延を設定したあとで</small><span class="right" id="ovState"></span></h2>
+        <div class="note warn">手順 1 を終えて、標本を集め直してから行ってください。解は座標と遅延の釣り合いで決まります
+          （事前の不確かさ: 座標 &plusmn;<span id="priorPos">15</span> cm、遅延 &plusmn;<span id="priorDelay">5</span> cm）。
+          メジャーの値が数 cm 以内で合っていれば、動く量は小さいはずです。大きく動くなら Anchor の測り間違い（まず高さ z）を疑ってください。</div>
         <div id="positions"></div>
         <div class="row">
-          <button class="btn" id="applyPos">APPLY SOLVED POSITIONS</button>
-          <button class="btn danger" id="revertPos" style="display:none">REVERT TO CONFIG FILE</button>
+          <button class="btn" id="applyPos">解の座標を使い始める</button>
+          <button class="btn danger" id="revertPos" style="display:none">設定ファイルの座標に戻す</button>
         </div>
-        <div class="note">Applying restarts the solver and clears the reference bias (it was learned with the old coordinates). server.yaml is not edited:
-          the new coordinates are kept in <b>calibration.json</b> and used on the next start until you revert.</div>
+        <div class="note">使い始めると、測位の状態をやり直し、基準点バイアスを消します（古い座標で学習した値のため）。server.yaml は書き換えません。
+          新しい座標は <b>calibration.json</b> に保存し、戻すまで次の起動でも使います。</div>
       </div>
     </section>
 
     <!-- ============ REFERENCE ============ -->
     <section class="tab" id="tab-reference">
       <div class="panel">
-        <h2>REFERENCE BIAS <small>b<sub>ij</sub> PER ORDERED ANCHOR PAIR</small><span class="right" id="refSaved"></span></h2>
-        <div class="note">The reference node sits at a surveyed point outside the field. For every ordered pair (i, j) the server compares the measured TDoA with the one
-          expected at that point; the difference is b<sub>ij</sub> and is subtracted from every tag's TDoA. A pair is used only after
-          <b id="minBias">20</b> samples.</div>
+        <h2>基準点バイアス <small>Anchor の順序つきペアごとの b<sub>ij</sub></small><span class="right" id="refSaved"></span></h2>
+        <div class="note">基準点は、フィールドの外の測量した位置に置きます。順序つきペア (i, j) ごとに、測った TDoA と、その位置で期待される TDoA の差を
+          b<sub>ij</sub> として求め、すべての Tag の TDoA から引きます。ペアは <b id="minBias">20</b> 回の標本が集まってから使います。</div>
         <div class="stat" id="refStat"></div>
         <div class="row">
           <button class="btn" id="corrBtn"></button>
-          <button class="btn ghost" id="saveBias">SAVE NOW</button>
-          <button class="btn danger" id="resetBias">RESET BIAS</button>
+          <button class="btn ghost" id="saveBias">今すぐ保存</button>
+          <button class="btn danger" id="resetBias">バイアスを消す</button>
         </div>
-        <div class="note">CORRECTION ON/OFF is for comparing (measure a static point both ways on the STATIC POINTS tab); it is not saved. RESET after moving an anchor or the reference.</div>
+        <div class="note">補正の ON/OFF は比べるためのものです（「静止点」タブで両方の場合を測ってください）。保存されません。Anchor や基準点を動かしたら、バイアスを消してください。</div>
       </div>
       <div class="panel">
-        <h2>BIAS TABLE <small>b<sub>ij</sub> [mm]</small></h2>
+        <h2>バイアス表 <small>b<sub>ij</sub> [mm]</small></h2>
         <div id="biasTable"></div>
       </div>
     </section>
@@ -214,64 +212,64 @@ canvas { width: 100%; display: block; }
     <section class="tab" id="tab-static">
       <div class="cols">
         <div class="panel">
-          <h2>MAP <small>CLICK TO SET THE POINT</small><span class="right" id="mapInfo"></span></h2>
+          <h2>地図 <small>クリックして点を指定</small><span class="right" id="mapInfo"></span></h2>
           <canvas id="map"></canvas>
         </div>
         <div class="panel">
-          <h2>MEASURE A KNOWN POINT <small>TAG HELD STILL</small></h2>
-          <div class="note">Put the tag antenna exactly on the point, let go, then press START. The first <b>SETTLE</b> seconds are dropped; the next <b>DURATION</b> seconds
-            of the tag's output are compared with the true position. A MOVE marker is written to the log when it ends, so you can lift the tag.</div>
+          <h2>既知の点を測る <small>Tag を静止させて</small></h2>
+          <div class="note">Tag のアンテナを点の真上に置き、手を離してから「開始」を押します。最初の<b>待ち時間</b>の秒数は捨て、次の<b>測定時間</b>の Tag の出力を真の位置と比べます。
+            終わるとログに MOVE のマーカーを入れるので、Tag を持ち上げて構いません。</div>
           <form id="staticForm" class="row">
-            <label class="f">TAG<select id="sTag"></select></label>
-            <label class="f">LABEL<input class="txt" id="sLabel" value="P1" maxlength="16" required></label>
+            <label class="f">Tag<select id="sTag"></select></label>
+            <label class="f">ラベル<input class="txt" id="sLabel" value="P1" maxlength="16" required></label>
             <label class="f">X [m]<input class="num" id="sX" type="number" step="0.001" required></label>
             <label class="f">Y [m]<input class="num" id="sY" type="number" step="0.001" required></label>
-            <label class="f">SETTLE [s]<input class="num" id="sSettle" type="number" step="0.5" min="0" max="60" value="3" required style="width:70px"></label>
-            <label class="f">DURATION [s]<input class="num" id="sDur" type="number" step="1" min="1" max="600" value="30" required style="width:70px"></label>
+            <label class="f">待ち時間 [秒]<input class="num" id="sSettle" type="number" step="0.5" min="0" max="60" value="3" required style="width:90px"></label>
+            <label class="f">測定時間 [秒]<input class="num" id="sDur" type="number" step="1" min="1" max="600" value="30" required style="width:90px"></label>
           </form>
           <div class="row">
-            <button class="btn" id="sStart">START</button>
-            <button class="btn danger" id="sCancel" style="display:none">CANCEL</button>
-            <button class="btn ghost" id="sSave" title="Keep this point in the list below">SAVE POINT</button>
+            <button class="btn" id="sStart">開始</button>
+            <button class="btn danger" id="sCancel" style="display:none">中止</button>
+            <button class="btn ghost" id="sSave" title="下の一覧に残します">点を保存</button>
           </div>
           <div id="sActive"></div>
-          <h2 style="margin-top:22px">POINTS <small>SAVED ON THE SERVER</small></h2>
+          <h2 style="margin-top:22px">測定点 <small>サーバに保存</small></h2>
           <div id="points"></div>
         </div>
       </div>
       <div class="panel">
-        <h2>RESULTS <small>ERROR AGAINST THE TRUE POSITION [mm]</small><span class="right" id="resOverall"></span></h2>
+        <h2>結果 <small>真の位置との誤差 [mm]</small><span class="right" id="resOverall"></span></h2>
         <div id="results"></div>
         <div class="row">
-          <button class="btn ghost" id="csvBtn">EXPORT CSV</button>
-          <button class="btn danger" id="clearRes">CLEAR RESULTS</button>
+          <button class="btn ghost" id="csvBtn">CSV に出力</button>
+          <button class="btn danger" id="clearRes">結果を消す</button>
         </div>
-        <div class="note">BIAS = |mean error| (systematic), STD = spread around the mean (noise), RMS = &radic;(BIAS&sup2; + STD&sup2;). Target: RMS under 100 mm.
-          Click a row to see its scatter. Each measurement is also appended to <b>&lt;log&gt;.points.jsonl</b> next to the raw log.</div>
+        <div class="note">偏り = 平均誤差の大きさ（かたより）、ばらつき = 平均のまわりの散らばり（雑音）、RMS = &radic;(偏り&sup2; + ばらつき&sup2;)。目標は RMS 100 mm 未満。
+          行を押すと散らばりの図が出ます。測定ごとに、生ログの隣の <b>&lt;ログ名&gt;.points.jsonl</b> にも追記します。</div>
         <canvas id="scatter"></canvas>
       </div>
     </section>
 
     <!-- ============ DEBUG ============ -->
     <section class="tab" id="tab-debug">
-      <div class="panel"><h2>SERVER <small id="dbgMode"></small></h2><div class="kv" id="dbgServer"></div></div>
-      <div class="panel"><h2>COUNTERS <small>SINCE START OR LAST REBUILD</small></h2><div class="kv" id="dbgCounters"></div></div>
+      <div class="panel"><h2>サーバ <small id="dbgMode"></small></h2><div class="kv" id="dbgServer"></div></div>
+      <div class="panel"><h2>カウンタ <small>起動後（または座標を変えて作り直したあと）の累計</small></h2><div class="kv" id="dbgCounters"></div></div>
       <div class="cols">
-        <div class="panel"><h2>ANCHORS <small>FROM ANCHOR PACKETS</small></h2><div id="dbgAnchors"></div></div>
-        <div class="panel"><h2>RECEIVER NODES</h2><div id="dbgNodes"></div></div>
+        <div class="panel"><h2>Anchor <small>Anchor パケットから分かる状態</small></h2><div id="dbgAnchors"></div></div>
+        <div class="panel"><h2>受信ノード <small>Tag・基準点の RPi</small></h2><div id="dbgNodes"></div></div>
       </div>
       <div class="cols">
-        <div class="panel"><h2>TAG EKF</h2><div id="dbgTags"></div></div>
-        <div class="panel"><h2>LINKS <small>DS-TWR LAST 5 S vs DESIGN DISTANCE</small></h2><div id="dbgLinks"></div>
-          <div class="note">EXCESS = what the link correction subtracts from every TDoA of the pair (mm). It follows the antenna delays plus whatever the environment adds.</div></div>
+        <div class="panel"><h2>Tag の EKF <small>位置の推定器</small></h2><div id="dbgTags"></div></div>
+        <div class="panel"><h2>Anchor 間リンク <small>直近 5 秒の DS-TWR と設計上の距離</small></h2><div id="dbgLinks"></div>
+          <div class="note">超過 = リンク補正が、そのペアのすべての TDoA から引いている量（mm）。アンテナ遅延のずれと、環境（人・金属）による遅れの合計です。</div></div>
       </div>
-      <div class="panel"><h2>EVENTS <small>CALIBRATION ACTIONS</small></h2><div id="events"></div></div>
-      <div class="panel"><h2>RUNNING CONFIG <small>WHAT THE SOLVER USES NOW</small></h2><pre class="cfg" id="dbgCfg"></pre></div>
+      <div class="panel"><h2>イベント <small>校正の操作・静止点の測定（新しいものが上）</small></h2><div id="events"></div></div>
+      <div class="panel"><h2>実行中の設定 <small>いま測位計算が使っている値</small></h2><pre class="cfg" id="dbgCfg"></pre></div>
     </section>
   </div>
 </div>
 <div id="toast"></div>
-<div id="offline">CONNECTION LOST</div>
+<div id="offline">サーバに接続できません</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -296,10 +294,10 @@ async function api(name, body = {}) {
   try {
     const r = await fetch("/api/calib/" + name, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({ ok: false, error: "bad response" }));
-    if (!j.ok) { toast(String(j.error || "error").toUpperCase(), true); return null; }
+    if (!j.ok) { toast(String(j.error || "エラー"), true); return null; }
     refreshNow();
     return j;
-  } catch (e) { toast("CONNECTION LOST", true); return null; }
+  } catch (e) { toast("サーバに接続できません", true); return null; }
 }
 /* 入力中の欄がある領域は、作り直さない（打っている途中の値が消えないように） */
 function busy(el) { return el.contains(document.activeElement) && document.activeElement.tagName === "INPUT"; }
@@ -320,94 +318,94 @@ function renderAnchors() {
   const ns = c.pairs.map((p) => p.n), nmin = ns.length ? Math.min(...ns) : 0;
   const nAnchors = c.anchors.length, nPairs = nAnchors * (nAnchors - 1) / 2;
   const have = c.pairs.length === nPairs;
-  $("antProgress").textContent = `${c.pairs.length}/${nPairs} PAIRS  /  MIN ${nmin} OF ${need} SAMPLES`;
+  $("antProgress").textContent = `${c.pairs.length}/${nPairs} ペア  /  最少 ${nmin} 回（必要 ${need} 回）`;
   $("antMeter").style.width = (have ? Math.min(nmin / need, 1) * 100 : Math.min(nmin / need, 1) * 50) + "%";
   const resid = Object.fromEntries((ant.pairs || []).map((p) => [p.i + "-" + p.j, p.resid_mm / 1000]));
-  $("pairs").innerHTML = c.pairs.length ? `<table><tr><th>PAIR</th><th>TAPE</th><th>DS-TWR</th><th>ERROR</th><th>STD</th><th>N</th><th>RESID</th></tr>` +
+  $("pairs").innerHTML = c.pairs.length ? `<table><tr><th>ペア</th><th>メジャー</th><th>DS-TWR</th><th>誤差</th><th>ばらつき</th><th>回数</th><th>残差</th></tr>` +
     c.pairs.map((p) => {
       const r = resid[p.i + "-" + p.j], ok = p.n >= need;
       return `<tr><td>${A(p.i)}&ndash;${A(p.j)}</td><td>${mm(p.true)}</td><td>${mm(p.measured)}</td><td class="${Math.abs(p.error) < 0.02 ? "good" : "warnc"}">${smm(p.error)}</td>
         <td>${mm(p.std)}</td><td class="${ok ? "good" : "dim"}">${p.n}</td><td class="${r === undefined ? "dim" : Math.abs(r) <= 0.01 ? "good" : "bad"}">${smm(r)}</td></tr>`;
-    }).join("") + `</table>` : `<div class="empty">NO ANCHOR-TO-ANCHOR RANGING YET</div>`;
+    }).join("") + `</table>` : `<div class="empty">Anchor 間の測距がまだありません</div>`;
 
   // 遅延の表（今の設定値の欄は、入力中は作り直さない）
   const antEl = $("antenna");
   if (!busy(antEl)) {
-    antEl.innerHTML = ant.ok ? `<table><tr><th>ANCHOR</th><th>&delta; [mm]</th><th>&Delta; [TICK]</th><th>CURRENT</th><th>NEW</th></tr>` +
+    antEl.innerHTML = ant.ok ? `<table><tr><th>Anchor</th><th>&delta; [mm]</th><th>&Delta; [tick]</th><th>今の設定値</th><th>新しい設定値</th></tr>` +
       ant.anchors.map((a) => `<tr><td>${A(a.id)}</td><td class="${a.delta_mm === null ? "dim" : Math.abs(a.delta_mm) <= 10 ? "good" : "warnc"}">${a.delta_mm === null ? "-" : (a.delta_mm >= 0 ? "+" : "") + a.delta_mm.toFixed(1)}</td>
         <td>${a.delta_ticks === null ? "-" : (a.delta_ticks >= 0 ? "+" : "") + a.delta_ticks}</td>
         <td><input class="num cur" data-id="${a.id}" type="number" step="1" min="0" max="65535" value="${dirtyCur[a.id] !== undefined ? dirtyCur[a.id] : a.current}" style="width:84px"></td>
         <td><b>${a.new === null ? "-" : a.new}</b></td></tr>`).join("") + `</table>` :
-      `<div class="empty">${esc(ant.reason ? ant.reason.toUpperCase() : "WAITING FOR DATA")}</div>`;
+      `<div class="empty">${esc(ant.reason || "データを待っています")}</div>`;
     $("cmds").value = ant.ok ? ant.anchors.filter((a) => a.new !== null).map((a) => `# A${a.id}\nset tx_ant ${a.new}\nset rx_ant ${a.new}\nsave`).join("\n") : "";
   }
   if (ant.ok) {
     const worst = Math.max(...ant.anchors.filter((a) => a.delta_mm !== null).map((a) => Math.abs(a.delta_mm)));
     const rms = ant.residual_rms_mm;
     $("antVerdict").className = "note " + (rms > 10 ? "warn" : "");
-    $("antVerdict").innerHTML = rms > 10 ? `RESIDUAL RMS ${rms.toFixed(1)} mm &gt; 10: suspect a mismeasured anchor position (z!) or an obstructed link.`
-      : worst <= 10 ? `<span class="good">DONE: every &delta; is within &plusmn;10 mm (residual RMS ${rms.toFixed(1)} mm).</span>` : `RESIDUAL RMS ${rms.toFixed(1)} mm. Largest |&delta;| ${worst.toFixed(1)} mm.`;
+    $("antVerdict").innerHTML = rms > 10 ? `残差の RMS が ${rms.toFixed(1)} mm（10 mm 超）: Anchor の位置の測り間違い（特に高さ z）か、遮られたリンクを疑ってください。`
+      : worst <= 10 ? `<span class="good">完了: すべての &delta; が &plusmn;10 mm 以内です（残差 RMS ${rms.toFixed(1)} mm）。</span>` : `残差 RMS ${rms.toFixed(1)} mm。|&delta;| の最大は ${worst.toFixed(1)} mm です。`;
   } else $("antVerdict").textContent = "";
 
   // 座標
-  $("positions").innerHTML = pos.ok ? `<table><tr><th>ANCHOR</th><th>CONFIG X</th><th>Y</th><th>Z</th><th>SOLVED X</th><th>Y</th><th>MOVE [mm]</th><th>&delta; [mm]</th></tr>` +
+  $("positions").innerHTML = pos.ok ? `<table><tr><th>Anchor</th><th>設定 X</th><th>Y</th><th>Z</th><th>解 X</th><th>Y</th><th>移動 [mm]</th><th>&delta; [mm]</th></tr>` +
     pos.anchors.map((a) => `<tr><td>${A(a.id)}</td><td>${num(a.config[0], 3)}</td><td>${num(a.config[1], 3)}</td><td>${num(a.config[2], 3)}</td>
       <td>${a.solved ? num(a.solved[0], 3) : "-"}</td><td>${a.solved ? num(a.solved[1], 3) : "-"}</td>
       <td class="${a.move_mm === null ? "dim" : a.move_mm < 30 ? "good" : a.move_mm < 100 ? "warnc" : "bad"}">${num(a.move_mm, 0)}</td><td>${num(a.delta_mm, 1)}</td></tr>`).join("") + `</table>` :
-    `<div class="empty">${esc((pos.reason || "WAITING FOR DATA").toUpperCase())}</div>`;
+    `<div class="empty">${esc(pos.reason || "データを待っています")}</div>`;
   $("applyPos").disabled = !pos.ok;
   $("revertPos").style.display = c.override.active ? "" : "none";
-  $("ovState").innerHTML = c.override.active ? `<span class="pill warn">USING CALIBRATED POSITIONS</span>` : `<span class="pill">USING server.yaml</span>`;
+  $("ovState").innerHTML = c.override.active ? `<span class="pill warn">校正した座標を使用中</span>` : `<span class="pill">server.yaml の座標を使用中</span>`;
 }
-$("resetSamples").addEventListener("click", () => { if (confirm("Throw away the DS-TWR samples collected so far?")) api("reset_samples").then((r) => r && toast("SAMPLES CLEARED")); });
+$("resetSamples").addEventListener("click", () => { if (confirm("ここまでに集めた DS-TWR の標本を捨てますか？")) api("reset_samples").then((r) => r && toast("標本を捨てました")); });
 $("antenna").addEventListener("input", (e) => { if (e.target.classList.contains("cur")) dirtyCur[e.target.dataset.id] = e.target.value; });
 $("saveCurrent").addEventListener("click", () => {
   const values = {}; document.querySelectorAll("#antenna input.cur").forEach((i) => { if (i.value !== "") values[i.dataset.id] = Number(i.value); });
-  if (!Object.keys(values).length) return toast("NOTHING TO SAVE", true);
-  api("antenna_current", { values }).then((r) => { if (r) { for (const k in dirtyCur) delete dirtyCur[k]; document.activeElement.blur(); toast("CURRENT SETTINGS SAVED"); } });
+  if (!Object.keys(values).length) return toast("保存する値がありません", true);
+  api("antenna_current", { values }).then((r) => { if (r) { for (const k in dirtyCur) delete dirtyCur[k]; document.activeElement.blur(); toast("今の設定値を保存しました"); } });
 });
 $("copyCmds").addEventListener("click", async () => {
-  const t = $("cmds"); if (!t.value) return toast("NO COMMANDS YET", true);
-  try { await navigator.clipboard.writeText(t.value); toast("COPIED"); } catch { t.select(); document.execCommand("copy"); toast("COPIED"); }
+  const t = $("cmds"); if (!t.value) return toast("まだコマンドがありません", true);
+  try { await navigator.clipboard.writeText(t.value); toast("コピーしました"); } catch { t.select(); document.execCommand("copy"); toast("コピーしました"); }
 });
 $("applyPos").addEventListener("click", () => {
-  if (!confirm("Use the solved anchor positions?\n\nThe solver restarts and the reference bias is cleared (it has to be learned again).")) return;
-  api("apply_positions").then((r) => r && toast("POSITIONS APPLIED  -  LEARN THE REFERENCE BIAS AGAIN"));
+  if (!confirm("解の Anchor 座標を使い始めますか？\n\n測位の状態をやり直し、基準点バイアスを消します（学習し直しになります）。")) return;
+  api("apply_positions").then((r) => r && toast("座標を使い始めました。基準点バイアスを学習し直してください"));
 });
 $("revertPos").addEventListener("click", () => {
-  if (!confirm("Go back to the positions in the config file?\n\nThe solver restarts and the reference bias is cleared.")) return;
-  api("revert_positions").then((r) => r && toast("REVERTED TO THE CONFIG FILE"));
+  if (!confirm("設定ファイルの座標に戻しますか？\n\n測位の状態をやり直し、基準点バイアスを消します。")) return;
+  api("revert_positions").then((r) => r && toast("設定ファイルの座標に戻しました"));
 });
 
 /* ---------- REFERENCE ---------- */
 function renderReference() {
   const r = calib.reference, ready = r.bias.filter((b) => b.ready).length;
   $("minBias").textContent = r.min_samples;
-  $("refSaved").textContent = r.persistent ? (r.saved_at ? "SAVED " + r.saved_at : "NOT SAVED YET") : "NOT SAVED (REPLAY OR NO LOG DIR)";
+  $("refSaved").textContent = r.persistent ? (r.saved_at ? "保存: " + r.saved_at : "まだ保存していません") : "保存しません（再生中、またはログの保存先なし）";
   $("refStat").innerHTML = [
-    ["REFERENCE NODE", `#${r.id} ` + (r.online ? `<span class="good">ONLINE</span>` : `<span class="warnc">OFFLINE</span>`)],
-    ["POSITION [m]", `${num(r.pos[0], 3)}, ${num(r.pos[1], 3)}, ${num(r.pos[2], 3)}`],
-    ["CORRECTION", r.correction ? `<span class="good">ON</span>` : `<span class="warnc">OFF</span>`],
-    ["PAIRS READY", `${ready} / ${r.bias.length}`],
-    ["NOTE", r.note ? `<span class="warnc">${esc(r.note)}</span>` : "-"],
+    ["基準点ノード", `#${r.id} ` + (r.online ? `<span class="good">オンライン</span>` : `<span class="warnc">オフライン</span>`)],
+    ["位置 [m]", `${num(r.pos[0], 3)}, ${num(r.pos[1], 3)}, ${num(r.pos[2], 3)}`],
+    ["補正", r.correction ? `<span class="good">ON</span>` : `<span class="warnc">OFF</span>`],
+    ["使えるペア", `${ready} / ${r.bias.length}`],
+    ["備考", r.note ? `<span class="warnc">${esc(r.note)}</span>` : "-"],
   ].map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join("");
-  $("corrBtn").textContent = r.correction ? "TURN CORRECTION OFF" : "TURN CORRECTION ON";
+  $("corrBtn").textContent = r.correction ? "補正を OFF にする" : "補正を ON にする";
   $("corrBtn").className = "btn" + (r.correction ? " ghost" : "");
   $("saveBias").disabled = !r.persistent || !r.bias.length;
   $("resetBias").disabled = !r.bias.length;
   const mx = Math.max(0.1, ...r.bias.map((b) => Math.abs(b.m)));
-  $("biasTable").innerHTML = r.bias.length ? `<table><tr><th>PAIR (i &rarr; j)</th><th>b<sub>ij</sub> [mm]</th><th></th><th>SAMPLES</th><th>STATE</th></tr>` +
+  $("biasTable").innerHTML = r.bias.length ? `<table><tr><th>ペア (i &rarr; j)</th><th>b<sub>ij</sub> [mm]</th><th></th><th>標本数</th><th>状態</th></tr>` +
     r.bias.map((b) => {
       const w = Math.min(Math.abs(b.m) / mx, 1) * 50;
       return `<tr><td>${A(b.i)} &rarr; ${A(b.j)}</td><td>${smm(b.m)}</td>
         <td><span class="bias"><i style="${b.m >= 0 ? "left:50%" : `left:${50 - w}%`};width:${w}%;background:${b.ready ? COL.orange : "#5D6878"}"></i></span></td>
-        <td>${b.n}</td><td>${b.ready ? `<span class="pill ok">IN USE</span>` : `<span class="pill">LEARNING</span>`}</td></tr>`;
-    }).join("") + `</table><div class="note">Bar scale: &plusmn;${(mx * 1000).toFixed(0)} mm.</div>` :
-    `<div class="empty">NO BIAS LEARNED YET. THE REFERENCE NODE (node_type = ref) HAS TO REPORT.</div>`;
+        <td>${b.n}</td><td>${b.ready ? `<span class="pill ok">使用中</span>` : `<span class="pill">学習中</span>`}</td></tr>`;
+    }).join("") + `</table><div class="note">グラフの目盛り: &plusmn;${(mx * 1000).toFixed(0)} mm。</div>` :
+    `<div class="empty">まだ学習していません。基準点ノード（node_type = ref）が報告する必要があります。</div>`;
 }
 $("corrBtn").addEventListener("click", () => api("reference_correction", { on: !calib.reference.correction }));
-$("saveBias").addEventListener("click", () => api("save_bias").then((r) => r && toast(r.saved ? "BIAS SAVED" : "NOTHING SAVED", !r.saved)));
-$("resetBias").addEventListener("click", () => { if (confirm("Clear the reference bias?\n\nIt has to be learned again with the reference node reporting.")) api("reset_bias").then((r) => r && toast("BIAS CLEARED")); });
+$("saveBias").addEventListener("click", () => api("save_bias").then((r) => r && toast(r.saved ? "バイアスを保存しました" : "保存できませんでした（保存先なし、または再生中）", !r.saved)));
+$("resetBias").addEventListener("click", () => { if (confirm("基準点バイアスを消しますか？\n\n基準点ノードが報告して、学習し直しになります。")) api("reset_bias").then((r) => r && toast("バイアスを消しました")); });
 
 /* ---------- STATIC POINTS ---------- */
 function mapGeom(cv) {
@@ -450,7 +448,7 @@ function drawMap() {
     g.fillStyle = "#F2F5F9"; g.fillText(A(a.id), x + 11, y - 9);
   }
   { const [x, y] = P(calib.reference.pos[0], calib.reference.pos[1]); g.save(); g.translate(x, y); g.rotate(Math.PI / 4);
-    g.fillStyle = calib.reference.online ? "#E8E8FF" : "#2A3342"; g.fillRect(-6, -6, 12, 12); g.restore(); g.fillStyle = COL.muted; g.fillText("REF", x + 11, y + 4); }
+    g.fillStyle = calib.reference.online ? "#E8E8FF" : "#2A3342"; g.fillRect(-6, -6, 12, 12); g.restore(); g.fillStyle = COL.muted; g.fillText("基準点", x + 11, y + 4); }
   // 保存した測定点と、結果の点（誤差の大きさに応じた色）
   const resBy = {}; calib.static.results.forEach((r) => { if (r.ok) resBy[r.label] = r; });
   for (const p of calib.points) {
@@ -470,7 +468,7 @@ function drawMap() {
     g.fillStyle = "#C9D3E3"; g.fillText("T" + t.id, x + 9, y - 8);
   }
   const tg = (live ? live.tags.find((t) => t.id === Number($("sTag").value)) : null);
-  $("mapInfo").textContent = tg && tg.x !== null ? `TAG ${tg.id} NOW ${num(tg.x, 3)}, ${num(tg.y, 3)} m` : "";
+  $("mapInfo").textContent = tg && tg.x !== null ? `Tag ${tg.id} の今の位置 ${num(tg.x, 3)}, ${num(tg.y, 3)} m` : "";
 }
 $("map").addEventListener("click", (e) => {
   if (!calib) return;
@@ -494,27 +492,27 @@ function renderStatic() {
   $("staticForm").querySelectorAll("input,select").forEach((i) => (i.disabled = !!act));
   $("sActive").innerHTML = act ? (() => {
     const tot = act.settle + act.duration, pct = Math.min(act.elapsed / tot, 1) * 100;
-    return `<div class="note" style="margin-top:14px"><b>${esc(act.label)}</b> &middot; TAG ${act.tag} &middot; <span class="${act.phase === "SETTLING" ? "warnc" : "good"}">${act.phase}</span>
-      &middot; ${act.remaining.toFixed(0)} s LEFT &middot; ${act.n} FIXES</div><div class="meter"><div style="width:${pct}%"></div></div>`;
+    return `<div class="note" style="margin-top:14px"><b>${esc(act.label)}</b> &middot; Tag ${act.tag} &middot; <span class="${act.phase === "SETTLING" ? "warnc" : "good"}">${act.phase === "SETTLING" ? "待ち時間" : "測定中"}</span>
+      &middot; 残り ${act.remaining.toFixed(0)} 秒 &middot; ${act.n} 回</div><div class="meter"><div style="width:${pct}%"></div></div>`;
   })() : "";
   // 測定点の一覧
   const done = {}; st.results.forEach((r) => { if (r.ok) done[r.label] = r; });
-  $("points").innerHTML = c.points.length ? `<table><tr><th>POINT</th><th>X [m]</th><th>Y [m]</th><th>LAST RMS</th><th></th></tr>` +
+  $("points").innerHTML = c.points.length ? `<table><tr><th>点</th><th>X [m]</th><th>Y [m]</th><th>前回の RMS</th><th></th></tr>` +
     c.points.map((p, k) => { const r = done[p.label]; return `<tr><td><a href="#" data-k="${k}" style="color:var(--orange)">${esc(p.label)}</a></td><td>${num(p.x, 3)}</td><td>${num(p.y, 3)}</td>
       <td class="${!r ? "dim" : r.rms <= 0.1 ? "good" : r.rms <= 0.15 ? "warnc" : "bad"}">${r ? mm(r.rms, 0) : "-"}</td>
-      <td><button class="btn small ghost ptgo" data-k="${k}" ${act ? "disabled" : ""}>MEASURE</button> <button class="btn small danger ptdel" data-k="${k}">&times;</button></td></tr>`; }).join("") + `</table>` :
-    `<div class="empty">NO SAVED POINTS. CLICK THE MAP OR TYPE X / Y, THEN SAVE POINT.</div>`;
+      <td><button class="btn small ghost ptgo" data-k="${k}" ${act ? "disabled" : ""}>測定</button> <button class="btn small danger ptdel" data-k="${k}">&times;</button></td></tr>`; }).join("") + `</table>` :
+    `<div class="empty">保存した点はありません。地図をクリックするか X / Y を入力して「点を保存」を押してください。</div>`;
   // 結果（新しいものが上）
-  $("resOverall").textContent = st.overall ? `OVERALL RMS ${mm(st.overall.rms, 0)} mm OVER ${st.overall.points} POINTS (${st.overall.n} FIXES)  /  WORST BIAS ${mm(st.overall.worst_bias, 0)}  /  WORST P95 ${mm(st.overall.worst_p95, 0)}` : "";
+  $("resOverall").textContent = st.overall ? `全体の RMS ${mm(st.overall.rms, 0)} mm（${st.overall.points} 点、${st.overall.n} 回）  /  最悪の偏り ${mm(st.overall.worst_bias, 0)} mm  /  最悪の p95 ${mm(st.overall.worst_p95, 0)} mm` : "";
   const idxs = st.results.map((_, i) => i).reverse();
-  $("results").innerHTML = idxs.length ? `<table><tr><th>POINT</th><th>X</th><th>Y</th><th>TAG</th><th>N</th><th>BIAS DX</th><th>BIAS DY</th><th>|BIAS|</th><th>STD</th><th>RMS</th><th>P95</th><th>MAX</th><th>REF CORR</th><th>AT</th></tr>` +
+  $("results").innerHTML = idxs.length ? `<table><tr><th>点</th><th>X</th><th>Y</th><th>Tag</th><th>回数</th><th>偏り dx</th><th>偏り dy</th><th>|偏り|</th><th>ばらつき</th><th>RMS</th><th>p95</th><th>最大</th><th>基準点補正</th><th>時刻</th></tr>` +
     idxs.map((idx) => { const r = st.results[idx];
       return r.ok ? `<tr class="click ${selectedResult === idx ? "sel" : ""}" data-idx="${idx}"><td>${esc(r.label)}</td><td>${num(r.x, 3)}</td><td>${num(r.y, 3)}</td><td>${r.tag}</td><td>${r.n}</td>
         <td>${smm(r.mean_dx, 0)}</td><td>${smm(r.mean_dy, 0)}</td><td>${mm(r.bias, 0)}</td><td>${mm(r.std, 0)}</td>
         <td class="${r.rms <= 0.1 ? "good" : r.rms <= 0.15 ? "warnc" : "bad"}"><b>${mm(r.rms, 0)}</b></td><td>${mm(r.p95, 0)}</td><td>${mm(r.max, 0)}</td>
         <td>${r.meta && r.meta.ref_corr ? "ON" : "OFF"}</td><td>${r.at}</td></tr>`
-        : `<tr><td>${esc(r.label)}</td><td>${num(r.x, 3)}</td><td>${num(r.y, 3)}</td><td>${r.tag}</td><td colspan="9" class="bad" style="text-align:left">${esc(r.reason || "failed")}</td><td>${r.at}</td></tr>`; }).join("") + `</table>` :
-    `<div class="empty">NO MEASUREMENTS YET</div>`;
+        : `<tr><td>${esc(r.label)}</td><td>${num(r.x, 3)}</td><td>${num(r.y, 3)}</td><td>${r.tag}</td><td colspan="9" class="bad" style="text-align:left">${esc(r.reason || "失敗")}</td><td>${r.at}</td></tr>`; }).join("") + `</table>` :
+    `<div class="empty">まだ測定していません</div>`;
   $("clearRes").disabled = !idxs.length; $("csvBtn").disabled = !idxs.length;
   drawScatter(); drawMap();
 }
@@ -528,23 +526,23 @@ $("points").addEventListener("click", (e) => {
 });
 function formPoint() { return { label: $("sLabel").value.trim().toUpperCase(), x: Number($("sX").value), y: Number($("sY").value) }; }
 $("sSave").addEventListener("click", () => {
-  if (!$("sX").value || !$("sY").value) return toast("SET X AND Y FIRST", true);
+  if (!$("sX").value || !$("sY").value) return toast("先に X と Y を入れてください", true);
   const p = formPoint(); const list = calib.points.filter((q) => q.label !== p.label); list.push(p);
-  api("points", { points: list }).then((r) => r && toast("POINT " + p.label + " SAVED"));
+  api("points", { points: list }).then((r) => r && toast("点 " + p.label + " を保存しました"));
 });
 function startStatic() {
   const f = $("staticForm"); if (!f.reportValidity()) return;
   const p = formPoint();
   api("static_start", { tag: Number($("sTag").value), label: p.label, x: p.x, y: p.y, duration: Number($("sDur").value), settle: Number($("sSettle").value) }).then((r) => {
     if (!r) return;
-    toast("MEASURING " + r.label);
+    toast(r.label + " を測定中");
     const m = r.label.match(/^(.*?)(\d+)$/); $("sLabel").value = m ? m[1] + (Number(m[2]) + 1) : r.label;     // 次のラベル（P1 → P2）
   });
 }
 $("sStart").addEventListener("click", startStatic);
 $("staticForm").addEventListener("submit", (e) => { e.preventDefault(); startStatic(); });
 $("sCancel").addEventListener("click", () => api("static_cancel"));
-$("clearRes").addEventListener("click", () => { if (confirm("Clear all measurement results?")) { selectedResult = null; api("static_clear"); } });
+$("clearRes").addEventListener("click", () => { if (confirm("測定結果をすべて消しますか？")) { selectedResult = null; api("static_clear"); } });
 $("results").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-idx]"); if (!tr) return; selectedResult = Number(tr.dataset.idx); renderStatic(); });
 $("csvBtn").addEventListener("click", () => {
   const head = ["label", "x_m", "y_m", "tag", "n", "bias_dx_mm", "bias_dy_mm", "bias_mm", "std_mm", "rms_mm", "p95_mm", "max_mm", "ref_correction", "link_correction", "at"];
@@ -562,7 +560,7 @@ function drawScatter() {
   let r = selectedResult !== null ? rs[selectedResult] : null;
   if (!r) { for (let i = rs.length - 1; i >= 0; i--) if (rs[i].ok) { r = rs[i]; break; } }       // 選んでいなければ最新の成功した結果
   g.font = "600 12px Montserrat"; g.fillStyle = COL.muted;
-  if (!r || !r.ok) { g.fillText("SELECT A RESULT TO SEE ITS SCATTER", 16, 28); return; }
+  if (!r || !r.ok) { g.fillText("結果の行を選ぶと、散らばりの図が出ます", 16, 28); return; }
   const lim = Math.max(100, ...r.scatter.map((p) => Math.max(Math.abs(p[0]), Math.abs(p[1])))) * 1.15, s = Math.min(w, h) / 2 / lim, cx = w / 2, cy = h / 2;
   g.strokeStyle = COL.border; g.lineWidth = 1;
   const mag = Math.pow(10, Math.floor(Math.log10(lim / 3))), ringStep = [1, 2, 5, 10].map((f) => f * mag).find((v) => v >= lim / 3);     // 目盛りは「きりのいい数」で 3〜4 本
@@ -572,28 +570,33 @@ function drawScatter() {
   for (const p of r.scatter) { g.beginPath(); g.arc(cx + p[0] * s, cy - p[1] * s, 2.6, 0, 7); g.fill(); }
   g.globalAlpha = 1; g.strokeStyle = "#fff"; g.lineWidth = 2; const mx = cx + r.mean_dx * 1000 * s, my = cy - r.mean_dy * 1000 * s;
   g.beginPath(); g.moveTo(mx - 7, my); g.lineTo(mx + 7, my); g.moveTo(mx, my - 7); g.lineTo(mx, my + 7); g.stroke();
-  g.fillStyle = "#F2F5F9"; g.fillText(`${r.label}  /  MEAN (${(r.mean_dx * 1000).toFixed(0)}, ${(r.mean_dy * 1000).toFixed(0)}) mm  /  STD ${(r.std * 1000).toFixed(0)} mm  /  CENTER = TRUE POSITION`, 16, 22);
+  g.fillStyle = "#F2F5F9"; g.fillText(`${r.label}  /  平均 (${(r.mean_dx * 1000).toFixed(0)}, ${(r.mean_dy * 1000).toFixed(0)}) mm  /  ばらつき ${(r.std * 1000).toFixed(0)} mm  /  中心 = 真の位置`, 16, 22);
 }
 
-/* ---------- DEBUG ---------- */
-const kv = (o) => Object.entries(o).map(([k, v]) => `<div>${esc(k)}<b>${esc(v)}</b></div>`).join("");
+/* ---------- DEBUG（日本語） ---------- */
+const kv = (o, titles = {}) => Object.entries(o).map(([k, v]) => `<div title="${esc(titles[k] || "")}">${esc(k)}<b>${esc(v)}</b></div>`).join("");
+const COUNTER_JA = { reports: "受信した報告", records: "受信記録", bad: "壊れたパケット", tdoa: "TDoA の数", tdoa_ref: "うち基準点の TDoA", ok: "EKF 更新（成功）",
+  reject: "EKF 更新（棄却）", init: "EKF 初期化中", nlos_flag: "NLOS の疑いの測定", dup_anchor_pkts: "重複した Anchor パケット",
+  uniq_anchor_pkts: "重複なしの Anchor パケット", link_uncorrected: "リンク補正待ちで使わなかった TDoA" };
 function renderDebug() {
   const d = debug; if (!d) return;
   $("dbgMode").textContent = d.mode;
-  $("dbgServer").innerHTML = kv({ "clock": d.clock, "uptime [s]": d.t, "packets": d.packets, "bytes": d.bytes, "raw log": d.files.log || "-",
-    "bias file": d.files.bias ? d.files.bias + (d.files.bias_readonly ? " (read only)" : "") : "-", "calibration file": d.files.calib ? d.files.calib + (d.files.calib_readonly ? " (read only)" : "") : "-",
-    "anchor positions": d.override ? "CALIBRATED (override)" : "config file" });
-  $("dbgCounters").innerHTML = kv(d.counters);
-  const T = (head, rows) => rows.length ? `<table><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>` : `<div class="empty">NONE</div>`;
-  $("dbgAnchors").innerHTML = T(["ID", "PACKETS", "SYNC LOST", "CFG MISMATCH", "FLAGS", "CFG VER", "RX LIST", "AGE [s]"],
+  $("dbgServer").innerHTML = kv({ "時刻": d.clock, "起動からの時間 [秒]": d.t, "受信パケット数": d.packets, "受信バイト数": d.bytes, "生データのログ": d.files.log || "（記録しない）",
+    "基準点バイアスの保存先": d.files.bias ? d.files.bias + (d.files.bias_readonly ? "（読み込みのみ）" : "") : "（なし）",
+    "校正設定の保存先": d.files.calib ? d.files.calib + (d.files.calib_readonly ? "（読み込みのみ）" : "") : "（なし）",
+    "Anchor 座標": d.override ? "校正した値（上書き中）" : "設定ファイルの値" });
+  $("dbgCounters").innerHTML = kv(Object.fromEntries(Object.entries(d.counters).map(([k, v]) => [COUNTER_JA[k] || k, v])),
+    Object.fromEntries(Object.entries(COUNTER_JA).map(([k, v]) => [v, k])));
+  const T = (head, rows) => rows.length ? `<table><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</table>` : `<div class="empty">なし</div>`;
+  $("dbgAnchors").innerHTML = T(["ID", "パケット数", "同期喪失", "設定版の不一致", "フラグ", "設定版", "受信リスト", "最後から [秒]"],
     d.anchors.map((a) => [A(a.id), a.count, a.sync_lost, a.cfg_mismatch, "0x" + a.flags.toString(16), a.cfg_ver, a.n_rx, num(a.age, 1)]));
-  $("dbgNodes").innerHTML = T(["NODE", "REPORTS", "RECORDS", "UDP LOST", "NLOS RECS", "CLOCK RATIOS", "AGE [s]"],
-    d.nodes.map((n) => [(n.type === "ref" ? "REF " : "TAG ") + n.id, n.reports, n.records, n.udp_lost, n.nlos_records, n.alphas, num(n.age, 1)]));
-  $("dbgTags").innerHTML = T(["TAG", "ROBOT", "Z [m]", "STATE", "UPDATES", "REJECTS", "X", "Y", "&plusmn; [cm]"],
-    d.tags.map((t) => ["T" + t.id, esc(t.robot), num(t.z, 2), t.tracking ? `<span class="good">TRACKING</span>` : `<span class="dim">INIT ${t.init_buf}</span>`, t.n_upd, t.rejects, num(t.x, 3), num(t.y, 3), t.sigma === null ? "-" : (t.sigma * 100).toFixed(1)]));
-  $("dbgLinks").innerHTML = T(["PAIR", "DESIGN [mm]", "DS-TWR [mm]", "EXCESS [mm]", "N (5 s)"],
+  $("dbgNodes").innerHTML = T(["ノード", "報告", "記録", "UDP 欠落", "NLOS の疑い", "クロック比", "最後から [秒]"],
+    d.nodes.map((n) => [(n.type === "ref" ? "基準点 " : "Tag ") + n.id, n.reports, n.records, n.udp_lost, n.nlos_records, n.alphas, num(n.age, 1)]));
+  $("dbgTags").innerHTML = T(["Tag", "ロボット", "高さ [m]", "状態", "更新回数", "連続棄却", "X [m]", "Y [m]", "誤差 [cm]"],
+    d.tags.map((t) => ["T" + t.id, esc(t.robot), num(t.z, 2), t.tracking ? `<span class="good">追跡中</span>` : `<span class="dim">初期化中（${t.init_buf}）</span>`, t.n_upd, t.rejects, num(t.x, 3), num(t.y, 3), t.sigma === null ? "-" : (t.sigma * 100).toFixed(1)]));
+  $("dbgLinks").innerHTML = T(["ペア", "設計 [mm]", "DS-TWR [mm]", "超過 [mm]", "標本数（5 秒）"],
     d.links.map((l) => [A(l.i) + "&ndash;" + A(l.j), mm(l.design), mm(l.median), smm(l.excess), l.n]));
-  $("events").innerHTML = d.events.length ? d.events.slice().reverse().map((e) => `<div><span>${esc(e.t)}</span>${esc(e.text)}</div>`).join("") : `<div class="empty">NO EVENTS YET</div>`;
+  $("events").innerHTML = d.events.length ? d.events.slice().reverse().map((e) => `<div><span>${esc(e.t)}</span>${esc(e.text)}</div>`).join("") : `<div class="empty">まだありません</div>`;
   const c = d.config; $("dbgCfg").textContent = JSON.stringify({ cfg_ver: c.cfg_ver, anchors: c.anchors, reference: c.reference, tags: c.tags, solver: c.solver, calibration: c.calibration }, null, 1);
 }
 
@@ -603,9 +606,9 @@ function renderHeader() {
   $("mode").textContent = live.mode;
   const aSeen = live.anchors.filter((a) => a.rate >= 5).length, aTot = live.anchors.filter((a) => a.seen || a.id < 4).length;
   const anyMoved = live.anchors.some((a) => a.moved);
-  const ch = $("cAnchors"); ch.textContent = `ANCHORS ${aSeen}/${aTot}`; ch.className = "chip " + (anyMoved ? "err" : aSeen === 0 ? "err" : aSeen < aTot ? "warn" : "ok");
+  const ch = $("cAnchors"); ch.textContent = `Anchor ${aSeen}/${aTot}`; ch.className = "chip " + (anyMoved ? "err" : aSeen === 0 ? "err" : aSeen < aTot ? "warn" : "ok");
   const r = live.reference, nb = r.bias_pairs || 0, rc = $("cRef");
-  rc.textContent = r.correction === false ? "REF · CORR OFF" : r.online ? (nb ? `REF ONLINE · BIAS ${nb}` : "REF ONLINE · LEARNING") : (nb ? `REF OFFLINE · BIAS ${nb} SAVED` : "REF OFFLINE · NO BIAS");
+  rc.textContent = r.correction === false ? "基準点 · 補正 OFF" : r.online ? (nb ? `基準点 オンライン · バイアス ${nb}` : "基準点 オンライン · 学習中") : (nb ? `基準点 オフライン · 保存済みバイアス ${nb}` : "基準点 オフライン · バイアスなし");
   rc.className = "chip " + (r.correction === false || (!r.online && !nb) ? "warn" : "ok");
   const col = anyMoved || aSeen === 0 ? COL.red : aSeen < aTot ? COL.amber : COL.green; $("glow").style.background = col; $("glow").style.boxShadow = `0 0 18px ${col}`;
 }

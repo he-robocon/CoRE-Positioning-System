@@ -72,7 +72,7 @@ check(sc.active is None and sc.status(30.0)["overall"]["points"] == 1, "測定�
 sc.start(0.0, 2, "P2", 0, 0)
 check(sc.feed(1, [(0, 1.0, 1.0, 5.0)], 5.0) is None and sc.active["est"] == [], "別の Tag の出力は使わない")
 r = sc.tick(100.0)
-check(r is not None and not r["ok"] and "fixes" in r["reason"], "出力が来なければ失敗として記録する")
+check(r is not None and not r["ok"] and "回しか" in r["reason"], "出力が来なければ失敗として記録する")
 check(raises(ValueError, sc.start, 0, 1, "P", 0, 0, duration_s=0.1) and raises(ValueError, sc.start, 0, 1, "P", float("nan"), 0),
       "おかしな時間・座標は受け付けない")
 ov = C.overall([dict(ok=True, label="P1", n=10, rms=0.02, bias=0.01, p95=0.03),
@@ -216,7 +216,7 @@ dbg = live.debug_state()
 js = json.dumps(dbg)
 check(len(js) > 100 and {"counters", "nodes", "anchors", "tags", "links", "config", "events"} <= set(dbg), "必要な項目があり JSON にできる")
 check(dbg["counters"]["tdoa"] > 0 and len(dbg["links"]) == 6 and dbg["nodes"], "カウンタ・リンク 6 ペア・ノード")
-check(any("cancelled" in e["text"] for e in dbg["events"]), f"操作のイベントが残る: {[e['text'][:30] for e in dbg['events'][-3:]]}")
+check(any("中止" in e["text"] for e in dbg["events"]), f"操作のイベントが残る: {[e['text'][:30] for e in dbg['events'][-3:]]}")
 
 # ---------------------------------------------------------------------------
 print("[HTTP]")
@@ -239,7 +239,7 @@ def req(path, body=None, ctype="application/json", method=None):
 
 
 code, body = req("/calibration")
-check(code == 200 and b"CALIBRATION" in body, "GET /calibration でページが返る")
+check(code == 200 and "校正".encode() in body, "GET /calibration でページが返る")
 code, body = req("/api/calib")
 check(code == 200 and "pairs" in json.loads(body), "GET /api/calib")
 code, body = req("/api/debug")
