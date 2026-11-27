@@ -132,14 +132,14 @@ const char *dw3k_strerror(int err)
 {
     switch (err) {
     case DW3K_OK: return "OK";
-    case DW3K_ERR_SPI: return "SPI通信エラー";
-    case DW3K_ERR_NO_DEVICE: return "DEV_IDが0xDECAでない（配線・電源・SPIを確認）";
-    case DW3K_ERR_RCINIT: return "IDLE_RCにならない（リセット・電源を確認）";
-    case DW3K_ERR_PLL: return "PLLがロックしない";
-    case DW3K_ERR_PGF_CAL: return "受信機（PGF）の校正に失敗";
-    case DW3K_ERR_TX_LATE: return "遅延送信の時刻に間に合わなかった";
-    case DW3K_ERR_PARAM: return "設定値が不正";
-    default: return "不明なエラー";
+    case DW3K_ERR_SPI: return "SPI transfer error";
+    case DW3K_ERR_NO_DEVICE: return "DEV_ID is not 0xDECAxxxx (check wiring, power, SPI)";
+    case DW3K_ERR_RCINIT: return "chip did not reach IDLE_RC (check reset, power)";
+    case DW3K_ERR_PLL: return "PLL did not lock";
+    case DW3K_ERR_PGF_CAL: return "RX front-end (PGF) calibration failed";
+    case DW3K_ERR_TX_LATE: return "delayed TX was too late";
+    case DW3K_ERR_PARAM: return "invalid setting";
+    default: return "unknown error";
     }
 }
 

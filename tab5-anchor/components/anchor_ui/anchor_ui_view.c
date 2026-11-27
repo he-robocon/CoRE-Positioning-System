@@ -10,7 +10,13 @@
  *  │ │    │  ⟋(⑥)   │     │ │ NEIGHBORS                3 LINKED │
  *  │ │   A0 ●────────◎ A1   │ │ (A0) ANCHOR 0 [MASTER] [20 Hz] [▂▄▆█]│
  *  │ └──────────────────────┘ └──────────────────────────────────┘ │
- *  └ DEV 0xDECA0302 / CODE 9 / ANT DELAY ...         [⚙ SETTINGS] ┘
+ *  └ UP 00:12:34  FW f4b6314 ...  [MAIN] [DETAILS] [LOG] [⚙ SETTINGS] ┘
+ *
+ * フッタのボタンで 3 つのページを切り替える:
+ *   MAIN     上の図（状態を一目で見る）
+ *   DETAILS  近隣の Anchor ごとの受信レート・シーケンス・受信タイムスタンプ・経過・電波の表と、
+ *            このノードの動作の情報（稼働時間、チップ時刻、送信タイムスタンプ、カウンタ、メモリ）
+ *   LOG      ファームのログ（各行に起動からのミリ秒つき）。1秒ごとに更新
  *
  * 表示は英語。フォントは Montserrat（SIL OFL）の太さ違いを LVGL 形式にしたもの（fonts/）。
  * ASCII 以外の文字を使ったら fonts/gen_fonts.py を実行し直すこと。
@@ -20,6 +26,7 @@
 #include <string.h>
 
 #include "anchor_ui.h"
+#include "logbuf.h"
 
 LV_FONT_DECLARE(ui_16);
 LV_FONT_DECLARE(ui_20);
@@ -71,6 +78,20 @@ static int s_fx, s_fy;   /* フィールド左下（0,0）の画面座標（パ�
 #define S_PX 40          /* 1m あたりの画素数 */
 /* フッタ・設定 */
 static lv_obj_t *l_footer, *o_modal, *l_set_id, *l_set_note;
+/* ページ（0: MAIN は本体の画面そのもの、1: DETAILS、2: LOG） */
+static int s_page;
+static lv_obj_t *o_page[3], *o_nav[3];
+/* DETAILS: 近隣の表（行 = Anchor ID、列は下の k_col）と、このノードの情報 */
+#define TBL_COLS 9
+#define KV_ROWS  17
+static lv_obj_t *o_trow[ANCHOR_MAX_IDS], *c_cell[ANCHOR_MAX_IDS][TBL_COLS], *l_kv[KV_ROWS];
+static const int k_col_x[TBL_COLS] = { 20, 80, 190, 270, 322, 482, 600, 684, 766 };
+/* TIMESTAMP の列: 他の Anchor の行は最後に受信した時刻、自分の行は最後に送信した時刻 */
+static const char *k_col_name[TBL_COLS] = { "NODE", "ROLE", "RATE", "SEQ", "TIMESTAMP", "SECONDS", "AGE", "FP dBm",
+                                            "RX dBm" };
+/* LOG */
+#define LOG_ROWS 22
+static lv_obj_t *l_log[LOG_ROWS], *l_log_count;
 
 /* ---------------------------------------------------------------------- */
 static lv_obj_t *box(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, int r)
@@ -109,8 +130,8 @@ static lv_obj_t *caps_style(lv_obj_t *l, int space)
     return l;
 }
 
-static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, uint32_t border, const char *s,
-                        lv_event_cb_t cb)
+static lv_obj_t *button_ud(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, uint32_t border, const char *s,
+                           lv_event_cb_t cb, void *ud)
 {
     lv_obj_t *b = lv_button_create(p);
     lv_obj_remove_style_all(b);
@@ -122,7 +143,7 @@ static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, ui
     lv_obj_set_style_radius(b, 10, 0);
     if (border)
         outline(b, border, 2);
-    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
     lv_obj_t *l = lv_label_create(b);
     lv_obj_set_style_text_font(l, &ui_24b, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(C_TEXT), 0);
@@ -130,6 +151,12 @@ static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, ui
     lv_label_set_text(l, s);
     lv_obj_center(l);
     return b;
+}
+
+static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, uint32_t border, const char *s,
+                        lv_event_cb_t cb)
+{
+    return button_ud(p, x, y, w, h, bg, border, s, cb, NULL);
 }
 
 static void glow(lv_obj_t *o, uint32_t col, int width)
@@ -318,6 +345,202 @@ static void build_map(lv_obj_t *scr)
     text(p, &ui_16, C_DIM, 24, 526, "Positions assumed from ID: corners, then long-side centers");
 }
 
+/* ---- ページ（DETAILS・LOG）とページ切り替え ---- */
+static uint32_t quality_color(float hz);
+
+static void show_page(int p)
+{
+    s_page = p;
+    for (int i = 1; i < 3; i++) {
+        if (i == p)
+            lv_obj_remove_flag(o_page[i], LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(o_page[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    for (int i = 0; i < 3; i++) {
+        lv_obj_set_style_bg_color(o_nav[i], lv_color_hex(i == p ? C_ORANGE : C_CARD), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(o_nav[i], 0), lv_color_hex(i == p ? C_INK : C_TEXT), 0);
+    }
+    anchor_ui_view_update(s_app);
+}
+void anchor_ui_view_show_page(int page) { show_page(page < 0 || page > 2 ? 0 : page); }
+static void on_nav(lv_event_t *e) { show_page((int)(intptr_t)lv_event_get_user_data(e)); }
+
+/* 40bit のチップ時刻 [tick] → 秒（一周 ≒ 17.2 秒の中での時刻） */
+static double ts_sec(uint64_t ts) { return (double)ts / DW3K_TICK_HZ; }
+/* 古い順に見て、経過 [ms]。負（時計の読み出しのずれ）は 0 にする */
+static double age_ms(uint64_t now, uint64_t ts)
+{
+    double a = (double)anchor_ts_diff(now, ts) / DW3K_TICK_HZ * 1e3;
+    return a < 0 ? 0 : a;
+}
+
+static void cell_set(lv_obj_t *l, uint32_t col, const char *s)
+{
+    lv_label_set_text(l, s);
+    lv_obj_set_style_text_color(l, lv_color_hex(col), 0);
+}
+
+static void build_details(lv_obj_t *scr)
+{
+    lv_obj_t *pg = box(scr, 0, 96, W, 568, C_BG, 0);
+    o_page[1] = pg;
+    /* 左: 近隣の表 */
+    const int tw = 868;
+    lv_obj_t *t = box(pg, 24, 8, tw, 552, C_PANEL, 14);
+    outline(t, C_BORDER, 1);
+    caps_style(text(t, &ui_24b, C_TEXT, 24, 14, "TIMESTAMPS"), 2);
+    caps_style(text(t, &ui_16, C_ORANGE, 252, 21, "CHIP TIME, 40 BIT TICKS  (1 TICK = 15.65 PS, WRAPS EVERY 17.2 S)"), 1);
+    for (int c = 0; c < TBL_COLS; c++)
+        caps_style(text(t, &ui_16, C_MUTED, k_col_x[c], 52, k_col_name[c]), 1);
+    for (int i = 0; i < ANCHOR_MAX_IDS; i++) {
+        const int y = 78 + i * 37;
+        o_trow[i] = box(t, 8, y, tw - 16, 33, C_CARD, 8);
+        for (int c = 0; c < TBL_COLS; c++) {
+            c_cell[i][c] = text(t, &ui_16, C_TEXT, k_col_x[c], y + 7, "");
+            lv_obj_set_width(c_cell[i][c], (c + 1 < TBL_COLS ? k_col_x[c + 1] : tw - 8) - k_col_x[c] - 4);
+            lv_label_set_long_mode(c_cell[i][c], LV_LABEL_LONG_CLIP);
+        }
+    }
+    text(t, &ui_16, C_DIM, 24, 526, "YOU ROW = LAST TX.  OTHER ROWS = LAST RX.  AGE = CHIP TIME - TIMESTAMP.  FP = FIRST PATH");
+    /* 右: このノードの情報 */
+    const int rx = 24 + tw + 16, rw = W - 24 - rx;
+    lv_obj_t *r = box(pg, rx, 8, rw, 552, C_PANEL, 14);
+    outline(r, C_BORDER, 1);
+    caps_style(text(r, &ui_24b, C_TEXT, 24, 14, "THIS NODE"), 2);
+    static const char *kv_name[KV_ROWS] = { "UPTIME", "FIRMWARE", "RESET REASON", "DEV_ID", "CODE / CFG VER", "ANT DELAY RX/TX",
+                                            "CHIP TIME", "LAST TX TS", "TX TS ERROR", "TX OK / LATE", "TX SKIP / LOST",
+                                            "RX OK/ERR/OTHER", "MASTER CHANGES", "UWB RE-INIT", "POLL MAX",
+                                            "HEAP (MIN)", "PSRAM FREE" };
+    for (int k = 0; k < KV_ROWS; k++) {
+        const int y = 54 + k * 28;
+        caps_style(text(r, &ui_16, C_MUTED, 16, y + 2, kv_name[k]), 1);
+        l_kv[k] = text(r, &ui_16, C_TEXT, 190, y + 1, "");
+        lv_obj_set_width(l_kv[k], rw - 190 - 16);
+        lv_obj_set_style_text_align(l_kv[k], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_long_mode(l_kv[k], LV_LABEL_LONG_CLIP);
+    }
+    lv_obj_add_flag(pg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void update_details(const app_state_t *app)
+{
+    const anchor_stats_t *s = &app->stats;
+    const int me = app->settings.anchor_id;
+    char t[64];
+    for (int i = 0; i < ANCHOR_MAX_IDS; i++) {
+        const bool heard = i != me && s->rx_anchor[i] > 0;
+        const bool self = i == me;
+        const bool have_tx = self && s->tx_ts != 0;
+        lv_obj_set_style_bg_color(o_trow[i], lv_color_hex(self ? 0x2A2008 : C_CARD), 0);
+        snprintf(t, sizeof t, "A%d", i);
+        cell_set(c_cell[i][0], self ? C_ORANGE : heard ? C_TEXT : C_DIM, t);
+        cell_set(c_cell[i][1], C_ORANGE, self ? (s->is_master ? "YOU MASTER" : "YOU") : (s->master_id == i && heard ? "MASTER" : ""));
+        if (self || heard) {
+            const float hz = self ? app->tx_rate_hz : app->rx_rate_hz[i];
+            const uint64_t ts = self ? s->tx_ts : s->rx_ts[i];
+            const bool have = self ? have_tx : true;
+            snprintf(t, sizeof t, "%.1f Hz", hz);
+            cell_set(c_cell[i][2], self && !app->uwb_ok ? C_DIM : quality_color(hz), t);
+            snprintf(t, sizeof t, "%u", self ? s->seq : s->rx_seq[i]);
+            cell_set(c_cell[i][3], C_TEXT, t);
+            if (have) {
+                snprintf(t, sizeof t, "0x%010llX", (unsigned long long)ts);
+                cell_set(c_cell[i][4], C_TEXT, t);
+                snprintf(t, sizeof t, "%.6f s", ts_sec(ts));
+                cell_set(c_cell[i][5], C_MUTED, t);
+                const double a = age_ms(s->now_ts, ts);
+                if (a >= 10000)
+                    snprintf(t, sizeof t, ">10 s");
+                else
+                    snprintf(t, sizeof t, "%.1f ms", a);
+                cell_set(c_cell[i][6], a > 100 ? C_AMBER : C_TEXT, t);
+            } else {
+                for (int c = 4; c <= 6; c++)
+                    cell_set(c_cell[i][c], C_DIM, "-");
+            }
+            if (self) {
+                cell_set(c_cell[i][7], C_DIM, "-");
+                cell_set(c_cell[i][8], C_DIM, "-");
+            } else {
+                snprintf(t, sizeof t, "%.1f", s->fp_pwr[i]);
+                cell_set(c_cell[i][7], C_TEXT, t);
+                snprintf(t, sizeof t, "%.1f", s->rx_pwr[i]);
+                cell_set(c_cell[i][8], C_TEXT, t);
+            }
+        } else {
+            for (int c = 2; c < TBL_COLS; c++)
+                cell_set(c_cell[i][c], C_DIM, "-");
+        }
+    }
+
+    /* このノードの情報 */
+    const unsigned long up = app->uptime_ms / 1000;
+    int k = 0;
+    snprintf(t, sizeof t, "%02lu:%02lu:%02lu", up / 3600, up / 60 % 60, up % 60);
+    lv_label_set_text(l_kv[k++], t);
+    lv_label_set_text(l_kv[k++], app->fw_ver);
+    lv_label_set_text(l_kv[k++], app->reset_reason);
+    lv_label_set_text_fmt(l_kv[k++], "0x%08lX", (unsigned long)app->dev_id);
+    lv_label_set_text_fmt(l_kv[k++], "%u / %u", app->settings.preamble_code, app->settings.cfg_ver);
+    lv_label_set_text_fmt(l_kv[k++], "%u / %u", app->settings.rx_ant_delay, app->settings.tx_ant_delay);
+    snprintf(t, sizeof t, "%.6f s", ts_sec(s->now_ts));
+    lv_label_set_text(l_kv[k++], t);
+    snprintf(t, sizeof t, "0x%010llX", (unsigned long long)s->tx_ts);
+    lv_label_set_text(l_kv[k++], t);
+    lv_label_set_text_fmt(l_kv[k], "%ld tick", (long)s->tx_ts_err);
+    lv_obj_set_style_text_color(l_kv[k++], lv_color_hex(s->tx_ts_err ? C_AMBER : C_TEXT), 0);
+    lv_label_set_text_fmt(l_kv[k], "%lu / %lu", (unsigned long)s->tx_ok, (unsigned long)s->tx_late);
+    lv_obj_set_style_text_color(l_kv[k++], lv_color_hex(s->tx_late ? C_AMBER : C_TEXT), 0);
+    lv_label_set_text_fmt(l_kv[k], "%lu / %lu", (unsigned long)s->tx_skipped, (unsigned long)s->tx_nodone);
+    lv_obj_set_style_text_color(l_kv[k++], lv_color_hex(s->tx_skipped + s->tx_nodone ? C_AMBER : C_TEXT), 0);
+    lv_label_set_text_fmt(l_kv[k], "%lu / %lu / %lu", (unsigned long)s->rx_ok, (unsigned long)s->rx_err,
+                          (unsigned long)s->rx_other);
+    lv_obj_set_style_text_color(l_kv[k++], lv_color_hex(s->rx_err ? C_AMBER : C_TEXT), 0);
+    lv_label_set_text_fmt(l_kv[k++], "%lu", (unsigned long)s->master_changes);
+    lv_label_set_text_fmt(l_kv[k], "%lu", (unsigned long)app->reinit_count);
+    lv_obj_set_style_text_color(l_kv[k++], lv_color_hex(app->reinit_count ? C_AMBER : C_TEXT), 0);
+    lv_label_set_text_fmt(l_kv[k], "%lu us", (unsigned long)app->poll_max_us);
+    lv_obj_set_style_text_color(l_kv[k++], lv_color_hex(app->poll_max_us > 3000 ? C_AMBER : C_TEXT), 0);
+    lv_label_set_text_fmt(l_kv[k++], "%luk (min %luk)", (unsigned long)app->heap_free_kb, (unsigned long)app->heap_min_kb);
+    lv_label_set_text_fmt(l_kv[k++], "%luk", (unsigned long)app->psram_free_kb);
+}
+
+static void build_log(lv_obj_t *scr)
+{
+    lv_obj_t *pg = box(scr, 0, 96, W, 568, C_BG, 0);
+    o_page[2] = pg;
+    lv_obj_t *c = box(pg, 24, 8, W - 48, 552, C_PANEL, 14);
+    outline(c, C_BORDER, 1);
+    caps_style(text(c, &ui_24b, C_TEXT, 24, 14, "LOG"), 2);
+    caps_style(text(c, &ui_16, C_ORANGE, 100, 21, "LEVEL (MS SINCE BOOT) TAG: MESSAGE   NEWEST AT THE BOTTOM"), 1);
+    l_log_count = text(c, &ui_16, C_MUTED, 0, 21, "");
+    for (int i = 0; i < LOG_ROWS; i++) {
+        l_log[i] = text(c, &ui_16, C_TEXT, 24, 52 + i * 22, "");
+        lv_obj_set_width(l_log[i], W - 48 - 48);
+        lv_label_set_long_mode(l_log[i], LV_LABEL_LONG_CLIP);
+    }
+    lv_obj_add_flag(pg, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void update_log(void)
+{
+    for (int i = 0; i < LOG_ROWS; i++) {
+        log_line_t ln;
+        const int back = LOG_ROWS - 1 - i;        /* 下が最新 */
+        if (!logbuf_get((uint32_t)back, &ln)) {
+            lv_label_set_text(l_log[i], "");
+            continue;
+        }
+        uint32_t col = ln.level == 'E' ? C_RED_L : ln.level == 'W' ? C_AMBER : ln.level == 'I' ? C_TEXT : C_MUTED;
+        lv_label_set_text(l_log[i], ln.text);
+        lv_obj_set_style_text_color(l_log[i], lv_color_hex(col), 0);
+    }
+    lv_label_set_text_fmt(l_log_count, "%lu LINES", (unsigned long)logbuf_total());
+    lv_obj_update_layout(l_log_count);
+    lv_obj_set_x(l_log_count, W - 48 - 24 - lv_obj_get_width(l_log_count));
+}
+
 /* ---- 本体 ---- */
 void anchor_ui_view_build(lv_display_t *disp, app_state_t *app)
 {
@@ -380,9 +603,23 @@ void anchor_ui_view_build(lv_display_t *disp, app_state_t *app)
         lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
     }
 
-    /* フッタ */
+    /* 追加のページ（本体の画面の上に重ねる。フッタのボタンはその上に出す） */
+    build_details(scr);
+    build_log(scr);
+
+    /* フッタ: 稼働時間とバージョン、ページ切り替えのボタン、設定 */
     l_footer = text(scr, &ui_16, C_MUTED, 24, 684, "");
-    button(scr, W - 24 - 230, 670, 230, 44, C_CARD, C_BORDER, LV_SYMBOL_SETTINGS "  SETTINGS", on_open);
+    lv_obj_set_width(l_footer, 570);
+    lv_label_set_long_mode(l_footer, LV_LABEL_LONG_CLIP);
+    static const char *nav_name[3] = { "MAIN", "DETAILS", "LOG" };
+    static const int nav_w[3] = { 120, 160, 110 };
+    int nx = 610;
+    for (int i = 0; i < 3; i++) {
+        o_nav[i] = button_ud(scr, nx, 670, nav_w[i], 44, C_CARD, C_BORDER, nav_name[i], on_nav, (void *)(intptr_t)i);
+        nx += nav_w[i] + 12;
+    }
+    button(scr, W - 24 - 220, 670, 220, 44, C_CARD, C_BORDER, LV_SYMBOL_SETTINGS "  SETTINGS", on_open);
+    show_page(0);
 
     build_modal();
     anchor_ui_view_update(app);
@@ -610,7 +847,13 @@ void anchor_ui_view_update(const app_state_t *app)
     }
 
     /* ---- フッタ ---- */
-    lv_label_set_text_fmt(l_footer, "DEV 0x%08lX   /   CODE %u   /   ANT DELAY %u / %u   /   CFG %u",
-                          (unsigned long)app->dev_id, app->settings.preamble_code, app->settings.rx_ant_delay,
-                          app->settings.tx_ant_delay, app->settings.cfg_ver);
+    const unsigned long up = app->uptime_ms / 1000;
+    lv_label_set_text_fmt(l_footer, "UP %02lu:%02lu:%02lu   /   FW %s   /   DEV 0x%08lX   /   CODE %u", up / 3600,
+                          up / 60 % 60, up % 60, app->fw_ver, (unsigned long)app->dev_id, app->settings.preamble_code);
+
+    /* ---- 表示中のページだけ更新する ---- */
+    if (s_page == 1)
+        update_details(app);
+    else if (s_page == 2)
+        update_log();
 }

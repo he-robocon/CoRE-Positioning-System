@@ -84,18 +84,23 @@ idf.py build flash monitor
 | `espressif/esp_lvgl_port` | 2.7.2（`~2.7.2`） | 2.8.0 以降は LVGL 9.3 以降にしかない `LV_COLOR_FORMAT_RGB565_SWAPPED` を使うため、LVGL 9.2 と組めない |
 
 LVGL を 9.3 以降に上げるときは、`anchor_ui_view.c` を直し、`test/` の描画確認（`make -C test ui`）も同じ版でやり直す。
+描画確認には、ESP-IDF が取得した LVGL のソースを使える: `make -C test ui LVGL_DIR=$PWD/managed_components/lvgl__lvgl`
+（`tab5-anchor/` の下で `idf.py set-target esp32p4` を一度実行してあること。画像は `test/out/` に出る）。
 
 ## 設定（NVS に保存。初回は menuconfig の初期値）
 USB のシリアルコンソール（`idf.py monitor`）で操作します。
 ```
-anchor> show                 設定と状態
-anchor> stats                送受信の統計（Anchorごとの受信レート・電力）
+anchor> show                 設定と状態（ファームのバージョン、再起動の理由、稼働時間、UWB の再初期化回数）
+anchor> stats                送受信の統計、タイムスタンプ、Anchor ごとの受信レート・シーケンス・電力、メモリ
 anchor> set id 2             ID を変更（0〜11）
 anchor> set tx_ant 16400     送信アンテナ遅延（校正値）
 anchor> set rx_ant 16400     受信アンテナ遅延
 anchor> set code 9           プリアンブルコード（全ノード共通）
 anchor> save                 保存して再起動
+anchor> reboot               保存せずに再起動
+anchor> chipreset            UWB チップをハードリセットする（自動復旧の確認用。3〜4秒後に再初期化される）
 ```
+コンソールとログの文字は英語です（画面のログページが ASCII だけのフォントのため）。
 画面ありのビルドでは、画面の「ID −／ID ＋」と「SAVE & REBOOT」でも ID を変えられます。
 
 ### 画面（横長 1280×720）
@@ -111,13 +116,27 @@ CoRE の大会ツール（Auto Referee・審判パネル・フィールドビュ
 - **指標**: `TX RATE`・`LATE TX`・`RX ERRORS`。問題があるタイルは黄色で塗る
 - **NEIGHBORS**: 1台ずつ、受信レート（枠の色で良し悪し）と電波の強さ（4本）、マスターには `MASTER`。5台まで1画面に収まる
 - **SETTINGS**: 右下のボタンで開く。Anchor ID を − / ＋ で選び、`SAVE & REBOOT`
+- **フッタ**: 稼働時間（`UP`）、ファームのバージョン（`FW`）、`DEV_ID`、プリアンブルコード。右のボタンで `MAIN` / `DETAILS` / `LOG` / `SETTINGS` を切り替える
+
+#### DETAILS ページ（タイムスタンプ・動作の情報）
+- **TIMESTAMPS（左）**: Anchor ID 0〜11 の行ごとに、受信レート・シーケンス番号・**タイムスタンプ**・最後に受信してからの経過・電波（第1到来波 `FP`、受信の合計 `RX`）。
+  自分の行（`YOU`）は最後に送信した時刻。タイムスタンプはチップの時刻（40bit の tick、16進と秒の両方。
+  1 tick = 15.65 ps で、17.2 秒で一周する）。経過が 100 ms を超えると黄色
+- **THIS NODE（右）**: 稼働時間、ファームのバージョン、再起動の理由、`DEV_ID`、コード・設定の版、アンテナ遅延、チップの現在時刻、
+  最後の送信時刻と**送信時刻の誤差**（予定との差。0 が正しい）、送信・受信のカウンタ、マスター交代、UWB の再初期化の回数、
+  処理の最長時間、メモリの空き。問題の数が増えると黄色
+
+#### LOG ページ
+ファームのログ（`ESP_LOG`）の直近 22 行。各行の `(1234)` が起動からのミリ秒（タイムスタンプ）。
+`E` は赤、`W` は黄。1 秒ごとに更新。USB シリアルにも同じ内容が出る。ASCII 以外の文字は `?` になる
 
 フォントは Montserrat（SIL OFL）の Medium / SemiBold / Bold を LVGL 形式にしたもの（`components/anchor_ui/fonts/`、
 生成は `fonts/gen_fonts.py`）。Tab5 のパネルは縦長なので、LVGL のソフトウェア回転で 90° 回して横長にしています
 （menuconfig → UWB Anchor 画面）。
 
-画面とログ（5秒ごと）には、役割（MASTER/slave）、同期の状態、送信レート、間に合わなかった回数、
-Anchorごとの受信レートと第1到来波の電力が出ます。
+ログ（5秒ごと）には、役割（MASTER/slave）、同期の状態、送信レート、間に合わなかった回数、処理の最長時間（`poll_max`）、
+Anchor ごとの受信レート、チップの時刻と送信時刻（`chip=` `tx_ts=` `tx_ts_err=`）、メモリと各タスクの空きスタックが出ます
+（`poll_max` は送信の準備から完了までを含むので、通常 1.8 ms 前後）。
 
 ## ホストPCでの検証（実機なし）
 ```bash
@@ -141,7 +160,9 @@ main/anchor_core.c   Anchor の動作（プラットフォームに依存しな�
 main/uwb_hal_esp.c   SPI・GPIO・IRQ（ESP-IDF）
 main/settings.c      設定の保存（NVS）
 main/console_cmds.c  シリアルコンソール
-main/main.c          タスク（UWB: コア1・高優先度、統計: 1秒ごと）
+main/logbuf.c        ESP_LOG を覚えておく（画面のログページ用）
+main/board_power.c   M5-Bus の 5V（EXT5V_EN）
+main/main.c          タスク（UWB: コア1・高優先度、統計: 1秒ごと）。チップの確認と自動復旧、ウォッチドッグ
 components/anchor_ui 画面（anchor_ui_view.c: 表示、anchor_ui.c: BSP とのつなぎ）。ない場合は何も表示しない
 components/uwbdrv    リポジトリ直下の uwbdrv を取り込む
 test/                ホストPCでの複数台シミュレーション
@@ -191,4 +212,16 @@ test/                ホストPCでの複数台シミュレーション
   - 再起動した Anchor 0 が約8秒 Anchor 1 を受信できなかった（一度だけ）。マスター2台の送信の重なりと考え、
     シミュレーションで再現（重なると 10 秒以上受信できず、位置の誤差 最大 5m）。上の「スロットにそろえる」で直した。
     実機では重なりを作れないので、リセット 10 回で遅れが出ないこと（毎回 起動から 3.8 秒で受信）だけ確認
+  - **安定化と画面の拡張（2026-11-27）**。次を足した（フィルタのような複雑な処理は入れず、単純な条件だけ）:
+    - UWB チップの確認（1秒ごと）: `DEV_ID` が読めない、または 3 秒続けて送信が 1 回も完了しないとき、チップを再初期化して
+      Anchor の動作をやり直す（5V も入れ直す）。3 回続けて失敗したら本体を再起動する。`chipreset` で実機で試した:
+      「3 秒送信が完了しない」を検出して再初期化し、約 1 秒後に 20Hz に戻った
+    - UWB タスクをタスクウォッチドッグに登録（止まったら再起動）。保存した設定が範囲外のときは初期値に戻す
+    - **PAN ID が違うフレームを Anchor として扱わない**。実機で、このシステムのものではない UWB のフレーム
+      （PAN ID 0xD209、送信元 0x0041、ブロードキャスト、約 1 回/秒、19 バイト）を受信していた（Anchor 1 台のとき）。
+      形が似ていると Anchor として受け入れてしまうので、シミュレーションで再現して直した。`stats` の `last non-anchor frame` で先頭バイトを見られる
+    - 画面に DETAILS（タイムスタンプの表と動作の情報）と LOG のページ。コンソール・ログを英語に
+    - 実機（1台目、2分以上）: late 0、エラー・警告なし、20Hz、`tx_ts_err` 0、内蔵 RAM の空き 約 217KB（最小 約 203KB）、
+      空きスタック UWB 約 3.6KB / 統計 約 4.9KB、`poll_max` 約 1.85 ms
+    - 画面の見た目はホスト PC の LVGL で確認した（`docs/ui_all.png`）。**実機の画面でのページ切り替え（タッチ）は未確認**
 - 送信電力はチップの既定値のまま

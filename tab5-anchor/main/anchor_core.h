@@ -38,8 +38,16 @@ typedef struct {
     uint32_t tx_ok, tx_late, tx_skipped;
     uint32_t tx_nodone;                 /* 遅延送信を予約したが、送信完了（TXFRS）が来なかった回数 */
     uint32_t rx_ok, rx_err, rx_other;
+    uint8_t  other_len, other_head[12]; /* 最後に受信した「Anchor パケットでないフレーム」の長さと先頭バイト（正体の調査用） */
     uint32_t rx_anchor[ANCHOR_MAX_IDS];
     float    fp_pwr[ANCHOR_MAX_IDS];    /* 直近の第1到来波の電力 [dBm] */
+    float    rx_pwr[ANCHOR_MAX_IDS];    /* 直近の受信電力の合計 [dBm] */
+    /* 画面・ログに出すタイムスタンプ（すべてチップ時刻、40bit の tick。1tick ≒ 15.65ps、一周 ≒ 17.2秒） */
+    uint64_t now_ts;                    /* 直近の anchor_poll() 時点のチップ時刻 */
+    uint64_t rx_ts[ANCHOR_MAX_IDS];     /* 各 Anchor のパケットを最後に受信した時刻 */
+    uint8_t  rx_seq[ANCHOR_MAX_IDS];    /* そのパケットのシーケンス番号 */
+    uint64_t tx_ts;                     /* 自分が最後に送信した時刻（チップが記録した値） */
+    int32_t  tx_ts_err;                 /* tx_ts − 予定（アンテナ遅延込み）[tick]。0 なら予定どおり */
     uint32_t master_changes;
     int      master_id;                 /* 現在のマスター（-1: 不明） */
     bool     is_master;

@@ -256,6 +256,18 @@ int main(int argc, char **argv)
         R[r].rep.node_type = (uint8_t)R[r].node_type;
         R[r].rep.node_id = (uint8_t)R[r].node_id;
     }
+    /* 別のシステムのフレーム（PAN ID が違う）を 5 秒に Anchor 1 へ入れる。中身は「ID 5 のマスターの Anchor パケット」
+     * そっくりにしてある。PAN ID を見ていないと、これを Anchor として受け入れて動作が乱れる
+     * （2026-11-24 実機で、PAN ID 0xD209 の別システムのフレームを毎秒約 1 回受信していた） */
+    {
+        uint8_t f[40] = { 0x41, 0x88, 9, 0x09, 0xD2, 0xFF, 0xFF, 0x00, 0x10,
+                          0x01, 1, 5, 99, 0, 0, 0, 0, 0, 0x01, 0 };
+        int flen = 9 + 11 + 2;
+        uint16_t fcs = crc16_kermit(f, (size_t)(flen - 2));
+        f[flen - 2] = (uint8_t)fcs;
+        f[flen - 1] = (uint8_t)(fcs >> 8);
+        push_ev(5.0, 1, f, flen);
+    }
     bool started[N_ANCHOR] = { false };
     int tag_seg = 0;
     bool master_off_done = false, master_on_done = false;
@@ -360,6 +372,23 @@ int main(int argc, char **argv)
     }
     for (int r = 0; r < N_RX; r++)
         flush_rx(&R[r]);
+    /* 画面に出すタイムスタンプの確認用: 送信時刻の誤差と、各 Anchor を最後に受信してからの経過 [ms] */
+    snprintf(path, sizeof path, "%s/diag.txt", out);
+    FILE *fd = fopen(path, "w");
+    for (int i = 0; i < N_ANCHOR; i++) {
+        const anchor_stats_t *s = &A[i].core.st;
+        fprintf(fd, "%d %d", i, (int)s->tx_ts_err);
+        for (int j = 0; j < N_ANCHOR; j++) {
+            double age_ms = j == i || !s->rx_anchor[j] ? -1.0 : (double)anchor_ts_diff(s->now_ts, s->rx_ts[j]) / DW3K_TICK_HZ * 1e3;
+            fprintf(fd, " %.3f", age_ms);
+        }
+        fprintf(fd, "\n");
+    }
+    fclose(fd);
+    snprintf(path, sizeof path, "%s/foreign.txt", out);
+    FILE *ff = fopen(path, "w");
+    fprintf(ff, "%u %u %d\n", A[1].core.st.rx_anchor[5], A[1].core.st.rx_other, A[1].core.master_id);
+    fclose(ff);
     snprintf(path, sizeof path, "%s/restart_rx.txt", out);
     FILE *fr = fopen(path, "w");
     fprintf(fr, "%.6f\n", first_rx_after_restart);

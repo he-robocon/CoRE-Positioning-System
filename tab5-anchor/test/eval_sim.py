@@ -79,6 +79,19 @@ for line in open(os.path.join(out, "sync_display.txt")):
     ratio = float(ratio)
     check(ratio > 0.95, f"A{aid}: マスターが見えている間、同期と表示される時間 {ratio*100:.1f}%")
 
+print("[タイムスタンプ（画面に出す値）]")
+for line in open(os.path.join(out, "diag.txt")):
+    v = line.split()
+    aid, terr, ages = int(v[0]), int(v[1]), [float(x) for x in v[2:]]
+    seen = [a for a in ages if a >= 0]
+    check(terr == 0, f"A{aid}: 送信タイムスタンプが予定どおり（誤差 {terr} tick）")
+    check(len(seen) == 3 and all(0 <= a <= 55 for a in seen),
+          f"A{aid}: ほかの 3 台を最後に受信してからの経過 {', '.join('%.1f' % a for a in seen)} ms（0〜55 ms）")
+
+print("[別のシステムのフレーム]")
+n5, nother, mid = [int(x) for x in open(os.path.join(out, "foreign.txt")).read().split()]
+check(n5 == 0 and nother >= 1, f"PAN ID が違うフレームを Anchor として扱わない（ID 5 として受信 {n5} 回、その他として数えた {nother} 回）")
+
 print("[マスターの再起動]")
 t_first = float(open(os.path.join(out, "restart_rx.txt")).read())
 check(0 <= t_first < 1.0, f"Anchor 0 の再起動から Anchor 1 を受信するまで {t_first:.3f} 秒（1秒未満）")

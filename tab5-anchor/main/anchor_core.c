@@ -86,21 +86,27 @@ static void handle_frame(anchor_t *a, const uint8_t *f, int len, uint64_t rx_ts,
 {
     const uint8_t *p = f + MAC_HDR_LEN;
     int plen = len - MAC_HDR_LEN - 2;
-    if (len < MAC_HDR_LEN + 2 || plen < 11 || p[0] != TYPE_ANCHOR) {
+    /* PAN ID が違うフレームは、別のシステムのもの。形が似ていても Anchor として扱わない */
+    bool other = len < MAC_HDR_LEN + 2 || plen < 11 || p[0] != TYPE_ANCHOR || f[3] != (PAN_ID & 0xFF) ||
+                 f[4] != (PAN_ID >> 8);
+    int aid = other ? 0 : p[2];
+    if (!other && (aid >= ANCHOR_MAX_IDS || aid == a->cfg.anchor_id))
+        other = true;
+    if (other) {
         a->st.rx_other++;
+        a->st.other_len = (uint8_t)(len > 255 ? 255 : len);
+        memcpy(a->st.other_head, f, len < (int)sizeof a->st.other_head ? (size_t)len : sizeof a->st.other_head);
         return;
     }
-    int aid = p[2];
     uint8_t seq = p[3], flags = p[9];
-    if (aid >= ANCHOR_MAX_IDS || aid == a->cfg.anchor_id) {
-        a->st.rx_other++;
-        return;
-    }
     a->last_rx[aid].valid = true;
     a->last_rx[aid].seq = seq;
     a->last_rx[aid].ts = rx_ts;
     a->st.rx_anchor[aid]++;
     a->st.fp_pwr[aid] = dg->fp_pwr;
+    a->st.rx_pwr[aid] = dg->rx_pwr;
+    a->st.rx_ts[aid] = rx_ts;
+    a->st.rx_seq[aid] = seq;
     if (flags & FLAG_MASTER)
         on_master(a, aid, seq, rx_ts, now);
 }
@@ -167,10 +173,13 @@ static void do_tx(anchor_t *a)
         int done = 0;
         for (int i = 0; i < 400 && !(done = dw3k_tx_done(a->dw, &got)); i++)
             a->dw->hal.delay_us(a->dw->hal.ctx, 5);
-        if (done)
+        if (done) {
             a->st.tx_ok++;
-        else
+            a->st.tx_ts = got;
+            a->st.tx_ts_err = (int32_t)anchor_ts_diff(got, tx_ts);
+        } else {
             a->st.tx_nodone++;
+        }
     } else {
         a->st.tx_late++;
     }
@@ -193,6 +202,7 @@ uint32_t anchor_poll(anchor_t *a)
 {
     process_rx(a);
     uint64_t now = chip_now(a);
+    a->st.now_ts = now;
 
     if (!a->have_next) {
         /* まだ送信の予定がない: 起動後しばらくは聞くだけにする（ID 0 は 2、それ以外は 3+ID スーパーフレーム）。
