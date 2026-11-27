@@ -61,5 +61,16 @@ live.reset_baseline()
 st = live.snapshot()
 check(not any(a["moved"] for a in st["anchors"]), "基準を取り直すと警告が消える")
 
+print("[フィールドの大きさ（画面から変える）]")
+check(live.snapshot()["field"] == [12.0, 8.0], "最初は設定の field（なければ 12 x 8）")
+check(live.set_field(2.0, 1.3) == [2.0, 1.3] and live.snapshot()["field"] == [2.0, 1.3], "2.0 x 1.3 に変えると状態に出る")
+for bad in [(0, 1), (-1, 2), (1, 200), ("x", 1), (float("nan"), 1)]:
+    try:
+        live.set_field(*bad)
+        ok = False
+    except ValueError:
+        ok = True
+    check(ok and live.snapshot()["field"] == [2.0, 1.3], f"おかしな値 {bad} は受け付けず、元のまま")
+
 print(f"\n{'OK' if not fails else 'NG'}: {fails} 件失敗")
 sys.exit(1 if fails else 0)

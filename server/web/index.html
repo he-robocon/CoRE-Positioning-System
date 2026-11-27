@@ -92,6 +92,17 @@ footer .right { margin-left: auto; }
                font: 700 12px Montserrat; letter-spacing: .12em; cursor: pointer; }
 #fMarks { color: var(--orange); }
 .mark button.ghost { background: transparent; color: var(--orange); border: 1px solid var(--orange); }
+#mapSize { cursor: pointer; border-bottom: 1px dashed var(--orange); }
+#mapSize:hover { color: var(--amber); }
+#fieldEdit { display: none; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .1em; }
+#fieldEdit.open { display: flex; }
+#fieldEdit input { width: 64px; height: 28px; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+                   color: var(--text); font: 600 13px Montserrat; padding: 0 8px; font-variant-numeric: tabular-nums; }
+#fieldEdit input:invalid { border-color: var(--red-l); }
+#fieldEdit button { height: 28px; padding: 0 12px; border-radius: 8px; border: 0; background: var(--orange); color: #1A1200;
+                    font: 700 11px Montserrat; letter-spacing: .12em; cursor: pointer; }
+#fieldEdit button.ghost { background: transparent; color: var(--orange); border: 1px solid var(--orange); }
+#fieldErr { color: var(--red-l); }
 .empty { color: var(--dim); font-weight: 600; letter-spacing: .1em; padding: 8px 2px; font-size: 14px; }
 #offline { position: fixed; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.7); font-size: 28px; font-weight: 700; letter-spacing: .12em; }
 </style>
@@ -113,7 +124,12 @@ footer .right { margin-left: auto; }
   <main>
     <div class="left">
     <section class="panel" id="fieldPanel">
-      <h2>FIELD <small id="mapSize">LIVE MAP  12 x 8 m</small><span class="right" id="solver"></span></h2>
+      <h2>FIELD <small id="mapSize" title="Click to change the map size">LIVE MAP  12 x 8 m</small>
+        <form id="fieldEdit"><span>W</span><input id="fieldW" type="number" step="0.01" min="0.1" max="100" required>
+          <span>x H</span><input id="fieldH" type="number" step="0.01" min="0.1" max="100" required><span>m</span>
+          <button type="submit">SET</button><button type="button" class="ghost" id="fieldFit" title="Fit to the anchor positions">FIT ANCHORS</button>
+          <button type="button" class="ghost" id="fieldCancel">CANCEL</button><span id="fieldErr"></span></form>
+        <span class="right" id="solver"></span></h2>
       <canvas id="field"></canvas>
       <div class="legend">
         <span><i style="background:var(--team-red)"></i>RED TAG</span>
@@ -326,6 +342,30 @@ $("markForm").addEventListener("submit", (e) => {
   /* 次のラベルを自動で入れる（P1 → P2） */
   const m = label.match(/^(.*?)(\d+)$/);
   $("markLabel").value = m ? m[1] + (Number(m[2]) + 1) : label;
+});
+/* 図の大きさ（FIELD の横の「12 x 8 m」を押して変える。サーバの値を変えるので、ほかの画面にも反映される） */
+function openFieldEdit() {
+  const f = state && state.field ? state.field : [12, 8];
+  $("fieldW").value = f[0]; $("fieldH").value = f[1]; $("fieldErr").textContent = "";
+  $("mapSize").style.display = "none"; $("fieldEdit").classList.add("open"); $("fieldW").focus(); $("fieldW").select();
+}
+function closeFieldEdit() { $("fieldEdit").classList.remove("open"); $("mapSize").style.display = ""; }
+async function setField(w, h) {
+  const r = await fetch("/api/field", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ w, h }) })
+    .then((r) => r.json()).catch(() => ({ ok: false, error: "connection lost" }));
+  if (!r.ok) { $("fieldErr").textContent = String(r.error || "error").toUpperCase(); return; }
+  if (state) state.field = r.field;
+  closeFieldEdit(); drawField();
+}
+$("mapSize").addEventListener("click", openFieldEdit);
+$("fieldCancel").addEventListener("click", closeFieldEdit);
+$("fieldEdit").addEventListener("keydown", (e) => { if (e.key === "Escape") closeFieldEdit(); });
+$("fieldEdit").addEventListener("submit", (e) => { e.preventDefault(); setField(Number($("fieldW").value), Number($("fieldH").value)); });
+/* Anchor の座標がちょうど入る大きさ（机の上の試験など） */
+$("fieldFit").addEventListener("click", () => {
+  if (!state || !state.anchors.length) return;
+  const w = Math.max(...state.anchors.map((a) => a.pos[0])), h = Math.max(...state.anchors.map((a) => a.pos[1]));
+  $("fieldW").value = +w.toFixed(2); $("fieldH").value = +h.toFixed(2);
 });
 drawField();
 connect();

@@ -21,6 +21,7 @@ API:
   GET  /events       状態を 5Hz で流す（Server-Sent Events）
   POST /api/reset_baseline   Anchor 移動検知の基準を取り直す
   POST /api/reset_bias       基準点補正の値（ペアごとのバイアス）を消す。Anchor か基準点を置き直したあとに使う
+  POST /api/field    {"w": 2.0, "h": 1.3}  ダッシュボードの図の大きさ [m] を変える（表示だけ。起動し直すと設定の field に戻る）
   POST /api/marker   {"label": "P1"}  試験の区切り（マーカー）を記録する。ログと同じ時刻で
                      <ログ名>.markers.jsonl に保存し、fieldtest/evaluate_points.py が区間分けに使う
 """
@@ -74,6 +75,9 @@ class Live:
         self.log = None
         self.log_name = ""
         self.markers = []                                # [(server_t, label)]
+        # 図の大きさ [m]。設定の field で始め、画面（POST /api/field）から変えられる。表示だけで、測位には使わない。
+        # 変えた値はサーバを起動し直すと設定の値に戻る
+        self.field = [float(v) for v in cfg.get("field", [12.0, 8.0])]
         self.marker_file = None
         if log_dir:
             os.makedirs(log_dir, exist_ok=True)
@@ -221,7 +225,7 @@ class Live:
                           delta=round(v["delta"], 4), moved=v["moved"]) for k, v in sorted(moves.items())]
             return dict(
                 mode=self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
-                field=[float(v) for v in self.cfg.get("field", [12.0, 8.0])],   # 図の大きさ [m]（設定の field）
+                field=list(self.field),                                      # 図の大きさ [m]
                 anchors=anchors, tags=tags, nodes=nodes, pairs=pairs,
                 reference=dict(id=ref_cfg["id"], pos=ref_cfg["pos"][:2],
                                online=bool(ref_ns and now - ref_ns.last_server_t < 1.0),
@@ -246,6 +250,18 @@ class Live:
                 self.marker_file.write(json.dumps({"t": round(t, 3), "label": label}) + "\n")
                 self.marker_file.flush()
         return t, label
+
+    def set_field(self, w, h) -> list:
+        """図の大きさ [m] を変える。0.1〜100 m の範囲でなければ ValueError（元のまま）"""
+        try:
+            w, h = float(w), float(h)
+        except (TypeError, ValueError):
+            raise ValueError("field must be numbers") from None
+        if not (0.1 <= w <= 100 and 0.1 <= h <= 100):      # nan もここで弾く
+            raise ValueError("field must be 0.1 to 100 m")
+        with self.lock:
+            self.field = [round(w, 3), round(h, 3)]
+            return list(self.field)
 
     def reset_baseline(self):
         with self.lock:
@@ -379,6 +395,14 @@ def make_handler(live: Live):
                     body = {}
                 t, label = live.add_marker(body.get("label", "MARK"))
                 return self._send(200, json.dumps({"ok": True, "t": t, "label": label}).encode(), "application/json")
+            if self.path == "/api/field":
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    body = json.loads(self.rfile.read(n) or b"{}")
+                    field = live.set_field(body.get("w"), body.get("h"))
+                except (ValueError, AttributeError) as e:
+                    return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                return self._send(200, json.dumps({"ok": True, "field": field}).encode(), "application/json")
             self._send(404, b"not found", "text/plain")
 
     return H
