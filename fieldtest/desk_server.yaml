@@ -1,11 +1,11 @@
-# 机の上での試験（2026-11-24）: Anchor 4台を 2.0 x 1.3 m の四隅、Tag（RPi）も同じ高さに置く
+# 机の上での試験: Anchor 4台を 2.0 x 1.0 m の四隅（2026-11-27。11-24 は 2.0 x 1.3 m）、Tag（RPi）も同じ高さに置く
 # （最初は 1m 四方で試したが、アンテナの位置の数 cm の差と遮りが効きすぎたので広げた）
 # 測位サーバの設定（サーバが「知っている」値）
 # シミュレータはこの値を「公称値」として読み、scenario.yaml の誤差を加えたものを真値として使う。
 
 cfg_ver: 1
 
-field: [2.0, 1.3]          # ダッシュボードの図の大きさ [m]（Anchor の長方形に合わせる。既定は 12 x 8 のフィールド）
+field: [2.0, 1.0]          # ダッシュボードの図の大きさ [m]（Anchor の長方形に合わせる。既定は 12 x 8 のフィールド）
 
 timing:
   superframe_s: 0.050      # 20Hz
@@ -15,15 +15,15 @@ timing:
 anchors:
   - {id: 0, pos: [0.00, 0.00, 0.00]}
   - {id: 1, pos: [2.00, 0.00, 0.00]}
-  - {id: 2, pos: [2.00, 1.30, 0.00]}
-  - {id: 3, pos: [0.00, 1.30, 0.00]}
+  - {id: 2, pos: [2.00, 1.00, 0.00]}
+  - {id: 3, pos: [0.00, 1.00, 0.00]}
 
 # 基準点: RPi 1台を、まずここに置いて基準点（node_type = ref, node_id = 100）として動かし、
 # 補正値を学習させてから Tag に戻す（fieldtest/PROCEDURE.md の「RPi 1台で基準点補正」）。
 # 置く場所を変えたらここも直す（補正値の保存ファイルは位置が違うと読み込まれない）
 reference:
   id: 100
-  pos: [0.90, 0.65, 0.00]
+  pos: [1.00, 0.50, 0.00]
 
 # Tagごとの設定（antenna_z は巻尺で測った値）
 tags:
@@ -31,6 +31,11 @@ tags:
 
 solver:
   reference_correction: true
+  link_correction: true      # Anchor 間リンクの偏りの補正: TDoA から（Anchor 間の DS-TWR 距離 − 設計上の距離）を引く。
+                             # 机の上の試験（2026-11-24）で Anchor 間の距離が数分で 10〜27cm 変わり、位置がずれた主な原因だった
+                             # 切り替えたら基準点補正は学習し直し（保存した値は読み込まれない）
+  link_twr_window_s: 5.0     # DS-TWR 距離の中央値をとる時間 [s]
+  link_twr_min_samples: 10   # これ未満の間（起動直後など）はそのペアの TDoA を使わない
   bias_ema: 0.02             # 基準点バイアスの平滑化係数（20Hz×6ペアで更新、時定数 約1秒）
   bias_min_samples: 20       # これ未満のペアは補正しない
   alpha_ema: 0.3             # クロック比の平滑化係数
@@ -41,6 +46,9 @@ solver:
   accel_sigma: 6.0            # EKFのプロセス雑音（加速度 [m/s^2]）。速いロボット（5 m/s^2）に追従するよう 4 → 6（2026-11-24、simulator/test_motion.py）
   output_hz: 5.0
   reinit_after_rejects: 25
+  output_lag_s: 0.3          # 出力をこの時間だけ遅らせ、あとの測定も使ってなめらかにする（固定ラグの RTS スムーザ。0 で無効）。
+                             # 2026-11-27: 実機ログで静止時の 0.2 秒ごとの動き 2.9 → 1.1cm、シミュレーションで RMS 9.0 → 6.1cm。
+                             # 0.3 秒より長くしてもあまり変わらない（simulator/test_smoothing.py）
 
 # Anchor間DS-TWRによる座標の校正（run_sim.py --calibrate）
 calibration:

@@ -94,6 +94,9 @@ sudo systemctl start uwb-tagd
 
 - 補正値の中身は `GET /api/state` の `reference.bias`（ペア i→j ごとの値 m [m] とサンプル数 n）で見られる。
 - 基準点の場所での反射（マルチパス）も一緒に覚えてしまうので、基準点は周りが開けた場所に置く。
+- Anchor 間リンクの偏りの補正（`solver.link_correction`）を入れる前（2026-11-24 より前）に保存した `bias.json` は読み込まれない
+  （ダッシュボードに `learned with link_correction=False ...` と出る）。1. から学習し直す。
+  この補正で、学習のあとに Anchor 間の電波の通り道が変わっても（人の動きなど）、補正値が合わなくなりにくくなった。
 - 補正を切って比べたいときは `solver.reference_correction: false` にして起動し直す（保存した値は消えない）。
 
 ## F. Anchor 座標の確認（任意・5分）

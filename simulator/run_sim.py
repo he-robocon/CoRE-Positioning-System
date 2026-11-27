@@ -74,7 +74,8 @@ def evaluate(srv, truth, duration, skip_s=3.0):
         gt = np.c_[np.interp(t_true, tr["t"], tr["xy"][:, 0]), np.interp(t_true, tr["t"], tr["xy"][:, 1])]
         e = np.linalg.norm(est - gt, axis=1)
         all_err.append(e)
-        expected = (duration - skip_s - 0.1) * srv.s["output_hz"]
+        # 出力を output_lag_s 遅らせているときは、ログの最後のその時間分はまだ出ていない
+        expected = (duration - skip_s - 0.1 - float(srv.s.get("output_lag_s", 0.0))) * srv.s["output_hz"]
         per_tag[tid] = dict(n=len(e), avail=min(1.0, len(e) / expected), rms=np.sqrt(np.mean(e ** 2)),
                             p95=np.percentile(e, 95), max=e.max(), err=e, t=t_true, est=est, gt=gt)
     e = np.concatenate(all_err) if all_err else np.array([np.nan])

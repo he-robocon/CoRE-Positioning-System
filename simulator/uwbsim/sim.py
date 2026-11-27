@@ -45,18 +45,30 @@ def to_ticks(local_s: float) -> int:
 
 
 # ---------------------------------------------------------------------------
-def make_trajectory(rng, field, margin, speed, amax, duration, dt=0.005):
-    """ランダムなウェイポイントへ、加速度制限付きで向かう2D軌跡。"""
+def make_trajectory(rng, field, margin, speed, amax, duration, dt=0.005, pause_s=0.0):
+    """ランダムなウェイポイントへ、加速度制限付きで向かう2D軌跡。
+    pause_s > 0 なら、ウェイポイントで止まって pause_s 秒じっとしてから次へ向かう（止まっては動くロボット）"""
     n = int(duration / dt) + 2
     pos = np.zeros((n, 2))
     lo, hi = np.array([margin, margin]), np.array(field) - margin
     p = rng.uniform(lo, hi)
     v = np.zeros(2)
     wp = rng.uniform(lo, hi)
+    hold = 0
     for k in range(n):
+        if hold > 0:
+            hold -= 1
+            pos[k] = p
+            continue
         d = wp - p
         dist = np.linalg.norm(d)
-        if dist < 0.3:
+        if pause_s > 0 and dist < 0.01:
+            p, v = wp.copy(), np.zeros(2)          # 着いた: 止まる
+            hold = int(pause_s / dt)
+            wp = rng.uniform(lo, hi)
+            pos[k] = p
+            continue
+        if pause_s <= 0 and dist < 0.3:
             wp = rng.uniform(lo, hi)
             d = wp - p
             dist = np.linalg.norm(d)
@@ -120,7 +132,7 @@ class Simulator:
         self.rx_nodes = []
         for t in server_cfg["tags"]:
             dt, traj = make_trajectory(rng, field, mo["margin_m"], rng.uniform(*mo["speed_range"]),
-                                       mo["accel_max"], self.dur + 1.0)
+                                       mo["accel_max"], self.dur + 1.0, pause_s=mo.get("pause_s", 0.0))
             self.rx_nodes.append(dict(
                 type=P.NODE_TAG, id=t["id"], dt=dt, traj=traj,
                 z=t["antenna_z"] + rng.normal(0, nz["tag_height_err_sigma_m"]),
@@ -162,6 +174,16 @@ class Simulator:
             if s is not None and p_rx[2] + s * (p_anc[2] - p_rx[2]) < h:
                 return True
         return False
+
+    def link_excess(self, id_a, id_b, t) -> float:
+        """Anchor 同士のリンクの余分な飛行距離 [m]（両方向で同じ）。
+        机の上の試験（2026-11-24）で、人の動きなどで Anchor 間の距離が数分のうちに 10〜27cm 変わったのを再現する。
+        scenario の anchor_link_excess: [{anchors: [i, j], start_s, end_s（省略可）, extra_m}]"""
+        e = 0.0
+        for x in self.sc.get("anchor_link_excess") or []:
+            if {id_a, id_b} == set(x["anchors"]) and x.get("start_s", 0.0) <= t < x.get("end_s", float("inf")):
+                e += float(x["extra_m"])
+        return e
 
     # ---- 実行 -------------------------------------------------------------
     def run(self):
@@ -208,11 +230,12 @@ class Simulator:
                 frame = P.build_frame(k, 0x1000 + A["id"], pkt.encode())
                 stats["uwb_tx"] += 1
 
-                # 他のAnchorでの受信（Anchor間は見通しありと仮定）
+                # 他のAnchorでの受信（Anchor間は見通しありと仮定。anchor_link_excess で余分な遅れを足せる）
                 for i, B in enumerate(self.anchors):
                     if i == j or rng.random() < nz["link_loss"]:
                         continue
-                    t_arr = t_emit + np.linalg.norm(B["pos"] - A["pos"]) / P.C
+                    t_arr = t_emit + (np.linalg.norm(B["pos"] - A["pos"])
+                                      + self.link_excess(A["id"], B["id"], t_emit)) / P.C
                     loc = B["clock"].to_local(t_arr) + B["rx_err"] + rng.normal(0, toa_s)
                     last_rx[i][j] = (k & 0xFF, to_ticks(loc) & P.TS_MASK, loc)
                     if j == 0:

@@ -20,6 +20,12 @@ ok "EKF init"
 echo "== simulator motion (moving tags, about 25 s)"; python3 simulator/test_motion.py >/tmp/t_motion.log 2>&1 || { tail -40 /tmp/t_motion.log; exit 1; }
 ok "motion"
 
+echo "== simulator anchor link bias"; python3 simulator/test_link_bias.py >/tmp/t_link.log 2>&1 || { tail -40 /tmp/t_link.log; exit 1; }
+ok "link bias"
+
+echo "== simulator smoothing"; python3 simulator/test_smoothing.py >/tmp/t_smooth.log 2>&1 || { tail -40 /tmp/t_smooth.log; exit 1; }
+ok "smoothing"
+
 echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.log 2>&1 || { tail -40 /tmp/t_srv.log; exit 1; }
 python3 server/test_bias.py simulator/out/raw.log >/tmp/t_bias.log 2>&1 || { tail -40 /tmp/t_bias.log; exit 1; }
 ok server

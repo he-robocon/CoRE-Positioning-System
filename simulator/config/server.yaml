@@ -35,6 +35,11 @@ tags:
 
 solver:
   reference_correction: true
+  link_correction: true      # Anchor 間リンクの偏りの補正: TDoA から（Anchor 間の DS-TWR 距離 − 設計上の距離）を引く。
+                             # 机の上の試験（2026-11-24）で Anchor 間の距離が数分で 10〜27cm 変わり、位置がずれた主な原因だった
+                             # 切り替えたら基準点補正は学習し直し（保存した値は読み込まれない）
+  link_twr_window_s: 5.0     # DS-TWR 距離の中央値をとる時間 [s]
+  link_twr_min_samples: 10   # これ未満の間（起動直後など）はそのペアの TDoA を使わない
   bias_ema: 0.02             # 基準点バイアスの平滑化係数（20Hz×6ペアで更新、時定数 約1秒）
   bias_min_samples: 20       # これ未満のペアは補正しない
   alpha_ema: 0.3             # クロック比の平滑化係数
@@ -45,6 +50,9 @@ solver:
   accel_sigma: 6.0            # EKFのプロセス雑音（加速度 [m/s^2]）。速いロボット（5 m/s^2）に追従するよう 4 → 6（2026-11-24、simulator/test_motion.py）
   output_hz: 5.0
   reinit_after_rejects: 25
+  output_lag_s: 0.3          # 出力をこの時間だけ遅らせ、あとの測定も使ってなめらかにする（固定ラグの RTS スムーザ。0 で無効）。
+                             # 2026-11-27: 実機ログで静止時の 0.2 秒ごとの動き 2.9 → 1.1cm、シミュレーションで RMS 10.6 → 7.1cm。
+                             # 0.3 秒より長くしてもあまり変わらない（simulator/test_smoothing.py）
 
 # Anchor間DS-TWRによる座標の校正（run_sim.py --calibrate）
 calibration:

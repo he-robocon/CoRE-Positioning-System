@@ -25,9 +25,14 @@ from . import protocol as P
 
 
 class AnchorTWR:
-    def __init__(self, max_interval_s=0.2, max_samples=20000, recent_n=200):
+    def __init__(self, max_interval_s=0.2, max_samples=20000, recent_n=200, window_s=5.0):
         self.hist = defaultdict(lambda: deque(maxlen=64))   # anchor_id -> (server_t, pkt)
         self.samples = defaultdict(lambda: deque(maxlen=max_samples))   # (min_id, max_id) -> 距離 [m]
+        # 直近 window_s 秒の距離（Anchor 間リンクの偏りの補正用）。(min_id, max_id) -> [(server_t, 距離)]
+        # 新しい測定が来たときだけ古いものを捨てる。リンクが途切れたら、最後の値を持ち続ける
+        self.window_s = window_s
+        self.timed = defaultdict(deque)
+        self._median = {}                                   # (min_id, max_id) -> (中央値, 個数)
         self.recent = defaultdict(lambda: deque(maxlen=recent_n))       # 直近の距離（移動の検知用）
         self.baseline = {}                                  # (i, j) -> 基準の距離 [m]
         self.recent_n = recent_n
@@ -77,6 +82,17 @@ class AnchorTWR:
                 k = (min(i, j), max(i, j))
                 self.samples[k].append(d)
                 self.recent[k].append(d)
+                q = self.timed[k]
+                q.append((server_t, d))
+                while q[0][0] < server_t - self.window_s:
+                    q.popleft()
+                self._median[k] = (float(np.median([v for _, v in q])), len(q))
+
+    def link_distance(self, i, j, min_samples=10):
+        """Anchor i–j の直近 window_s 秒の距離の中央値 [m]。測定が min_samples 未満なら None。
+        アンテナ遅延の校正残差やマルチパスの遅れも含んだ「電波で見た距離」"""
+        m = self._median.get((min(i, j), max(i, j)))
+        return m[0] if m is not None and m[1] >= min_samples else None
 
     def pair_distances(self, min_samples=50):
         """ペアごとの距離（外れ値に強い中央値）と標準偏差。"""

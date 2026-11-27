@@ -73,6 +73,10 @@ class TagEKF:
         self.rejects = 0
         self.init_buf = []          # 初期化用の測定
         self.n_upd = 0
+        # 固定ラグのスムージング（solver.output_lag_s）用の記録。1 回の予測ごとに
+        # [t, 予測した状態 xp, その共分散 Pp, 更新後の状態 xf, その共分散 Pf, 後ろ向きのゲイン C]
+        self.lag = float(cfg.get("output_lag_s", 0.0))
+        self.hist = collections.deque()
 
     # 予測
     def predict(self, t):
@@ -83,9 +87,16 @@ class TagEKF:
         F[0, 2] = F[1, 3] = dt
         q = self.cfg["accel_sigma"] ** 2
         G = np.array([[dt * dt / 2, 0], [0, dt * dt / 2], [dt, 0], [0, dt]])
+        x_prev, P_prev = self.x, self.P
         self.x = F @ self.x
         self.P = F @ self.P @ F.T + G @ G.T * q
         self.t = t
+        if self.lag > 0 and self.hist:
+            # RTS スムーザの後ろ向きのゲイン C = Pf_k F^T Pp_{k+1}^-1（Pf_k はこの時点で確定している）
+            self.hist[-1][5] = P_prev @ F.T @ np.linalg.inv(self.P)
+            self.hist.append([t, self.x.copy(), self.P.copy(), self.x.copy(), self.P.copy(), None])
+            while self.hist[0][0] < t - self.lag - 0.5:
+                self.hist.popleft()
 
     def state_at(self, t):
         dt = t - self.t
@@ -109,6 +120,29 @@ class TagEKF:
         self.init_buf = []
         self.rejects = 0
         self.recent.clear()
+        self.hist.clear()
+
+    def _record_update(self):
+        """更新（またははじいた）後の状態を、最後の記録の「更新後」として残す"""
+        if self.lag > 0 and self.hist and self.x is not None:
+            self.hist[-1][3] = self.x.copy()
+            self.hist[-1][4] = self.P.copy()
+
+    def smoothed_at(self, tau):
+        """時刻 tau の位置を、そのあと（tau + output_lag_s まで）の測定も使って求め直す（固定ラグの RTS スムーザ）。
+        前後の測定を使うので、止まっているときも動いているときも雑音が減る（2026-11-27 の評価: 実機ログで
+        静止時の 0.2 秒ごとの動き 2.9 → 1.1cm、シミュレーションで RMS 10.6 → 7.1cm。simulator/test_smoothing.py）。
+        tau が記録の始まり（初期化した時刻）より前なら、始まりの状態から戻して求める（ラグなしのときと同じ扱い）"""
+        h = self.hist
+        if not h:
+            return None
+        k = len(h) - 1
+        while k > 0 and h[k][0] > tau:
+            k -= 1
+        xs = h[-1][3]
+        for i in range(len(h) - 2, k - 1, -1):
+            xs = h[i][3] + h[i][5] @ (xs - h[i + 1][1])
+        return xs[:2] + xs[2:] * (tau - h[k][0])
 
     def update(self, t, Ai, Aj, dtij, meas, sigma, gate_sigma=None):
         """sigma: 重みに使う雑音（NLOS の疑いがあれば大きい）。gate_sigma: 外れ値の判定に使う雑音（既定は sigma）"""
@@ -131,7 +165,7 @@ class TagEKF:
             if self.rejects > self.cfg["reinit_after_rejects"] or (
                     n == self.recent.maxlen and sum(self.recent) >= self.cfg.get("reinit_reject_ratio", 0.6) * n):
                 self._reset()
-            return "reject"
+            return "reject"     # はじいたときは状態が予測のまま（最後の記録も予測のまま）
         S = hph + sigma ** 2
         K = self.P @ H / S
         self.x = self.x + K * y
@@ -143,6 +177,7 @@ class TagEKF:
         self.rejects = 0
         self.recent.append(False)
         self.n_upd += 1
+        self._record_update()
         return "ok"
 
     def _try_init(self):
@@ -174,6 +209,9 @@ class TagEKF:
         self.P = np.diag([0.3, 0.3, 4.0, 4.0])
         self.t = t_last
         self.n_upd = 0
+        self.hist.clear()
+        if self.lag > 0:
+            self.hist.append([t_last, self.x.copy(), self.P.copy(), self.x.copy(), self.P.copy(), None])
 
 
 # ---------------------------------------------------------------------------
@@ -209,10 +247,14 @@ class Server:
         self.bias: dict[tuple, list] = {}                 # (i, j) -> [推定値, サンプル数]
         self.anchor_seen: dict[tuple, float] = {}         # 重複除去・監視用 (anchor_id, seq) -> 最初に受信した時刻
         self.anchor_status: dict[int, dict] = {}
-        self.twr = AnchorTWR()                            # Anchor同士のDS-TWR（座標の校正・移動の検知用）
+        # Anchor 間リンクの偏りの補正（2026-11-24 の机の上の試験で、Anchor 間の距離が数分で 10〜27cm 変わり、
+        # TDoA のずれの主な原因だった。simulator/test_link_bias.py）
+        self.link_corr = bool(s.get("link_correction", True))
+        # Anchor同士のDS-TWR（座標の校正・移動の検知・リンクの偏りの補正）
+        self.twr = AnchorTWR(window_s=float(s.get("link_twr_window_s", 5.0)))
         self.outputs: dict[int, list] = {}                # tag_id -> [(tag_local_s, x, y, server_t)]
         self.counters = dict(reports=0, records=0, bad=0, tdoa=0, tdoa_ref=0, ok=0, reject=0, init=0, nlos_flag=0,
-                             dup_anchor_pkts=0, uniq_anchor_pkts=0)
+                             dup_anchor_pkts=0, uniq_anchor_pkts=0, link_uncorrected=0)
 
     # ---- 基準点補正の値（保存・読み込み）------------------------------------
     def bias_state(self) -> dict:
@@ -220,6 +262,7 @@ class Server:
         return dict(
             anchors={str(k): [float(x) for x in v] for k, v in self.anc.items()},
             ref_pos=[float(x) for x in self.ref_pos],
+            link_correction=self.link_corr,
             pairs=[[int(i), int(j), float(b[0]), int(b[1])] for (i, j), b in sorted(self.bias.items())],
         )
 
@@ -232,6 +275,9 @@ class Server:
             return "anchors differ from the config"
         if not np.linalg.norm(np.array(state.get("ref_pos", [np.nan] * 3), float) - self.ref_pos) <= tol_m:
             return "reference position differs from the config"
+        # リンクの偏りの補正の有無で、学習される値が違う。書かれていない値は、補正を入れる前に保存したもの
+        if bool(state.get("link_correction", False)) != self.link_corr:
+            return f"learned with link_correction={bool(state.get('link_correction', False))}, the config has {self.link_corr}"
         self.bias = {(int(i), int(j)): [float(v), int(n)] for i, j, v, n in state.get("pairs", [])}
         return None
 
@@ -321,7 +367,17 @@ class Server:
                 Dij = np.linalg.norm(self.anc[i] - self.anc[j])
                 meas = K_M_PER_TICK * (a * (t_j - t_i) - d_anchor_ticks) - Dij
                 dtij = (t_j - t_i) * P.TICK_S
-                self._on_tdoa(ns, i, j, t_j * P.TICK_S, dtij, meas, max(nlos_db, nlos_i), server_t)
+                link_ok = True
+                if self.link_corr:
+                    # Anchor 間リンクの偏りの補正: R_j(i) に乗った余分な遅れ（DS-TWR 距離 − 設計上の距離）を引く
+                    d_twr = self.twr.link_distance(i, j, self.s.get("link_twr_min_samples", 10))
+                    if d_twr is None:
+                        link_ok = False          # まだ DS-TWR が無い（起動直後など）。補正なしの値は混ぜない
+                        self.counters["link_uncorrected"] += 1
+                    else:
+                        meas -= d_twr - Dij
+                if link_ok:
+                    self._on_tdoa(ns, i, j, t_j * P.TICK_S, dtij, meas, max(nlos_db, nlos_i), server_t)
 
         ns.last_pkt[j] = (t_j, pkt, nlos_db)
         ns.last_any = (j, pkt.seq, t_j, nlos_db)
@@ -357,13 +413,16 @@ class Server:
             sigma *= self.s["nlos_sigma_scale"]
         res = ns.ekf.update(t, Ai, Aj, dtij, meas, sigma, gate_sigma=self.s["meas_sigma_m"])
         self.counters[res] += 1
-        # 5Hz で出力（Tag のローカル時刻で刻む）
+        # 5Hz で出力（Tag のローカル時刻で刻む）。output_lag_s > 0 なら、その時間だけ待ってから、
+        # あとの測定も使ってなめらかにした位置を出す（出力の時刻は刻みの時刻。届くのは output_lag_s 遅れる）
         ekf = ns.ekf
         if ekf.x is not None:
             period = 1.0 / self.s["output_hz"]
+            lag = float(self.s.get("output_lag_s", 0.0))
             if ns.next_out is None:
                 ns.next_out = (np.floor(t / period) + 1) * period
-            while ns.next_out <= t:
-                xy = ekf.state_at(ns.next_out)
-                self.outputs.setdefault(ns.node_id, []).append((ns.next_out, xy[0], xy[1], server_t))
+            while ns.next_out + lag <= t:
+                xy = ekf.smoothed_at(ns.next_out) if lag > 0 else ekf.state_at(ns.next_out)
+                if xy is not None:
+                    self.outputs.setdefault(ns.node_id, []).append((ns.next_out, xy[0], xy[1], server_t))
                 ns.next_out += period
