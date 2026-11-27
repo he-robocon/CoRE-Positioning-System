@@ -108,10 +108,11 @@ static int cmd_reboot(int argc, char **argv)
 
 static const char *cal_check_str(int c)
 {
-    return c == CAL_CHECK_OK         ? "READY (the fit is good and the distances are stable)"
-           : c == CAL_CHECK_RESIDUAL ? "BAD FIT (check the positions; a link is off by more than 20 mm)"
-           : c == CAL_CHECK_UNSTABLE ? "UNSTABLE (a distance moved by more than 20 mm over time)"
-                                     : "NOT READY";
+    return c == CAL_CHECK_OK              ? "READY (the fit is good and the distances are stable)"
+           : c == CAL_CHECK_RESIDUAL      ? "BAD FIT (check the positions; a link does not match the others)"
+           : c == CAL_CHECK_UNSTABLE      ? "UNSTABLE (a distance moves over time)"
+           : c == CAL_CHECK_NO_REDUNDANCY ? "NEED 4 ANCHORS (with 3 the fit cannot be checked)"
+                                          : "NOT READY";
 }
 
 static int cmd_cal(int argc, char **argv)

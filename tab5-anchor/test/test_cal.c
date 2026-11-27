@@ -100,6 +100,29 @@ int main(void)
         for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) anchor_cal_pair_stat(&cal, i, j, &st[anchor_cal_pair(i, j)]);
         anchor_cal_solve(&cal, 1.0f, 100, &s);
         CHECK(anchor_cal_check(st, &s, CAL_MAX_RESID_M, CAL_MAX_DRIFT_M) == CAL_CHECK_OK, "きれいなデータは OK（残り %.1f mm）", s.max_resid_m * 1000);
+        CHECK(s.dof == 1, "4 台は余った式が 1 つある（dof %d）", s.dof);
+        /* 実機で見えた程度の、向き・位置による 2〜3 cm のばらつきは、許す */
+        for (int k = 0; k < 200; k++) {
+            cal.samples[anchor_cal_pair(0, 1)][k] += 0.020f;
+            cal.samples[anchor_cal_pair(2, 3)][k] -= 0.020f;
+            cal.samples[anchor_cal_pair(1, 2)][k] += 0.010f;
+        }
+        for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) anchor_cal_pair_stat(&cal, i, j, &st[anchor_cal_pair(i, j)]);
+        anchor_cal_solve(&cal, 1.0f, 100, &s);
+        CHECK(anchor_cal_check(st, &s, CAL_MAX_RESID_M, CAL_MAX_DRIFT_M) == CAL_CHECK_OK,
+              "2 cm 程度のばらつきは READY のまま（残り %.1f mm、許容 %.0f mm）", s.max_resid_m * 1000, CAL_MAX_RESID_M * 1000);
+        fill(4, d4, 0.0f, 0.002f, 200, -1, -1);
+        for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) anchor_cal_pair_stat(&cal, i, j, &st[anchor_cal_pair(i, j)]);
+        anchor_cal_solve(&cal, 1.0f, 100, &s);
+        /* 3 台では、当てはまりを検査できない（残りが必ず 0）ので、READY にしない */
+        fill(3, d4, 0.0f, 0.002f, 200, -1, -1);
+        for (int i = 0; i < 3; i++) for (int j = i + 1; j < 3; j++) anchor_cal_pair_stat(&cal, i, j, &st[anchor_cal_pair(i, j)]);
+        anchor_cal_solve(&cal, 1.0f, 100, &s);
+        CHECK(s.status == CAL_OK && s.dof == 0 && anchor_cal_check(st, &s, CAL_MAX_RESID_M, CAL_MAX_DRIFT_M) == CAL_CHECK_NO_REDUNDANCY,
+              "3 台は解けても、余った式がなく READY にならない（dof %d）", s.dof);
+        fill(4, d4, 0.0f, 0.002f, 200, -1, -1);
+        for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) anchor_cal_pair_stat(&cal, i, j, &st[anchor_cal_pair(i, j)]);
+        anchor_cal_solve(&cal, 1.0f, 100, &s);
         /* 1 つのリンクが 40 cm 外れる → 当てはまりが悪い */
         const int p = anchor_cal_pair(1, 3);
         for (int k = 0; k < 200; k++) cal.samples[p][k] += 0.40f;

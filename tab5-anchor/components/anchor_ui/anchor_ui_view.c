@@ -586,7 +586,7 @@ static void build_cal(lv_obj_t *scr)
 static uint32_t cal_err_color(float mm)
 {
     mm = fabsf(mm);
-    return mm < 3 ? C_GREEN_L : mm < 10 ? C_AMBER : C_RED_L;
+    return mm < CAL_ERR_GREEN_M * 1000 ? C_GREEN_L : mm < CAL_ERR_AMBER_M * 1000 ? C_AMBER : C_RED_L;
 }
 
 static void update_cal(const app_state_t *app)
@@ -647,6 +647,7 @@ static void update_cal(const app_state_t *app)
     default:
         if (ready) { msg = "READY: THE FIT IS GOOD AND THE DISTANCES ARE STABLE"; col = C_GREEN_L; }
         else if (app->cal_check == CAL_CHECK_RESIDUAL) { msg = "BAD FIT: CHECK THE POSITIONS, A LINK IS OFF"; col = C_RED_L; }
+        else if (app->cal_check == CAL_CHECK_NO_REDUNDANCY) { msg = "NEED 4 ANCHORS: WITH 3 THE FIT CANNOT BE CHECKED"; col = C_AMBER; }
         else { msg = "UNSTABLE: A DISTANCE MOVES OVER TIME"; col = C_RED_L; }
     }
     lv_label_set_text(l_cal_status, msg);

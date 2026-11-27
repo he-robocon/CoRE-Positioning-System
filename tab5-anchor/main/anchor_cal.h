@@ -80,21 +80,28 @@ typedef struct {
     float   resid_m[CAL_PAIRS];  /* 組み合わせごとの残り（測った − 当てはめ）[m]。使わなかった組み合わせは 0 */
     uint16_t used_mask;          /* bit p = 組み合わせ p を解に使った */
     float   max_resid_m;
+    int     dof;                 /* 余った式の数 = 使った組み合わせ − 未知数。0 のときは、当てはまりの検査が効かない（残りが必ず 0） */
 } cal_solution_t;
 
 /* 集めた距離（中央値）から δ と s を解く。間隔 spacing_m は、隣の Anchor との本当の距離（A_i の位置 = i × spacing） */
 void anchor_cal_solve(const anchor_cal_t *c, float spacing_m, int min_samples, cal_solution_t *out);
 
 /* 解を設定に使ってよいか。誤った校正で設定を壊さないための検査。
- * 使った組み合わせの当てはめの残りが max_resid_m 以内で、時間変化（drift）も max_drift_m 以内なら OK */
+ * 余った式があり（4 台以上）、使った組み合わせの当てはめの残りが max_resid_m 以内で、
+ * 時間変化（drift）も max_drift_m 以内なら OK */
 enum {
     CAL_CHECK_OK = 0,
     CAL_CHECK_NOT_READY,       /* まだ解けていない（status が CAL_OK でない） */
     CAL_CHECK_RESIDUAL,        /* 当てはまりが悪い: 置いた位置の間違い、遮り・反射でリンクが外れている */
     CAL_CHECK_UNSTABLE,        /* 距離が時間で動いている（段差・ドリフト） */
+    CAL_CHECK_NO_REDUNDANCY,   /* 式の数が未知数と同じ（3 台）。当てはまりを検査できないので、設定には使わない（4 台が要る） */
 };
-#define CAL_MAX_RESID_M 0.020f
-#define CAL_MAX_DRIFT_M 0.020f
+/* 基準は実機（2026-11-27）で決めた: 同じ 2 台でも、向き・位置で距離が 2〜3 cm 動く（アンテナの向きによる遅延の違いと、
+ * アンテナの位置のずれ）ので、±3 mm は厳しすぎた。実機で現実的なのは ±1〜3 cm */
+#define CAL_MAX_RESID_M 0.030f     /* 当てはめの残りの許容 */
+#define CAL_MAX_DRIFT_M 0.025f     /* 時間変化の許容 */
+#define CAL_ERR_GREEN_M 0.010f     /* 画面で誤差を緑にする範囲（真値との差） */
+#define CAL_ERR_AMBER_M 0.030f     /* 黄色にする範囲。これを超えると赤 */
 int anchor_cal_check(const cal_pair_stat_t *stats /* [CAL_PAIRS] */, const cal_solution_t *sol, float max_resid_m,
                      float max_drift_m);
 

@@ -62,9 +62,10 @@ void app_save_and_reboot(void)
 const char *app_cal_apply(void)
 {
     if (g_app.cal_check != CAL_CHECK_OK)
-        return g_app.cal_check == CAL_CHECK_RESIDUAL   ? "NOT APPLIED: bad fit, check the positions"
-               : g_app.cal_check == CAL_CHECK_UNSTABLE ? "NOT APPLIED: distances are moving"
-                                                       : "NOT APPLIED: not enough data yet";
+        return g_app.cal_check == CAL_CHECK_RESIDUAL        ? "NOT APPLIED: bad fit, check the positions"
+               : g_app.cal_check == CAL_CHECK_UNSTABLE      ? "NOT APPLIED: distances are moving"
+               : g_app.cal_check == CAL_CHECK_NO_REDUNDANCY ? "NOT APPLIED: need 4 anchors to check the fit"
+                                                            : "NOT APPLIED: not enough data yet";
     const int me = g_app.settings.anchor_id;
     if (me >= CAL_IDS || !(g_app.cal_sol.present & (1u << me)))
         return "NOT APPLIED: this node is not in the solution";

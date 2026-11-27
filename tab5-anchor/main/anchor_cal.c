@@ -168,6 +168,8 @@ int anchor_cal_check(const cal_pair_stat_t *stats, const cal_solution_t *sol, fl
 {
     if (sol->status != CAL_OK)
         return CAL_CHECK_NOT_READY;
+    if (sol->dof < 1)
+        return CAL_CHECK_NO_REDUNDANCY;
     if (sol->max_resid_m > max_resid_m)
         return CAL_CHECK_RESIDUAL;
     for (int p = 0; p < CAL_PAIRS; p++)
@@ -248,6 +250,7 @@ void anchor_cal_solve(const anchor_cal_t *c, float spacing_m, int min_samples, c
     /* 目盛りのずれ s は、式の数が未知数（δ と s）より多いときだけ求める */
     const bool use_scale = np >= nu + 1;
     const int nx = nu + (use_scale ? 1 : 0);
+    out->dof = np - nx;
 
     double N[8][8] = { { 0 } }, bvec[8] = { 0 }, x[8] = { 0 };
     for (int e = 0; e < np; e++) {
