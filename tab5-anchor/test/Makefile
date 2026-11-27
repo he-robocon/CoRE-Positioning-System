@@ -8,7 +8,11 @@ SRCS   := sim_anchors.c ../main/anchor_core.c $(ROOT)/uwbdrv/dw3k.c $(ROOT)/uwbd
           $(ROOT)/rpi-tagd/src/report.c
 OUT    ?= out
 
-run: sim_anchors
+battery: test_battery.c ../main/battery.h
+	$(CC) $(CFLAGS) -I../main -o test_battery test_battery.c
+	./test_battery
+
+run: sim_anchors battery
 	mkdir -p $(OUT) $(OUT)/collide
 	./sim_anchors $(OUT)
 	python3 eval_sim.py $(OUT)
@@ -20,9 +24,9 @@ sim_anchors: $(SRCS) ../main/anchor_core.h
 	$(CC) $(CFLAGS) $(INC) -o $@ $(SRCS) -lm
 
 clean:
-	rm -rf sim_anchors ui_render lvobj $(OUT)
+	rm -rf sim_anchors test_battery ui_render lvobj $(OUT)
 
-.PHONY: run clean
+.PHONY: run clean battery
 
 # ---- 画面の描画確認（実際の LVGL 9 で描いて PNG にする） ----
 #   make ui LVGL_DIR=/path/to/lvgl   （lvgl の release/v9.2 を clone したもの）

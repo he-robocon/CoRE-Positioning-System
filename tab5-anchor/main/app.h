@@ -24,6 +24,10 @@ typedef struct {
     uint32_t   psram_free_kb;  /* PSRAM の空き（LVGL が使う） */
     char       reset_reason[16];  /* 直近の再起動の理由（POWERON, SW, PANIC, TASK_WDT ...） */
     char       fw_ver[32];     /* ファームのバージョン（git の短いハッシュ） */
+    bool       batt_ok;        /* バッテリーの電圧を読めたか（INA226 が応答した） */
+    float      batt_v;         /* 電圧 [V] */
+    float      batt_shunt_uv;  /* シャント電圧 [µV]（符号つき。電流の向きと大きさの目安。抵抗値が不明なので mA にはしない） */
+    int        batt_pct;       /* 残量の目安 [%]（battery.h） */
 } app_state_t;
 
 extern app_state_t g_app;

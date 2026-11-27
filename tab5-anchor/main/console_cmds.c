@@ -35,6 +35,10 @@ static int cmd_show(int argc, char **argv)
     printf("UWB: %s (DEV_ID=0x%08lx)\n", g_app.uwb_ok ? "OK" : g_app.uwb_error, (unsigned long)g_app.dev_id);
     printf("role: %s, master=%d, sync=%s\n", g_app.stats.is_master ? "MASTER" : "slave", g_app.stats.master_id,
            g_app.stats.synced ? "OK" : "LOST");
+    if (g_app.batt_ok)
+        printf("battery: %.3f V (about %d%%), shunt %.1f uV\n", g_app.batt_v, g_app.batt_pct, g_app.batt_shunt_uv);
+    else
+        printf("battery: monitor not readable\n");
     printf("firmware %s, reset reason %s, uptime %lu.%03lu s, UWB re-init %lu\n", g_app.fw_ver, g_app.reset_reason,
            (unsigned long)(g_app.uptime_ms / 1000), (unsigned long)(g_app.uptime_ms % 1000),
            (unsigned long)g_app.reinit_count);

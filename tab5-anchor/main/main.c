@@ -13,6 +13,7 @@
 
 #include "anchor_core.h"
 #include "app.h"
+#include "battery.h"
 #include "board_power.h"
 #include "dw3k.h"
 #include "dw3k_regs.h"
@@ -196,6 +197,27 @@ static const char *reset_reason_str(esp_reset_reason_t r)
     }
 }
 
+/* バッテリーの電圧を読む。読めなくなった・読めるようになったときだけログに出す（毎秒は出さない） */
+static void read_battery(void)
+{
+    static int last = -1;
+    board_battery_t b;
+    esp_err_t e = board_battery_read(&b);
+    if (e == ESP_OK) {
+        g_app.batt_v = b.volt;
+        g_app.batt_shunt_uv = b.shunt_uv;
+        g_app.batt_pct = battery_percent(b.volt);
+    }
+    g_app.batt_ok = e == ESP_OK;
+    if ((int)g_app.batt_ok != last) {
+        last = g_app.batt_ok;
+        if (g_app.batt_ok)
+            ESP_LOGI(TAG, "battery monitor (INA226) OK: %.3f V, shunt %.1f uV", g_app.batt_v, g_app.batt_shunt_uv);
+        else
+            ESP_LOGW(TAG, "battery monitor (INA226) not readable: %s", esp_err_to_name(e));
+    }
+}
+
 static void stats_task(void *arg)
 {
     anchor_stats_t prev = { 0 };
@@ -227,6 +249,7 @@ static void stats_task(void *arg)
         g_app.heap_free_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
         g_app.heap_min_kb = (uint32_t)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
         g_app.psram_free_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+        read_battery();
         anchor_ui_update(&g_app);
         if (g_app.uwb_ok && n % 5 == 0) {
             char rx[128] = "";
@@ -238,6 +261,8 @@ static void stats_task(void *arg)
                      s.is_master ? "MASTER" : "slave", s.master_id, s.synced ? "sync" : "NOSYNC", g_app.tx_rate_hz,
                      (unsigned long)s.tx_late, (unsigned long)s.tx_skipped, (unsigned long)s.tx_nodone,
                      (unsigned long)s.rx_err, (unsigned long)g_app.poll_max_us, rx);
+            if (g_app.batt_ok)
+                ESP_LOGI(TAG, "battery %.2f V (~%d%%) shunt %.1f uV", g_app.batt_v, g_app.batt_pct, g_app.batt_shunt_uv);
             ESP_LOGI(TAG, "chip=0x%010llx tx_ts=0x%010llx tx_ts_err=%ld heap=%luk/min %luk psram=%luk stack_free uwb=%lu stats=%lu",
                      (unsigned long long)s.now_ts, (unsigned long long)s.tx_ts, (long)s.tx_ts_err,
                      (unsigned long)g_app.heap_free_kb, (unsigned long)g_app.heap_min_kb,

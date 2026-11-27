@@ -67,6 +67,12 @@ esp_err_t board_ext5v_enable(void)
     return e;
 }
 
+/* バッテリーの電圧（main/board_power.c の弱いシンボルを上書きする）。BSP が持つ内部 I2C のバスで読む */
+esp_err_t board_battery_read(board_battery_t *b)
+{
+    return board_battery_read_on_bus(bsp_i2c_get_handle(), b);
+}
+
 void anchor_ui_update(const app_state_t *app)
 {
     if (!bsp_display_lock(100))

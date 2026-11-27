@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "anchor_ui.h"
+#include "battery.h"
 #include "logbuf.h"
 #include "lvgl.h"
 
@@ -105,6 +106,10 @@ static void base_state(int id)
     g_app.heap_min_kb = 290;
     g_app.psram_free_kb = 30010;
     g_app.poll_max_us = 812;
+    g_app.batt_ok = true;
+    g_app.batt_v = 7.84f;
+    g_app.batt_pct = battery_percent(7.84f);
+    g_app.batt_shunt_uv = -1997.5f;
     snprintf(g_app.fw_ver, sizeof g_app.fw_ver, "f4b6314");
     snprintf(g_app.reset_reason, sizeof g_app.reset_reason, "POWERON");
 }
@@ -171,16 +176,20 @@ int main(void)
     render("details", 1280, 720, false, 1);
     render("log", 1280, 720, false, 2);
 
-    /* 3. 送信が遅れている・6台構成 */
+    /* 3. 送信が遅れている・6台構成（バッテリーは黄色: 6.7V） */
     base_state(4);
+    g_app.batt_v = 6.7f;
+    g_app.batt_pct = battery_percent(6.7f);
     g_app.stats.master_id = 0;
     g_app.stats.tx_late = 2;
     g_app.tx_rate_hz = 17;
     neighbor(0, 20, -70.2); neighbor(1, 20, -69.0); neighbor(2, 20, -74.4); neighbor(3, 20, -73.1); neighbor(5, 19, -80.5);
     render("six", 1280, 720, false, 0);
 
-    /* 4. 初期化エラー */
+    /* 4. 初期化エラー（バッテリーの表示は残量が少ない: 赤） */
     base_state(1);
+    g_app.batt_v = 6.3f;
+    g_app.batt_pct = battery_percent(6.3f);
     g_app.uwb_ok = false;
     g_app.uwb_err_code = -2;
     g_app.dev_id = 0;

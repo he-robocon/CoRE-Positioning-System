@@ -3,7 +3,7 @@
  * デザインは CoRE の大会ツール（Auto Referee・審判パネル・フィールドビュー）に合わせた:
  * 濃紺の背景、角丸のカード、状態色で塗ったバナーとチップ、光るフィールド図。
  *
- *  ┌ ▌UWB ANCHOR  NODE A2 ······ [SLAVE] [SYNC OK] [UWB ONLINE] ┐
+ *  ┌ ▌UWB ANCHOR  NODE A2 ··· ▮ 72% / 7.84 V  [SLAVE] [SYNC OK] [UWB ONLINE] ┐
  *  ├──────────────────────── 状態色のライン ──────────────────────┤
  *  │ ┌ FIELD ───────────────┐ ┌ SYNCED TO A0 ──────────────────┐ │
  *  │ │   A3 ●────────● A2   │ │ [TX RATE 20] [LATE TX 0] [RX ERRORS 3] │
@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "anchor_ui.h"
+#include "battery.h"
 #include "logbuf.h"
 
 LV_FONT_DECLARE(ui_16);
@@ -61,7 +62,7 @@ LV_FONT_DECLARE(num_56b);
 static app_state_t *s_app;
 
 /* ヘッダ */
-static lv_obj_t *l_node, *o_chip[3], *l_chip[3], *o_line;
+static lv_obj_t *l_node, *o_chip[3], *l_chip[3], *o_line, *l_bat, *l_bat_v;
 static int s_chip_w[3];
 /* バナー・指標 */
 static lv_obj_t *o_banner, *l_banner;
@@ -408,7 +409,7 @@ static void build_details(lv_obj_t *scr)
     lv_obj_t *r = box(pg, rx, 8, rw, 552, C_PANEL, 14);
     outline(r, C_BORDER, 1);
     caps_style(text(r, &ui_24b, C_TEXT, 24, 14, "THIS NODE"), 2);
-    static const char *kv_name[KV_ROWS] = { "UPTIME", "FIRMWARE", "RESET REASON", "DEV_ID", "CODE / CFG VER", "ANT DELAY RX/TX",
+    static const char *kv_name[KV_ROWS] = { "UPTIME", "BATTERY", "BAT SHUNT", "RESET REASON", "CODE / CFG VER", "ANT DELAY RX/TX",
                                             "CHIP TIME", "LAST TX TS", "TX TS ERROR", "TX OK / LATE", "TX SKIP / LOST",
                                             "RX OK/ERR/OTHER", "MASTER CHANGES", "UWB RE-INIT", "POLL MAX",
                                             "HEAP (MIN)", "PSRAM FREE" };
@@ -479,9 +480,17 @@ static void update_details(const app_state_t *app)
     int k = 0;
     snprintf(t, sizeof t, "%02lu:%02lu:%02lu", up / 3600, up / 60 % 60, up % 60);
     lv_label_set_text(l_kv[k++], t);
-    lv_label_set_text(l_kv[k++], app->fw_ver);
+    if (app->batt_ok) {
+        snprintf(t, sizeof t, "%.2f V (~%d%%)", app->batt_v, app->batt_pct);
+        lv_label_set_text(l_kv[k], t);
+        lv_obj_set_style_text_color(l_kv[k++], lv_color_hex(app->batt_v < BATTERY_V_CRIT ? C_RED_L : app->batt_v < BATTERY_V_LOW ? C_AMBER : C_TEXT), 0);
+        snprintf(t, sizeof t, "%+.1f uV", app->batt_shunt_uv);
+        lv_label_set_text(l_kv[k++], t);
+    } else {
+        lv_label_set_text(l_kv[k++], "n/a");
+        lv_label_set_text(l_kv[k++], "n/a");
+    }
     lv_label_set_text(l_kv[k++], app->reset_reason);
-    lv_label_set_text_fmt(l_kv[k++], "0x%08lX", (unsigned long)app->dev_id);
     lv_label_set_text_fmt(l_kv[k++], "%u / %u", app->settings.preamble_code, app->settings.cfg_ver);
     lv_label_set_text_fmt(l_kv[k++], "%u / %u", app->settings.rx_ant_delay, app->settings.tx_ant_delay);
     snprintf(t, sizeof t, "%.6f s", ts_sec(s->now_ts));
@@ -561,6 +570,9 @@ void anchor_ui_view_build(lv_display_t *disp, app_state_t *app)
         o_chip[i] = box(scr, W - 24 - (3 - i) * 196 + 16, 14, 180, 56, C_CARD, 10);
         l_chip[i] = caps_style(text(o_chip[i], &ui_24b, C_TEXT, 0, 0, ""), 1);
     }
+    /* バッテリー（チップの左に、アイコンと残量の目安、その下に電圧。位置は update で決める） */
+    l_bat = caps_style(text(scr, &ui_24b, C_TEXT, 0, 12, ""), 1);
+    l_bat_v = text(scr, &ui_16, C_MUTED, 0, 48, "");
     o_line = box(scr, 0, 84, W, 3, C_GREEN_L, 0);
     glow(o_line, C_GREEN_L, 20);
 
@@ -631,8 +643,8 @@ static void chip(int i, const char *s, uint32_t bg, uint32_t border, uint32_t fg
     lv_obj_set_style_text_color(l_chip[i], lv_color_hex(fg), 0);
     lv_obj_set_style_bg_color(o_chip[i], lv_color_hex(bg), 0);
     outline(o_chip[i], border, border == bg ? 0 : 2);
-    int w = lv_text_get_width(s, strlen(s), &ui_24b, 1) + 56;
-    s_chip_w[i] = w < 150 ? 150 : w;
+    int w = lv_text_get_width(s, strlen(s), &ui_24b, 1) + 44;
+    s_chip_w[i] = w < 124 ? 124 : w;   /* 細めにして、左のバッテリー表示の場所を空ける */
     lv_obj_set_width(o_chip[i], s_chip_w[i]);
     lv_obj_center(l_chip[i]);
 }
@@ -651,6 +663,34 @@ static void layout_chips(void)
 static uint32_t quality_color(float hz)
 {
     return hz >= 18 ? C_GREEN_L : hz >= 5 ? C_AMBER : C_RED_L;
+}
+
+/* バッテリーの表示。残りが少ないと黄色（BATTERY_V_LOW 未満）・赤（BATTERY_V_CRIT 未満） */
+static void update_battery(const app_state_t *app)
+{
+    char t[24];
+    if (app->batt_ok) {
+        const int p = app->batt_pct;
+        const char *sym = p >= 88 ? LV_SYMBOL_BATTERY_FULL : p >= 63 ? LV_SYMBOL_BATTERY_3 : p >= 38 ? LV_SYMBOL_BATTERY_2
+                          : p >= 13 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+        const uint32_t col = app->batt_v < BATTERY_V_CRIT ? C_RED_L : app->batt_v < BATTERY_V_LOW ? C_AMBER : C_TEXT;
+        lv_label_set_text_fmt(l_bat, "%s %d%%", sym, p);
+        lv_obj_set_style_text_color(l_bat, lv_color_hex(col), 0);
+        snprintf(t, sizeof t, "%.2f V", app->batt_v);
+        lv_label_set_text(l_bat_v, t);
+    } else {
+        lv_label_set_text(l_bat, "BAT --");
+        lv_obj_set_style_text_color(l_bat, lv_color_hex(C_DIM), 0);
+        lv_label_set_text(l_bat_v, "");
+    }
+    lv_obj_update_layout(l_bat);
+    lv_obj_update_layout(l_bat_v);
+    int w = lv_obj_get_width(l_bat);
+    if (lv_obj_get_width(l_bat_v) > w)
+        w = lv_obj_get_width(l_bat_v);
+    const int x = lv_obj_get_x(o_chip[0]) - 24 - w;
+    lv_obj_set_x(l_bat, x);
+    lv_obj_set_x(l_bat_v, x + 2);
 }
 
 void anchor_ui_view_update(const app_state_t *app)
@@ -680,6 +720,7 @@ void anchor_ui_view_update(const app_state_t *app)
         line_col = s->synced ? C_GREEN_L : C_AMBER;
     }
     layout_chips();
+    update_battery(app);
     lv_obj_set_style_bg_color(o_line, lv_color_hex(line_col), 0);
     lv_obj_set_style_shadow_color(o_line, lv_color_hex(line_col), 0);
 
