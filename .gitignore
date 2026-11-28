@@ -29,6 +29,7 @@ fieldtest/antenna_delay.yaml
 rpi-tagd/test/test_check
 rpi-tagd/test/test_config
 rpi-tagd/test/test_hw_close
+rpi-tagd/test/test_gpio_drain
 rpi-tagd/test/test_sd_notify
 rpi-tagd/test/frames_*.txt
 rpi-tagd/test/sim/

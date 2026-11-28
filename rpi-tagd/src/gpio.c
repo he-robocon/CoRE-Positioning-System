@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/gpio.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -37,6 +38,10 @@ static int request(gpio_line_t *l, const char *chip, unsigned offset, uint64_t f
         log_err("gpio: request line %u on %s: %s", offset, chip, strerror(e));
         return -1;
     }
+    /* ラインの fd は、既定ではブロックする。読み出しで待たないようにしておく */
+    int fl = fcntl(req.fd, F_GETFL);
+    if (fl >= 0)
+        fcntl(req.fd, F_SETFL, fl | O_NONBLOCK);
     l->fd = req.fd;
     l->offset = offset;
     return 0;
@@ -78,6 +83,11 @@ int gpio_drain_events(gpio_line_t *l)
     struct gpio_v2_line_event ev[16];
     int n = 0;
     for (;;) {
+        /* イベントが無いときに read() で待たない。poll がタイムアウトで起きたときも呼ばれるので、
+         * ここで待つと、メインループが止まって systemd のウォッチドッグに落とされる */
+        struct pollfd pf = { .fd = l->fd, .events = POLLIN };
+        if (poll(&pf, 1, 0) <= 0 || !(pf.revents & POLLIN))
+            break;
         ssize_t r = read(l->fd, ev, sizeof ev);
         if (r <= 0)
             break;

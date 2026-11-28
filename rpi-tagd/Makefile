@@ -33,14 +33,19 @@ test/test_config: test/test_config.c src/config.c src/config.h src/log.c
 test/test_hw_close: test/test_hw_close.c src/uwb_hw.c src/gpio.c src/config.c src/log.c $(DRV)/dw3k.c $(HDRS)
 	$(CC) $(CFLAGS) -o $@ test/test_hw_close.c src/uwb_hw.c src/gpio.c src/config.c src/log.c $(DRV)/dw3k.c $(LDLIBS)
 
+# GPIO のイベントが無いとき、読み捨てで固まらないこと（パイプで代用）
+test/test_gpio_drain: test/test_gpio_drain.c src/gpio.c src/gpio.h src/log.c
+	$(CC) $(CFLAGS) -o $@ test/test_gpio_drain.c src/gpio.c src/log.c $(LDLIBS)
+
 # systemd への通知（sd_notify）と journal 向けのログの優先度
 test/test_sd_notify: test/test_sd_notify.c src/sd_notify.c src/sd_notify.h src/log.c src/log.h
 	$(CC) $(CFLAGS) -o $@ test/test_sd_notify.c src/sd_notify.c src/log.c $(LDLIBS)
 
-test: uwb-tagd uwb-probe test/test_check test/test_config test/test_hw_close test/test_sd_notify
+test: uwb-tagd uwb-probe test/test_check test/test_config test/test_hw_close test/test_gpio_drain test/test_sd_notify
 	$(MAKE) -C $(DRV) test
 	./test/test_config uwb-tagd.conf.example
 	./test/test_hw_close
+	./test/test_gpio_drain
 	./test/test_sd_notify
 	./uwb-tagd -t -c test/fake.conf
 	./test/test_install.sh
@@ -55,6 +60,6 @@ install: all
 	systemctl daemon-reload
 
 clean:
-	rm -f uwb-tagd uwb-probe test/test_check test/test_config test/test_hw_close test/test_sd_notify test/frames_*.txt; rm -rf test/sim
+	rm -f uwb-tagd uwb-probe test/test_check test/test_config test/test_hw_close test/test_gpio_drain test/test_sd_notify test/frames_*.txt; rm -rf test/sim
 
 .PHONY: all test install clean
