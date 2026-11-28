@@ -1,0 +1,19 @@
+# 机の上の試験（2026-11-27、Anchor 4台を 2.0 x 1.0 m の四隅）の静止点（evaluate_points.py --points）
+# RPi のアンテナ中心をこの位置に合わせて置き、手を離してから MARK（ラベルは P1, P2 ...）。30 秒ずつ
+tag_id: 1
+antenna_z: 0.00         # Anchor と同じ机の面の高さ（desk_server.yaml の tags と同じ）
+
+settle_s: 3.0
+tail_s: 1.0
+
+reference:
+  label: REF
+  pos: [1.00, 0.50, 0.00]   # 中央（desk_server.yaml の reference と同じ）
+
+points:
+  - {label: P1, x: 0.50, y: 0.50}   # 左寄り（A0・A3 側）
+  - {label: P2, x: 1.50, y: 0.50}   # 右寄り（A1・A2 側）
+  - {label: P3, x: 1.00, y: 0.25}   # 手前（A0・A1 側）
+  - {label: P4, x: 1.00, y: 0.75}   # 奥（A2・A3 側）
+  - {label: P5, x: 0.25, y: 0.25}   # A0 の近く
+  - {label: P6, x: 1.75, y: 0.75}   # A2 の近く

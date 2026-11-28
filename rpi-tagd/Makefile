@@ -37,12 +37,13 @@ test/test_hw_close: test/test_hw_close.c src/uwb_hw.c src/gpio.c src/config.c sr
 test/test_sd_notify: test/test_sd_notify.c src/sd_notify.c src/sd_notify.h src/log.c src/log.h
 	$(CC) $(CFLAGS) -o $@ test/test_sd_notify.c src/sd_notify.c src/log.c $(LDLIBS)
 
-test: uwb-tagd test/test_check test/test_config test/test_hw_close test/test_sd_notify
+test: uwb-tagd uwb-probe test/test_check test/test_config test/test_hw_close test/test_sd_notify
 	$(MAKE) -C $(DRV) test
 	./test/test_config uwb-tagd.conf.example
 	./test/test_hw_close
 	./test/test_sd_notify
 	./uwb-tagd -t -c test/fake.conf
+	./test/test_install.sh
 	python3 ../fieldtest/simulate_session.py --out test/sim >/dev/null
 	python3 tools/log_to_frames.py test/sim/session.log --node 1 --out test/frames_t1.txt
 	./test/test_check test/frames_t1.txt

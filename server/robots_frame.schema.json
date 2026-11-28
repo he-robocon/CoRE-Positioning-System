@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CoRE positioning: robots frame (schema 1)",
+  "type": "object",
+  "required": ["schema", "seq", "t", "mode", "field", "system", "robots"],
+  "properties": {
+    "schema": {"const": 1},
+    "seq": {"type": "integer", "minimum": 0},
+    "t": {"type": "number"},
+    "mode": {"type": "string"},
+    "part": {"type": "integer", "minimum": 0},
+    "parts": {"type": "integer", "minimum": 2},
+    "field": {"type": "object", "required": ["w", "h"], "properties": {"w": {"type": "number"}, "h": {"type": "number"}}},
+    "system": {
+      "type": "object",
+      "required": ["anchors_fresh", "anchors_total", "reference_online", "output_lag_s"],
+      "properties": {
+        "anchors_fresh": {"type": "integer", "minimum": 0},
+        "anchors_total": {"type": "integer", "minimum": 0},
+        "reference_online": {"type": "boolean"},
+        "output_lag_s": {"type": "number", "minimum": 0}
+      }
+    },
+    "robots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "team", "x", "y", "quality", "age_ms", "sigma_m", "rate_hz"],
+        "properties": {
+          "id": {"type": "integer"},
+          "name": {"type": "string"},
+          "team": {"enum": ["red", "blue", "neutral"]},
+          "x": {"type": ["number", "null"]},
+          "y": {"type": ["number", "null"]},
+          "quality": {"enum": ["ok", "degraded", "lost", "acquiring"]},
+          "age_ms": {"type": ["integer", "null"]},
+          "sigma_m": {"type": ["number", "null"]},
+          "rate_hz": {"type": ["number", "null"]},
+          "vx": {"type": ["number", "null"]},
+          "vy": {"type": ["number", "null"]},
+          "speed_mps": {"type": ["number", "null"]},
+          "heading_deg": {"type": ["number", "null"], "minimum": -180, "maximum": 180},
+          "heading_sigma_deg": {"type": ["number", "null"]},
+          "heading_quality": {"enum": ["moving", "held", "unknown"]}
+        }
+      }
+    }
+  }
+}

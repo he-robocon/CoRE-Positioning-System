@@ -145,6 +145,29 @@ canvas { width: 100%; display: block; }
     <!-- ============ ANCHORS ============ -->
     <section class="tab" id="tab-anchors">
       <div class="panel">
+        <h2>自動校正 <small>測量なし。Tag を動かすだけで Anchor の座標を決める</small><span class="right" id="acState"></span></h2>
+        <div class="note">Anchor を置いて電源を入れ、<b>Tag（または基準点の RPi）をフィールドの中で歩かせて</b>観測を集めます。
+          Anchor 間の距離（DS-TWR）で配置の形を作り、Tag の TDoA で座標と Anchor ごとの<b>距離のオフセット</b>（アンテナ遅延の残差。Anchor へ書き込まずに補正できます）を求めます。
+          結果は<b>提案</b>で、判定が出ます。メジャーで測った座標が数 cm で合っているなら、そちらのほうが正確です（この計算の精度の目安は Anchor 4 台で 5〜10 cm）。</div>
+        <div class="meter"><div id="acMeter" style="width:0"></div></div>
+        <div class="note" id="acProgress"></div>
+        <div class="row">
+          <label class="f" style="flex-direction:row;align-items:center;gap:6px"><input type="radio" name="acFrame" value="corner" checked>
+            四隅の外側（約 <span id="acMargin">30</span> cm）に置いた（約束の向き: A0 が左下、A1 が +x）</label>
+          <label class="f" style="flex-direction:row;align-items:center;gap:6px"><input type="radio" name="acFrame" value="rough">
+            設定の座標に向きと原点を合わせる（設定が数 cm で合っているときだけ）</label>
+        </div>
+        <div class="row">
+          <button class="btn" id="acRun">計算する</button>
+          <button class="btn" id="acApply" disabled>この結果を使い始める</button>
+          <button class="btn ghost" id="acClear" title="集めた観測を捨てて数え直します（Anchor を置き直したあとなど）">観測を捨てる</button>
+        </div>
+        <div id="acVerdict"></div>
+        <div id="acTable"></div>
+        <div class="note">使い始めると、測位の状態をやり直し、基準点バイアスを消します（学習し直し）。server.yaml は書き換えず、<b>calibration.json</b> に保存します
+          （上の手順 2 の「設定ファイルの座標に戻す」で、距離のオフセットも一緒に戻ります）。判定が poor の結果は、確認のうえ強制しないと使えません。</div>
+      </div>
+      <div class="panel">
         <h2>手順 1  アンテナ遅延 <small>Anchor 間の DS-TWR から</small><span class="right" id="antProgress"></span></h2>
         <div class="note">Anchor を <b>server.yaml</b> どおりの位置（メジャーやレーザー距離計で測った位置）に置き、Anchor の間に人を入れないようにして、すべてのペアの標本数が足りるまで動かします。
           ペアごとの誤差は、両端の Anchor のアンテナ遅延のずれで説明できます（<b>測った距離 &minus; メジャーの距離 = &delta;<sub>i</sub> + &delta;<sub>j</sub></b>）。
@@ -191,16 +214,31 @@ canvas { width: 100%; display: block; }
     <!-- ============ REFERENCE ============ -->
     <section class="tab" id="tab-reference">
       <div class="panel">
+        <h2>基準点 <small>位置の変更・追加・削除</small><span class="right" id="refOverride"></span></h2>
+        <div class="note">基準点ノード（RPi）を、フィールドの外の測量した位置に置きます。複数置くと、基準点ごとにバイアス b<sub>ij</sub> を学習し、
+          合わせて（標本数で重みを付けた平均）すべての Tag の補正に使います。<b>位置を変えた基準点の学習済みの値は消えます</b>（学習し直し）。
+          ID は基準点ノードの設定（uwb-tagd.conf の node_id、1〜255）と同じにします。server.yaml は書き換えず、変更は <b>calibration.json</b> に保存して次の起動でも使います。</div>
+        <div id="refList"></div>
+        <form id="refAddForm" class="row">
+          <label class="f">ID<input class="num" id="addId" type="number" step="1" min="1" max="255" required style="width:70px"></label>
+          <label class="f">X [m]<input class="num" id="addX" type="number" step="0.001" required></label>
+          <label class="f">Y [m]<input class="num" id="addY" type="number" step="0.001" required></label>
+          <label class="f">Z [m]<input class="num" id="addZ" type="number" step="0.001" value="1" required></label>
+          <button class="btn" type="submit" style="align-self:flex-end">基準点を追加</button>
+          <button class="btn danger" type="button" id="refRevert" style="display:none;align-self:flex-end">設定ファイルの基準点に戻す</button>
+        </form>
+      </div>
+      <div class="panel">
         <h2>基準点バイアス <small>Anchor の順序つきペアごとの b<sub>ij</sub></small><span class="right" id="refSaved"></span></h2>
-        <div class="note">基準点は、フィールドの外の測量した位置に置きます。順序つきペア (i, j) ごとに、測った TDoA と、その位置で期待される TDoA の差を
-          b<sub>ij</sub> として求め、すべての Tag の TDoA から引きます。ペアは <b id="minBias">20</b> 回の標本が集まってから使います。</div>
+        <div class="note">順序つきペア (i, j) ごとに、測った TDoA と、基準点の位置で期待される TDoA の差を b<sub>ij</sub> として求め、すべての Tag の TDoA から引きます。
+          ペアは <b id="minBias">20</b> 回の標本が集まってから使います。</div>
         <div class="stat" id="refStat"></div>
         <div class="row">
           <button class="btn" id="corrBtn"></button>
           <button class="btn ghost" id="saveBias">今すぐ保存</button>
-          <button class="btn danger" id="resetBias">バイアスを消す</button>
+          <button class="btn danger" id="resetBias">すべてのバイアスを消す</button>
         </div>
-        <div class="note">補正の ON/OFF は比べるためのものです（「静止点」タブで両方の場合を測ってください）。保存されません。Anchor や基準点を動かしたら、バイアスを消してください。</div>
+        <div class="note">補正の ON/OFF は比べるためのものです（「静止点」タブで両方の場合を測ってください）。保存されません。Anchor を動かしたら、バイアスを消してください。</div>
       </div>
       <div class="panel">
         <h2>バイアス表 <small>b<sub>ij</sub> [mm]</small></h2>
@@ -311,8 +349,51 @@ function showTab(t) {
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
+/* ---------- 自動校正 ---------- */
+function renderAutocal() {
+  const a = calib.autocal; if (!a) return;
+  const r = a.result;
+  $("acProgress").textContent = `観測 ${a.epochs} 回（${a.min_epochs} 回以上が目安）  /  Anchor 間の距離 ${a.twr_pairs} ペア  /  ` +
+    (Object.keys(a.nodes).length ? Object.entries(a.nodes).map(([k, v]) => `${k}: ${v}`).join("  ") : "Tag・基準点の観測がまだありません") +
+    (a.link_correction ? "" : "  /  ⚠ solver.link_correction が OFF のため、自動校正は使えません");
+  $("acMeter").style.width = Math.min(a.epochs / (a.min_epochs * 2), 1) * 100 + "%";
+  const offs = Object.entries(a.offsets || {});
+  $("acState").innerHTML = offs.length ? `<span class="pill warn">距離のオフセットを使用中</span>` : "";
+  $("acRun").disabled = !a.link_correction;
+  $("acApply").disabled = !(r && r.ok && !r.applied);
+  if (!r) { $("acVerdict").innerHTML = ""; $("acTable").innerHTML = ""; return; }
+  const cls = { ok: "ok", weak: "warn", poor: "err" }[r.verdict] || "";
+  const lab = { ok: "使えます", weak: "弱い", poor: "合っていない" }[r.verdict] || r.verdict;
+  $("acVerdict").innerHTML = `<div class="note" style="margin-top:12px"><span class="pill ${cls}">${esc(lab)}</span> ` +
+    `${esc(r.at)} · ${esc(r.stage)} · 観測 ${r.n_epochs} · ` +
+    (r.rms_tdoa_mm === null ? "" : `TDoA 残差 ${r.rms_tdoa_mm.toFixed(0)} mm · `) +
+    (r.consistency_mm === null ? "" : `TWR との食い違い ${r.consistency_mm.toFixed(0)} mm · `) +
+    (r.coverage === null ? "" : `Tag の動いた範囲 ${(r.coverage * 100).toFixed(0)}% · `) +
+    (r.use_rough ? "設定の座標に合わせた" : "約束の向き") + (r.applied ? ` · <b class="good">使用中</b>` : "") + `</div>` +
+    `<ul class="note" style="margin-left:18px">` + r.reasons.map((x) => `<li>${esc(x)}</li>`).join("") + `</ul>`;
+  $("acTable").innerHTML = r.ok && r.anchors.length ? `<table><tr><th>Anchor</th><th>設定 X</th><th>Y</th><th>結果 X</th><th>Y</th><th>移動 [mm]</th><th>不確かさ [cm]</th><th>距離のオフセット [mm]</th></tr>` +
+    r.anchors.map((x) => `<tr><td>${A(x.id)}</td><td>${num(x.config[0], 3)}</td><td>${num(x.config[1], 3)}</td>
+      <td>${x.solved ? num(x.solved[0], 3) : "-"}</td><td>${x.solved ? num(x.solved[1], 3) : "-"}</td>
+      <td class="${x.move_mm === null ? "dim" : x.move_mm < 50 ? "good" : x.move_mm < 150 ? "warnc" : "bad"}">${num(x.move_mm, 0)}</td>
+      <td>${num(x.sigma_cm, 1)}</td><td>${(x.offset_mm >= 0 ? "+" : "") + num(x.offset_mm, 0)}</td></tr>`).join("") + `</table>` : "";
+}
+$("acRun").addEventListener("click", () => {
+  const rough = document.querySelector('input[name="acFrame"]:checked').value === "rough";
+  $("acRun").disabled = true; $("acRun").textContent = "計算中…";
+  api("autocal_run", { use_rough: rough }).then((r) => { $("acRun").textContent = "計算する"; $("acRun").disabled = false; if (r) toast("計算しました: " + r.result.verdict); });
+});
+$("acApply").addEventListener("click", () => {
+  const r = calib.autocal.result; if (!r) return;
+  const force = r.verdict === "poor";
+  const msg = force ? "判定が poor（合っていない）です。それでも使い始めますか？\n\n" + r.reasons.join("\n") + "\n\n" : "";
+  if (!confirm(msg + "この結果の Anchor 座標と距離のオフセットを使い始めますか？\n\n測位の状態をやり直し、基準点バイアスを消します（学習し直しになります）。")) return;
+  api("autocal_apply", { force }).then((x) => x && toast("使い始めました。基準点バイアスを学習し直してください"));
+});
+$("acClear").addEventListener("click", () => { if (confirm("集めた観測を捨てますか？")) api("autocal_clear").then((r) => r && toast("観測を捨てました")); });
+
 /* ---------- ANCHORS ---------- */
 function renderAnchors() {
+  renderAutocal();
   const c = calib, ant = c.antenna, pos = c.positions;
   const need = c.limits.antenna;
   const ns = c.pairs.map((p) => p.n), nmin = ns.length ? Math.min(...ns) : 0;
@@ -378,13 +459,24 @@ $("revertPos").addEventListener("click", () => {
 });
 
 /* ---------- REFERENCE ---------- */
+const dirtyRef = {};      // 打ちかけの位置（適用するまで、サーバの値で上書きしない）
+const refVal = (x, f, i) => (dirtyRef[x.id + ":" + f] !== undefined ? dirtyRef[x.id + ":" + f] : x.pos[i]);
 function renderReference() {
-  const r = calib.reference, ready = r.bias.filter((b) => b.ready).length;
+  const r = calib.reference, refs = r.refs, ready = r.bias.filter((b) => b.ready).length;
   $("minBias").textContent = r.min_samples;
   $("refSaved").textContent = r.persistent ? (r.saved_at ? "保存: " + r.saved_at : "まだ保存していません") : "保存しません（再生中、またはログの保存先なし）";
+  $("refOverride").innerHTML = r.override ? `<span class="pill warn">校正ページで決めた基準点を使用中</span>` : `<span class="pill">server.yaml の基準点を使用中</span>`;
+  $("refRevert").style.display = r.override ? "" : "none";
+  const list = $("refList");
+  if (!busy(list)) list.innerHTML = `<table><tr><th>ID</th><th>X [m]</th><th>Y [m]</th><th>Z [m]</th><th>状態</th><th>学習済みのペア</th><th></th></tr>` +
+    refs.map((x) => `<tr data-id="${x.id}"><td>#${x.id}</td>` +
+      ["x", "y", "z"].map((f, i) => `<td><input class="num rp" data-f="${f}" type="number" step="0.001" value="${refVal(x, f, i)}"></td>`).join("") +
+      `<td>${x.online ? `<span class="pill ok">オンライン</span>` : `<span class="pill warn">オフライン</span>`}</td><td>${x.ready} / ${x.pairs}</td>
+       <td><button class="btn small refapply">位置を適用</button> <button class="btn small ghost refreset">バイアスを消す</button>
+           <button class="btn small danger refdel" ${refs.length < 2 ? "disabled" : ""}>削除</button></td></tr>`).join("") + `</table>`;
+  const idIn = $("addId"); if (!idIn.value && document.activeElement !== idIn) idIn.value = Math.min(255, Math.max(...refs.map((x) => x.id)) + 1);
   $("refStat").innerHTML = [
-    ["基準点ノード", `#${r.id} ` + (r.online ? `<span class="good">オンライン</span>` : `<span class="warnc">オフライン</span>`)],
-    ["位置 [m]", `${num(r.pos[0], 3)}, ${num(r.pos[1], 3)}, ${num(r.pos[2], 3)}`],
+    ["基準点ノード", `${refs.length} 台（オンライン ${refs.filter((x) => x.online).length} 台）`],
     ["補正", r.correction ? `<span class="good">ON</span>` : `<span class="warnc">OFF</span>`],
     ["使えるペア", `${ready} / ${r.bias.length}`],
     ["備考", r.note ? `<span class="warnc">${esc(r.note)}</span>` : "-"],
@@ -394,22 +486,61 @@ function renderReference() {
   $("saveBias").disabled = !r.persistent || !r.bias.length;
   $("resetBias").disabled = !r.bias.length;
   const mx = Math.max(0.1, ...r.bias.map((b) => Math.abs(b.m)));
-  $("biasTable").innerHTML = r.bias.length ? `<table><tr><th>ペア (i &rarr; j)</th><th>b<sub>ij</sub> [mm]</th><th></th><th>標本数</th><th>状態</th></tr>` +
+  const multi = refs.length > 1;
+  $("biasTable").innerHTML = r.bias.length ? `<table><tr><th>ペア (i &rarr; j)</th><th>${multi ? "合わせた " : ""}b<sub>ij</sub> [mm]</th><th></th>` +
+    (multi ? refs.map((x) => `<th>#${x.id} [mm]</th>`).join("") + `<th>食い違い [mm]</th>` : "") + `<th>標本数</th><th>状態</th></tr>` +
     r.bias.map((b) => {
       const w = Math.min(Math.abs(b.m) / mx, 1) * 50;
       return `<tr><td>${A(b.i)} &rarr; ${A(b.j)}</td><td>${smm(b.m)}</td>
-        <td><span class="bias"><i style="${b.m >= 0 ? "left:50%" : `left:${50 - w}%`};width:${w}%;background:${b.ready ? COL.orange : "#5D6878"}"></i></span></td>
-        <td>${b.n}</td><td>${b.ready ? `<span class="pill ok">使用中</span>` : `<span class="pill">学習中</span>`}</td></tr>`;
-    }).join("") + `</table><div class="note">グラフの目盛り: &plusmn;${(mx * 1000).toFixed(0)} mm。</div>` :
+        <td><span class="bias"><i style="${b.m >= 0 ? "left:50%" : `left:${50 - w}%`};width:${w}%;background:${b.ready ? COL.orange : "#5D6878"}"></i></span></td>` +
+        (multi ? refs.map((x) => { const e = b.by_ref[x.id]; return `<td class="${e && e.ready ? "" : "dim"}">${e ? smm(e.m) + ` <small class="dim">(${e.n})</small>` : "-"}</td>`; }).join("") +
+          `<td class="${b.spread === null ? "dim" : b.spread > 0.1 ? "bad" : b.spread > 0.03 ? "warnc" : "good"}">${b.spread === null ? "-" : mm(b.spread, 0)}</td>` : "") +
+        `<td>${b.n}</td><td>${b.ready ? `<span class="pill ok">使用中</span>` : `<span class="pill">学習中</span>`}</td></tr>`;
+    }).join("") + `</table><div class="note">グラフの目盛り: &plusmn;${(mx * 1000).toFixed(0)} mm。` +
+    (multi ? `食い違い = 使える基準点どうしの b<sub>ij</sub> の最大の差。大きいときは、その基準点の位置の測り間違い、または遮られている（NLOS）ことを疑ってください。` : "") + `</div>` :
     `<div class="empty">まだ学習していません。基準点ノード（node_type = ref）が報告する必要があります。</div>`;
 }
+$("refList").addEventListener("input", (e) => {
+  const tr = e.target.closest("tr[data-id]"); if (tr && e.target.classList.contains("rp")) dirtyRef[tr.dataset.id + ":" + e.target.dataset.f] = e.target.value;
+});
+function refsWith(fn) { return calib.reference.refs.map((x) => fn(x)).filter(Boolean); }
+$("refList").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-id]"); if (!tr) return;
+  const id = Number(tr.dataset.id);
+  if (e.target.classList.contains("refapply")) {
+    const pos = [...tr.querySelectorAll("input.rp")].map((i) => Number(i.value));
+    if (pos.some((v) => !isFinite(v))) return toast("位置を入れてください", true);
+    const cur = calib.reference.refs.find((x) => x.id === id);
+    if (cur && pos.every((v, k) => Math.abs(v - cur.pos[k]) < 0.0005)) return toast("位置は変わっていません");
+    if (!confirm(`基準点 #${id} の位置を変えますか？\n\nこの基準点の学習済みバイアスは消え、学習し直しになります。`)) return;
+    api("references", { values: refsWith((x) => ({ id: x.id, pos: x.id === id ? pos : x.pos })) }).then((j) => {
+      if (j) { ["x", "y", "z"].forEach((f) => delete dirtyRef[id + ":" + f]); document.activeElement.blur(); toast(`基準点 #${id} の位置を変えました`); }
+    });
+  } else if (e.target.classList.contains("refreset")) {
+    if (confirm(`基準点 #${id} のバイアスを消しますか？`)) api("reset_bias", { id }).then((j) => j && toast(`基準点 #${id} のバイアスを消しました`));
+  } else if (e.target.classList.contains("refdel")) {
+    if (!confirm(`基準点 #${id} を削除しますか？\n\nこの基準点の学習済みバイアスも消えます。`)) return;
+    api("references", { values: refsWith((x) => x.id === id ? null : { id: x.id, pos: x.pos }) }).then((j) => j && toast(`基準点 #${id} を削除しました`));
+  }
+});
+$("refAddForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const id = Number($("addId").value), pos = [$("addX").value, $("addY").value, $("addZ").value].map(Number);
+  if (calib.reference.refs.some((x) => x.id === id)) return toast(`ID ${id} はすでにあります（位置を変えるなら、上の表で）`, true);
+  api("references", { values: [...refsWith((x) => ({ id: x.id, pos: x.pos })), { id, pos }] }).then((j) => {
+    if (j) { toast(`基準点 #${id} を追加しました。この位置に置いた基準点ノード（node_id = ${id}）を動かしてください`); $("addId").value = ""; $("addX").value = ""; $("addY").value = ""; }
+  });
+});
+$("refRevert").addEventListener("click", () => {
+  if (confirm("設定ファイル（server.yaml）の基準点に戻しますか？\n\n位置が違う基準点の学習済みバイアスは消えます。")) api("revert_references").then((j) => j && toast("設定ファイルの基準点に戻しました"));
+});
 $("corrBtn").addEventListener("click", () => api("reference_correction", { on: !calib.reference.correction }));
 $("saveBias").addEventListener("click", () => api("save_bias").then((r) => r && toast(r.saved ? "バイアスを保存しました" : "保存できませんでした（保存先なし、または再生中）", !r.saved)));
-$("resetBias").addEventListener("click", () => { if (confirm("基準点バイアスを消しますか？\n\n基準点ノードが報告して、学習し直しになります。")) api("reset_bias").then((r) => r && toast("バイアスを消しました")); });
+$("resetBias").addEventListener("click", () => { if (confirm("すべての基準点のバイアスを消しますか？\n\n基準点ノードが報告して、学習し直しになります。")) api("reset_bias").then((r) => r && toast("バイアスを消しました")); });
 
 /* ---------- STATIC POINTS ---------- */
 function mapGeom(cv) {
-  const pts = [...calib.anchors.map((a) => a.pos), calib.reference.pos, ...calib.points.map((p) => [p.x, p.y])];
+  const pts = [...calib.anchors.map((a) => a.pos), ...calib.reference.refs.map((x) => x.pos), ...calib.points.map((p) => [p.x, p.y])];
   let x0 = Math.min(...pts.map((p) => p[0])), x1 = Math.max(...pts.map((p) => p[0]));
   let y0 = Math.min(...pts.map((p) => p[1])), y1 = Math.max(...pts.map((p) => p[1]));
   const m = Math.max(x1 - x0, y1 - y0, 1) * 0.12; x0 -= m; x1 += m; y0 -= m; y1 += m;
@@ -447,8 +578,8 @@ function drawMap() {
     g.fillStyle = COL.green; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill();
     g.fillStyle = "#F2F5F9"; g.fillText(A(a.id), x + 11, y - 9);
   }
-  { const [x, y] = P(calib.reference.pos[0], calib.reference.pos[1]); g.save(); g.translate(x, y); g.rotate(Math.PI / 4);
-    g.fillStyle = calib.reference.online ? "#E8E8FF" : "#2A3342"; g.fillRect(-6, -6, 12, 12); g.restore(); g.fillStyle = COL.muted; g.fillText("基準点", x + 11, y + 4); }
+  for (const rf of calib.reference.refs) { const [x, y] = P(rf.pos[0], rf.pos[1]); g.save(); g.translate(x, y); g.rotate(Math.PI / 4);
+    g.fillStyle = rf.online ? "#E8E8FF" : "#2A3342"; g.fillRect(-6, -6, 12, 12); g.restore(); g.fillStyle = COL.muted; g.fillText(calib.reference.refs.length > 1 ? "基準点 " + rf.id : "基準点", x + 11, y + 4); }
   // 保存した測定点と、結果の点（誤差の大きさに応じた色）
   const resBy = {}; calib.static.results.forEach((r) => { if (r.ok) resBy[r.label] = r; });
   for (const p of calib.points) {
@@ -577,7 +708,7 @@ function drawScatter() {
 const kv = (o, titles = {}) => Object.entries(o).map(([k, v]) => `<div title="${esc(titles[k] || "")}">${esc(k)}<b>${esc(v)}</b></div>`).join("");
 const COUNTER_JA = { reports: "受信した報告", records: "受信記録", bad: "壊れたパケット", tdoa: "TDoA の数", tdoa_ref: "うち基準点の TDoA", ok: "EKF 更新（成功）",
   reject: "EKF 更新（棄却）", init: "EKF 初期化中", nlos_flag: "NLOS の疑いの測定", dup_anchor_pkts: "重複した Anchor パケット",
-  uniq_anchor_pkts: "重複なしの Anchor パケット", link_uncorrected: "リンク補正待ちで使わなかった TDoA" };
+  uniq_anchor_pkts: "重複なしの Anchor パケット", ref_unknown: "設定にない基準点の TDoA（使わない）", link_uncorrected: "リンク補正待ちで使わなかった TDoA" };
 function renderDebug() {
   const d = debug; if (!d) return;
   $("dbgMode").textContent = d.mode;

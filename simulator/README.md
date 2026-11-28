@@ -21,10 +21,12 @@ python run_sim.py              # 1回実行 → out/ にログ・グラフ・sum
 python run_sim.py --compare    # Anchor 4台/6台 × 基準点補正あり/なし ＋ NLOSなし を比較
 python run_sim.py --replay out/raw.log   # 保存した生データログをサーバで再生
 python run_sim.py --calibrate out/raw.log   # ログからAnchor座標を校正 → out/server_calibrated.yaml
+python compare_anchor_layout.py   # Anchor の高さ（1.5〜3.0m）× 配置（四隅 / ＋中央 / ＋長辺中央2台）× 人あり・なし を比較（約1分）
 ```
 `out/raw.log` は「サーバが受信したUDPの生バイト列＋受信時刻」で、実機のサーバでも同じ形式でログを取れば `--replay` で再生できます。
 
 ## モデル化しているもの
+- フィールドのまわりに立つ・歩く人（`scenario.yaml` の `nlos.people`。円柱で高さ 1.75m・半径 0.25m。Anchor から Tag への見通しと、Anchor 同士の見通しを遮る。省略すると人なしで、これまでの結果と 1 バイトも変わらない。`test_people.py`）
 - 各ノードのクロック（初期オフセット、±10ppm程度の周波数ずれ、ランダムウォーク）、40bitタイムスタンプの一周
 - 遅延送信の量子化（512tick）、アンテナ遅延の校正残差（サーバは知らない）
 - マスター（Anchor 0）基準のTDMAスロット同期

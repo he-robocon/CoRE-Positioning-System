@@ -8,17 +8,24 @@ timing:
   slot_s: 0.004
 
 # Anchorの座標 [m]（測量値）。原点はフィールド左下（赤サイド側）、x=長辺方向、y=短辺方向
+# 高さ z は 2.5m（2026-11-28）。人の頭（1.75m、背の高い人で 2.0m）より上にして、Anchor の前に人が立っても見通しが遮られないようにする。
+# 比較は simulator/compare_anchor_layout.py。1.5m だと人がいるとき RMS 31cm、2.5m だと 8cm（シミュレーション）。z は推定されないので 1cm 単位で実測する
 anchors:
-  - {id: 0, pos: [-0.30, -0.30, 1.50]}
-  - {id: 1, pos: [12.30, -0.30, 1.50]}
-  - {id: 2, pos: [12.30,  8.30, 1.50]}
-  - {id: 3, pos: [-0.30,  8.30, 1.50]}
-  - {id: 4, pos: [ 6.00, -0.30, 1.50]}   # 長辺の中央（6台構成のとき）
-  - {id: 5, pos: [ 6.00,  8.30, 1.50]}
+  - {id: 0, pos: [-0.30, -0.30, 2.50]}
+  - {id: 1, pos: [12.30, -0.30, 2.50]}
+  - {id: 2, pos: [12.30,  8.30, 2.50]}
+  - {id: 3, pos: [-0.30,  8.30, 2.50]}
+  - {id: 4, pos: [ 6.00, -0.30, 2.50]}   # 長辺の中央（6台構成のとき）
+  - {id: 5, pos: [ 6.00,  8.30, 2.50]}
 
 reference:
   id: 100
   pos: [-0.30, 4.00, 1.00]
+# 基準点を複数置くときは references に並べる（node_id と位置。あれば reference より優先）。
+# 校正ページ（/calibration の「基準点」タブ）からも位置の変更・追加・削除ができる
+# references:
+#   - {id: 100, pos: [-0.30, 4.00, 1.00]}
+#   - {id: 101, pos: [12.30, 4.00, 1.00]}
 
 # Tagごとの設定（antenna_z は巻尺で測った値）
 tags:
@@ -33,6 +40,15 @@ tags:
   - {id: 9,  robot: "BLUE 4", antenna_z: 0.40}
   - {id: 10, robot: "BLUE 5", antenna_z: 0.90}
 
+# 配信（審判・観客向け。docs/API.md）。WebSocket（/ws）と HTTP（/api/robots）は常に使える。UDP は宛先を書くか --pub-udp で指定する
+distribution:
+  hz: 20.0                   # 配信の周期 [Hz]（solver.output_hz と同じ。位置の出力が 20Hz なので、20Hz で配る）
+  # udp: ["239.255.47.101:47101"]   # UDP の宛先（ブロードキャスト・マルチキャストも可）。--pub-udp があればそちらを使う
+  stale_s: 1.0               # 最後の更新からこれ以上たったら quality = lost
+  degraded_sigma_m: 0.30     # 位置の不確かさがこれ以上なら degraded
+  degraded_rate_hz: 3.0      # 更新レートがこれ未満なら degraded
+  min_anchors: 3             # 受信できる Anchor がこれ未満なら degraded
+
 solver:
   reference_correction: true
   link_correction: true      # Anchor 間リンクの偏りの補正: TDoA から（Anchor 間の DS-TWR 距離 − 設計上の距離）を引く。
@@ -45,10 +61,14 @@ solver:
   alpha_ema: 0.3             # クロック比の平滑化係数
   meas_sigma_m: 0.08         # TDoA 1本あたりの雑音（距離換算）
   nlos_db_threshold: 6.0     # fp_pwr と rx_pwr の差がこれ以上ならNLOSの疑い
+  map_nlos_sigma_scale: 0.0  # 0 = 使わない。>0 にすると、フィールドの構造物（field.yaml）で遮られると予想した測定の雑音を meas_sigma_m のこの倍数にする。
+                             # 2026-11-28 の評価: シミュレーションでは普通の動きで RMS 9.7 → 7.0cm（8 倍）だが、nlos_sigma_scale を 4 → 8 にするだけで
+                             # 6.5cm になり、地図を使う利点は出なかった。実機の机の上のログ（2026-11-27）では 4 → 8 でも 444 → 439mm とほぼ同じ。
+                             # 実フィールドのログで確かめてから決める（構造物の高さに未確認の値がある）
   nlos_sigma_scale: 4.0      # NLOSの疑いがある測定の雑音を何倍にするか
   gate_chi2: 9.0             # NIS（1自由度）のゲート。これを超えたら棄却
   accel_sigma: 6.0            # EKFのプロセス雑音（加速度 [m/s^2]）。速いロボット（5 m/s^2）に追従するよう 4 → 6（2026-11-24、simulator/test_motion.py）
-  output_hz: 5.0
+  output_hz: 20.0            # 位置の出力の周期 [Hz]。測定（20Hz）と同じ。以前は 5Hz（2026-11-28 に 20Hz へ。滑らかさのため。simulator/test_motion.py などは 5Hz の評価なので output_hz を指定して比べる）
   reinit_after_rejects: 25
   output_lag_s: 0.3          # 出力をこの時間だけ遅らせ、あとの測定も使ってなめらかにする（固定ラグの RTS スムーザ。0 で無効）。
                              # 2026-11-27: 実機ログで静止時の 0.2 秒ごとの動き 2.9 → 1.1cm、シミュレーションで RMS 10.6 → 7.1cm。
@@ -59,4 +79,5 @@ calibration:
   min_samples: 50            # ペアごとに必要なDS-TWRの回数
   prior_pos_sigma_m: 0.15    # 測量値の不確かさ（巻尺・目測レベル）
   prior_delay_sigma_m: 0.05  # Anchorのアンテナ遅延の校正残差
+  anchor_margin_m: 0.30      # 自動校正（約束の向き）で、Anchor をフィールドの四隅から外側へ置いた距離 [m]（simulator/uwbsim/selfcal.py）
   move_alert_m: 0.05         # 運用中にペア距離がこれ以上変わったら「Anchorが動いた」と警告（未実装）

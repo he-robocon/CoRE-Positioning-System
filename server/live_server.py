@@ -56,7 +56,12 @@ sys.path.insert(0, os.path.join(HERE, "..", "simulator"))
 sys.path.insert(0, HERE)
 from uwbsim import protocol as P  # noqa: E402
 from uwbsim.server import Server  # noqa: E402
+from uwbsim import observation as OBS  # noqa: E402
+from uwbsim import selfcal as SC  # noqa: E402
+from uwbsim import field as FIELD  # noqa: E402
+from uwbsim.heading import HeadingEstimator  # noqa: E402
 import calibration as C  # noqa: E402
+import publish as PUB  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 SUPERFRAME_HZ = 20.0
@@ -74,8 +79,10 @@ def team_of(name: str) -> str:
 class Live:
     def __init__(self, cfg: dict, log_dir: str | None, mode: str, bias_file: str | None = None,
                  bias_readonly: bool = False, calib_file: str | None = None, calib_readonly: bool = False):
+        self.pub = None                      # 配信（publish.Publisher）。main() が作る。なければ /ws・/api/robots は 503
         self.cfg = copy.deepcopy(cfg)        # 校正で Anchor 座標を変えるので、呼び出し元の設定は触らない
         self.cfg_anchors0 = copy.deepcopy(self.cfg["anchors"])      # 設定ファイルの座標（上書きを戻すときに使う）
+        self.cfg_refs0 = self._cfg_refs()                           # 設定ファイルの基準点（同上）
         self.mode = mode
         self.lock = threading.Lock()
         self.events = collections.deque(maxlen=200)      # (時刻の文字列, 内容)。デバッグ画面に出す
@@ -88,23 +95,42 @@ class Live:
                 if a["id"] in self.store.anchors:
                     a["pos"] = list(self.store.anchors[a["id"]])
             self.note(f"校正した Anchor 座標を使います: {calib_file}（Anchor {sorted(set(self.store.anchors) & known)}）")
+        self.cfg_offsets0 = copy.deepcopy(self.cfg.get("range_offsets"))     # 設定ファイルの距離オフセット（戻すときに使う）
+        if self.store.offsets:
+            self.cfg["range_offsets"] = {int(k): float(v) for k, v in self.store.offsets.items()}
+            self.note(f"自己校正で求めた距離のオフセットを使います: {calib_file}")
+        if self.store.references:
+            self._set_cfg_refs(self.store.references)
+            self.note(f"校正ページで決めた基準点を使います: {calib_file}（基準点 {[r['id'] for r in self.store.references]}）")
         if self.store.note:
             self.note(self.store.note)
         self.static = C.StaticCheck()
         self.points_file = None
         self.srv = Server(self.cfg)
+        self.collector = SC.EpochCollector()          # 自己校正の観測。Server を作り直しても持ち続ける（Anchor の座標に依存しない値のため）
+        self.srv.collector = self.collector
+        self.autocal_result = None
         self.t0 = time.monotonic()
         self.bytes = 0
         self.packets = 0
         self.hist = collections.deque(maxlen=20)        # (t, 集計) 直近の履歴（レート計算用）
         self.trails = collections.defaultdict(lambda: collections.deque(maxlen=15))   # 約3秒分
         self.out_count = collections.Counter()           # Tag ごとの出力数（累計）
+        # 向き（進行方向）と速度: 出力の位置から求める（uwbsim/heading.py）。Tag ごとの推定器と、最新の値
+        self.heading_est: dict[int, HeadingEstimator] = {}
+        self.heading_now: dict[int, dict] = {}
         self.log = None
         self.log_name = ""
         self.markers = []                                # [(server_t, label)]
         # 図の大きさ [m]。設定の field で始め、画面（POST /api/field）から変えられる。表示だけで、測位には使わない。
         # 変えた値はサーバを起動し直すと設定の値に戻る
         self.field = [float(v) for v in cfg.get("field", [12.0, 8.0])]
+        # フィールドの形（ゾーン・構造物。simulator/config/field.yaml）。ダッシュボードの図に使う（測位には使わない）
+        try:
+            self.field_map = FIELD.to_api(FIELD.load())
+        except Exception as e:     # 読めなくても測位は動かす（図が簡素になるだけ）
+            print(f"フィールドの形を読めません（図は簡素になります）: {e}", file=sys.stderr, flush=True)
+            self.field_map = None
         self.marker_file = None
         if log_dir:
             os.makedirs(log_dir, exist_ok=True)
@@ -139,6 +165,16 @@ class Live:
     def now(self) -> float:
         return time.monotonic() - self.t0
 
+    # ---- 基準点の設定（複数）----
+    def _cfg_refs(self) -> list:
+        """設定の基準点の一覧 [{id, pos}]（references がなければ reference 1 つ）"""
+        return [dict(id=int(r["id"]), pos=[float(v) for v in r["pos"]])
+                for r in (self.cfg.get("references") or [self.cfg["reference"]])]
+
+    def _set_cfg_refs(self, refs: list):
+        self.cfg["references"] = [dict(id=int(r["id"]), pos=[float(v) for v in r["pos"]]) for r in refs]
+        self.cfg["reference"] = dict(self.cfg["references"][0])        # 互換: 最初の基準点
+
     def feed(self, data: bytes, server_t: float | None = None):
         t = self.now() if server_t is None else server_t
         with self.lock:
@@ -146,6 +182,11 @@ class Live:
             self.srv.feed(t, data)
             for k, v in self.srv.outputs.items():
                 self.out_count[k] += len(v) - before.get(k, 0)
+                for o in v[before.get(k, 0):]:       # 新しい出力ごとに、向き・速度を更新
+                    est = self.heading_est.get(k)
+                    if est is None:
+                        est = self.heading_est[k] = HeadingEstimator()
+                    self.heading_now[k] = est.update(o[0], o[1], o[2])
             self.packets += 1
             self.bytes += len(data)
             if self.log:
@@ -186,20 +227,57 @@ class Live:
         self.events.append((time.strftime("%H:%M:%S"), text))
         print(text, flush=True)
 
+    def _rates(self, now):
+        """(今の集計, 約2秒前の集計, レートを出す関数 rate(今, 前))。lock を持っているときに呼ぶ"""
+        tot = self._totals()
+        ref_t, ref = self.hist[0]
+        for t, h in self.hist:
+            if now - t >= 2.0:
+                ref_t, ref = t, h
+        dt = max(now - ref_t, 1e-3)
+
+        def rate(cur, old):
+            return (cur - old) / dt if now - ref_t > 0.2 else 0.0
+        return tot, ref, rate
+
+    def robots_state(self) -> dict:
+        """配信（server/publish.py）の元になる、全ロボットの最小の状態。snapshot() と違い、軌跡などの
+        画面用の副作用がなく、軽い。位置は最後の出力（output_lag_s だけ遅れている）"""
+        with self.lock:
+            now = self.now()
+            tot, ref, rate = self._rates(now)
+            s = self.srv
+            fresh = sum(1 for a in self.cfg["anchors"]
+                        if (st := s.anchor_status.get(a["id"])) and now - st["last_t"] < 1.0)
+            rn = [s.nodes.get((P.NODE_REF, r["id"])) for r in self._cfg_refs()]
+            robots = []
+            for tc in self.cfg["tags"]:
+                tid = tc["id"]
+                ns = s.nodes.get((P.NODE_TAG, tid))
+                last = tot["tag_last"].get(tid)
+                row = dict(id=tid, robot=tc.get("robot", ""), team=team_of(tc.get("robot", "")), x=None, y=None,
+                           sigma=None, age=None, status="NO DATA",
+                           rate=round(rate(tot["tags"].get(tid, 0), ref["tags"].get(tid, 0)), 1))
+                if last is not None:
+                    row.update(x=round(last[1], 3), y=round(last[2], 3), age=round(now - last[3], 2))
+                    row["status"] = "TRACKING" if row["age"] < 1.0 else "STALE"
+                    if tid in self.heading_now:
+                        row["motion"] = dict(self.heading_now[tid])
+                    ekf = ns.ekf if ns else None
+                    if ekf is not None and ekf.P is not None:
+                        row["sigma"] = round(math.sqrt(max(ekf.P[0, 0] + ekf.P[1, 1], 0.0)), 3)
+                elif ns is not None:
+                    row["status"] = "ACQUIRING"
+                robots.append(row)
+            return dict(mode=self.mode, field=list(self.field), robots=robots,
+                        system=dict(anchors_fresh=fresh, anchors_total=len(self.cfg["anchors"]),
+                                    reference_online=any(n is not None and now - n.last_server_t < 1.0 for n in rn),
+                                    output_lag_s=float(self.srv.s.get("output_lag_s", 0.0))))
+
     def snapshot(self) -> dict:
         with self.lock:
             now = self.now()
-            tot = self._totals()
-            # 約2秒前の集計と比べてレートを出す
-            ref_t, ref = self.hist[0]
-            for t, h in self.hist:
-                if now - t >= 2.0:
-                    ref_t, ref = t, h
-            dt = max(now - ref_t, 1e-3)
-
-            def rate(cur, old):
-                return (cur - old) / dt if now - ref_t > 0.2 else 0.0
-
+            tot, ref, rate = self._rates(now)
             s = self.srv
             # Anchor
             moves = s.twr.move_check(self.move_thr)
@@ -212,8 +290,8 @@ class Live:
                     id=aid, pos=a["pos"][:2],
                     rate=round(rate(tot["anchors"].get(aid, 0), ref["anchors"].get(aid, 0)), 1),
                     age=round(now - st["last_t"], 2) if st else None,
-                    master=bool(st and st.get("flags", 0) & P.AnchorPacket.FLAG_MASTER and now - st["last_t"] < 1),
-                    sync_lost=bool(st and st.get("flags", 0) & P.AnchorPacket.FLAG_SYNC_LOST),
+                    master=bool(st and st.get("flags", 0) & OBS.FLAG_MASTER and now - st["last_t"] < 1),
+                    sync_lost=bool(st and st.get("flags", 0) & OBS.FLAG_SYNC_LOST),
                     cfg_ok=bool(st is None or st.get("cfg_ver") == self.cfg["cfg_ver"]),
                     n_rx=st.get("n_rx") if st else None,
                     moved=len(moved) >= 2,      # 2ペア以上で変化 → その Anchor が動いた
@@ -246,6 +324,8 @@ class Live:
                     rate=round(rate(tot["tags"].get(tid, 0), ref["tags"].get(tid, 0)), 1),
                     age=None if age is None else round(age, 2), status=status,
                     trail=list(self.trails[tid]) if status == "TRACKING" else [],
+                    heading=(self.heading_now.get(tid) or {}).get("heading_deg") if status == "TRACKING" else None,
+                    speed=(self.heading_now.get(tid) or {}).get("speed_mps") if status == "TRACKING" else None,
                 ))
             # 受信ノード（Tag・基準点の RPi）
             nodes = []
@@ -260,16 +340,22 @@ class Live:
                     nlos=round(100.0 * ns.nlos_records / ns.records, 1) if ns.records else 0.0,
                     age=round(now - ns.last_server_t, 2),
                 ))
-            ref_cfg = self.cfg["reference"]
-            ref_ns = s.nodes.get((P.NODE_REF, ref_cfg["id"]))
+            refs = []
+            for rc in self._cfg_refs():
+                rn = s.nodes.get((P.NODE_REF, rc["id"]))
+                refs.append(dict(id=rc["id"], pos=rc["pos"], online=bool(rn and now - rn.last_server_t < 1.0)))
+            ref_cfg = refs[0]
             pairs = [dict(i=k[0], j=k[1], baseline=round(v["baseline"], 4), current=round(v["current"], 4),
                           delta=round(v["delta"], 4), moved=v["moved"]) for k, v in sorted(moves.items())]
             return dict(
+                api_version=1,
                 mode=self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
                 field=list(self.field),                                      # 図の大きさ [m]
+                field_map=self.field_map,                                    # ゾーン・構造物（図用）
                 anchors=anchors, tags=tags, nodes=nodes, pairs=pairs,
                 reference=dict(id=ref_cfg["id"], pos=ref_cfg["pos"][:2],
-                               online=bool(ref_ns and now - ref_ns.last_server_t < 1.0),
+                               online=any(x["online"] for x in refs),      # 基準点が複数なら、どれかがオンライン
+                               refs=[dict(id=x["id"], pos=x["pos"][:2], online=x["online"]) for x in refs],
                                correction=bool(s.ref_corr),
                                bias_pairs=sum(1 for b in s.bias.values() if b[1] >= self.srv.s["bias_min_samples"]),
                                bias=[dict(i=k[0], j=k[1], m=round(b[0], 4), n=b[1]) for k, b in sorted(s.bias.items())],
@@ -337,15 +423,21 @@ class Live:
         self.bias_saved_at = state["saved_at"]
         return True
 
-    def reset_bias(self):
+    def reset_bias(self, ref_id: int | None = None):
+        """基準点バイアスを消す。ref_id を指定すれば、その基準点の分だけ"""
         with self.lock:
-            self.srv.reset_bias()
+            if ref_id is not None and int(ref_id) not in self.srv.refs:
+                raise ValueError(f"基準点 {ref_id} は設定にありません")
+            self.srv.reset_bias(ref_id)
             self._bias_saved_n = None
             self.bias_saved_at = None
             self.bias_note = None
-        if self.bias_file and os.path.exists(self.bias_file):
-            os.remove(self.bias_file)
-        self.note("基準点バイアスを消しました")
+            empty = not self.srv.bias
+        if self.bias_file and not self.bias_readonly and os.path.exists(self.bias_file):
+            os.remove(self.bias_file)              # 残りがあれば、次の保存（5 秒以内）で書き直される
+        self.note("基準点バイアスを消しました" if ref_id is None else f"基準点 {int(ref_id)} のバイアスを消しました")
+        if not empty:
+            self.save_bias(force=True)
 
     # ---- 校正ページ -----------------------------------------------------------
     def _twr_inputs(self):
@@ -365,15 +457,24 @@ class Live:
             s = self.srv
             samples, anc = self._twr_inputs()
             cur = dict(self.store.antenna_current)
-            ref_cfg = self.cfg["reference"]
-            ref_ns = s.nodes.get((P.NODE_REF, ref_cfg["id"]))
             min_bias = s.s["bias_min_samples"]
-            reference = dict(id=ref_cfg["id"], pos=list(ref_cfg["pos"]),
-                             online=bool(ref_ns and now - ref_ns.last_server_t < 1.0), correction=bool(s.ref_corr),
-                             min_samples=min_bias, saved_at=self.bias_saved_at, note=self.bias_note,
-                             persistent=bool(self.bias_file and not self.bias_readonly),
-                             bias=[dict(i=k[0], j=k[1], m=b[0], n=b[1], ready=b[1] >= min_bias)
-                                   for k, b in sorted(s.bias.items())])
+            refs = []
+            for rc in self._cfg_refs():
+                rn = s.nodes.get((P.NODE_REF, rc["id"]))
+                tab = s.bias_by_ref.get(rc["id"], {})
+                refs.append(dict(id=rc["id"], pos=rc["pos"], online=bool(rn and now - rn.last_server_t < 1.0),
+                                 pairs=len(tab), ready=sum(1 for b in tab.values() if b[1] >= min_bias),
+                                 reports=rn.reports if rn else 0))
+            bias = []
+            for k, b in sorted(s.bias.items()):
+                by = {rid: dict(m=t[k][0], n=t[k][1], ready=t[k][1] >= min_bias) for rid, t in s.bias_by_ref.items() if k in t}
+                good = [v["m"] for v in by.values() if v["ready"]]
+                bias.append(dict(i=k[0], j=k[1], m=b[0], n=b[1], ready=b[1] >= min_bias, by_ref=by,
+                                 spread=(max(good) - min(good)) if len(good) >= 2 else None))
+            reference = dict(id=refs[0]["id"], pos=refs[0]["pos"], online=any(x["online"] for x in refs), refs=refs,
+                             correction=bool(s.ref_corr), min_samples=min_bias, saved_at=self.bias_saved_at,
+                             note=self.bias_note, persistent=bool(self.bias_file and not self.bias_readonly),
+                             override=self.store.references is not None, bias=bias)
             static = self.static.status(now)
             points = list(self.store.points)
             tags = [dict(id=t["id"], robot=t.get("robot", ""), z=t.get("antenna_z", 0.0)) for t in self.cfg["tags"]]
@@ -381,13 +482,20 @@ class Live:
             override = dict(active=self.store.anchors is not None, saved_at=self.store.saved_at,
                             persistent=bool(self.store.path and not self.store.readonly))
             lag = float(s.s.get("output_lag_s", 0.0))
+            autocal = dict(epochs=len(self.collector.epochs), min_epochs=self.AUTOCAL_MIN_EPOCHS,
+                           nodes={f"{'ref' if k[0] == P.NODE_REF else 'tag'}{k[1]}": sum(1 for e in self.collector.epochs if e["node"] == k)
+                                  for k in sorted({e["node"] for e in self.collector.epochs})},
+                           twr_pairs=len(s.twr.pair_distances(min_samples=self._calib_limits()[1])),
+                           link_correction=bool(s.link_corr), result=self.autocal_result,
+                           offsets={str(k): v for k, v in sorted((self.cfg.get("range_offsets") or {}).items())})
         n_ant, n_pos, ps, ds = self._calib_limits()
         rows = C.pair_stats(samples, anc)
         return dict(mode=self.mode, t=round(now, 2), field=list(self.field), anchors=anchors, tags=tags,
                     limits=dict(antenna=n_ant, positions=n_pos), pairs=rows,
                     antenna=C.solve_antenna(rows, anc, cur, n_ant),
                     positions=C.solve_positions(rows, anc, n_pos, ps, ds),
-                    override=override, reference=reference, static=static, points=points, output_lag_s=lag)
+                    override=override, reference=reference, static=static, points=points, output_lag_s=lag,
+                    autocal=autocal)
 
     def debug_state(self) -> dict:
         """デバッグ画面用の内部状態"""
@@ -418,7 +526,7 @@ class Live:
                 D = float(np.linalg.norm(s.anc[i] - s.anc[j])) if i in s.anc and j in s.anc else None
                 links.append(dict(i=i, j=j, median=med, n=n, design=D, excess=None if D is None else med - D))
             conf = dict(cfg_ver=self.cfg["cfg_ver"], anchors=copy.deepcopy(self.cfg["anchors"]),
-                        reference=copy.deepcopy(self.cfg["reference"]), solver=copy.deepcopy(self.cfg["solver"]),
+                        reference=copy.deepcopy(self.cfg["reference"]), references=self._cfg_refs(), solver=copy.deepcopy(self.cfg["solver"]),
                         calibration=copy.deepcopy(self.cfg.get("calibration", {})), tags=copy.deepcopy(self.cfg["tags"]))
             return dict(mode=self.mode, t=round(now, 1), clock=time.strftime("%H:%M:%S"), counters=dict(s.counters),
                         nodes=nodes, anchors=anchors, tags=tags, links=links, config=conf,
@@ -431,10 +539,13 @@ class Live:
         """Anchor 座標を変えたあとの作り直し（lock を持っているときに呼ぶ）。
         測位の状態・DS-TWR・基準点バイアスは捨てる（古い座標で学習した値は使えない）"""
         self.srv = Server(self.cfg)
+        self.srv.collector = self.collector
         self.hist.clear()
         self.hist.append((self.now(), self._totals()))       # snapshot() が空の履歴を見ないように
         self.trails.clear()
         self.out_count.clear()
+        self.heading_est.clear()
+        self.heading_now.clear()
         self.static.cancel()
         self.bias_loaded = None
         self.bias_saved_at = None
@@ -477,11 +588,117 @@ class Live:
         """校正した Anchor 座標をやめて、設定ファイルの座標に戻す"""
         with self.lock:
             self.cfg["anchors"] = copy.deepcopy(self.cfg_anchors0)
+            if self.cfg_offsets0 is None:
+                self.cfg.pop("range_offsets", None)
+            else:
+                self.cfg["range_offsets"] = copy.deepcopy(self.cfg_offsets0)
             self._rebuild_solver()
             self.store.anchors = None
+            self.store.offsets = None
             self.store.save()
         self._after_rebuild()
-        self.note("Anchor 座標を設定ファイルの値に戻しました（測位の状態と基準点バイアスは作り直し）")
+        self.note("Anchor 座標（と自己校正の距離オフセット）を設定ファイルの値に戻しました（測位の状態と基準点バイアスは作り直し）")
+
+    # ---- 自動校正（測量なし。simulator/uwbsim/selfcal.py）----
+    AUTOCAL_MIN_EPOCHS = 150
+
+    def autocal_run(self, use_rough: bool = True) -> dict:
+        """集めた観測（Tag・基準点を動かして貯めた TDoA）と Anchor 間の DS-TWR から、Anchor の座標と距離のオフセットを計算して、
+        結果を提案として持つ（使い始めるのは autocal_apply）。数秒かかることがあるので、lock を持たずに計算する。
+        use_rough: 設定の座標に向き・反転・原点を合わせる（なければ、約束の向き: A0 が原点・A1 が +x・四隅の外側 anchor_margin_m）"""
+        with self.lock:
+            epochs = self.collector.snapshot()
+            n_pos = self._calib_limits()[1]
+            twr = {k: v[0] for k, v in self.srv.twr.pair_distances(min_samples=n_pos).items()}
+            anchors = [dict(id=a["id"], pos=list(a["pos"])) for a in self.cfg["anchors"]]
+            margin = float(self.cfg.get("calibration", {}).get("anchor_margin_m", 0.3))
+            sol = self.cfg["solver"]
+        z = {a["id"]: float(a["pos"][2]) for a in anchors}
+        rough = {a["id"]: a["pos"] for a in anchors} if use_rough else None
+        res = SC.calibrate(twr, epochs, z, rough=rough, margin_m=margin, sigma_tdoa=float(sol.get("meas_sigma_m", 0.08)))
+        out = dict(ok=bool(res["ok"]), reason=res.get("reason", ""), stage=res.get("stage", ""), use_rough=bool(use_rough),
+                   at=time.strftime("%H:%M:%S"), n_epochs=len(epochs), n_twr_pairs=len(twr), anchors=[])
+        q = res.get("quality") or dict(verdict="poor", reasons=[res.get("reason") or "計算できませんでした"])
+        out.update(verdict=q["verdict"], reasons=q["reasons"], coverage=q.get("coverage"),
+                   rms_tdoa_mm=None if q.get("rms_tdoa") is None else q["rms_tdoa"] * 1000,
+                   consistency_mm=None if res.get("consistency_m") is None else res["consistency_m"] * 1000,
+                   applied=False)
+        if res["ok"]:
+            sig = q.get("sigma") or {}
+            for a in anchors:
+                p = res["pos"].get(a["id"])
+                out["anchors"].append(dict(
+                    id=a["id"], config=a["pos"], solved=None if p is None else [round(p[0], 4), round(p[1], 4), a["pos"][2]],
+                    move_mm=None if p is None else float(np.hypot(p[0] - a["pos"][0], p[1] - a["pos"][1])) * 1000,
+                    sigma_cm=None if a["id"] not in sig else float(sig[a["id"]]) * 100,
+                    offset_mm=res["offsets"].get(a["id"], 0.0) * 1000))
+        with self.lock:
+            self.autocal_result = out
+        self.note(f"自動校正を計算しました: {out['stage']}、判定 {out['verdict']}、エポック {len(epochs)} 個、Anchor 間距離 {len(twr)} ペア")
+        return out
+
+    def autocal_apply(self, force: bool = False) -> dict:
+        """autocal_run の結果の座標・距離オフセットを使い始める（設定ファイルは書き換えず calibration.json に保存して次の起動でも使う）。
+        判定が poor のときは force でないと使わない。測位の状態と基準点バイアスは作り直し（学習し直し）"""
+        with self.lock:
+            r = self.autocal_result
+        if r is None or not r["ok"]:
+            raise ValueError("先に「計算する」を実行してください")
+        if r.get("applied"):
+            raise ValueError("この結果はすでに使っています")
+        if r["verdict"] == "poor" and not force:
+            raise ValueError("判定が poor です（" + " / ".join(r["reasons"]) + "）。それでも使うときは force を指定してください")
+        new = C.clean_positions({a["id"]: a["solved"] for a in r["anchors"] if a["solved"]}, {a["id"] for a in self.cfg["anchors"]})
+        offs = {a["id"]: round(a["offset_mm"] / 1000, 5) for a in r["anchors"] if a["solved"]}
+        with self.lock:
+            for a in self.cfg["anchors"]:
+                if a["id"] in new:
+                    a["pos"] = list(new[a["id"]])
+            self.cfg["range_offsets"] = dict(offs)
+            self._rebuild_solver()
+            self.store.anchors = {a["id"]: list(a["pos"]) for a in self.cfg["anchors"]}
+            self.store.offsets = dict(offs)
+            self.store.save()
+            self.autocal_result = dict(r, applied=True)
+        self._after_rebuild()
+        self.note("自動校正の結果を使い始めました（測位の状態と基準点バイアスは作り直し）: " +
+                  ", ".join(f"A{i} ({p[0]:.3f}, {p[1]:.3f})" for i, p in sorted(new.items())) +
+                  "。距離のオフセット [mm]: " + ", ".join(f"A{i} {v * 1000:+.0f}" for i, v in sorted(offs.items())))
+        return dict(positions={str(i): p for i, p in new.items()}, offsets={str(i): v for i, v in offs.items()})
+
+    def autocal_clear(self):
+        """集めた観測を捨てて、数え直す（Anchor を置き直したあとなど）"""
+        with self.lock:
+            self.collector.clear()
+            self.autocal_result = None
+        self.note("自動校正用の観測を捨てました")
+
+    def calib_set_references(self, values) -> list:
+        """基準点の一覧（[{id, pos}]）を入れ替える。位置が変わった（または新しい）基準点の学習済みバイアスは捨て、
+        同じものは残す。測位は作り直さない。設定ファイルは書き換えず、calibration.json に保存して次の起動でも使う"""
+        new = C.clean_references(values)
+        with self.lock:
+            self._set_cfg_refs(new)
+            self.srv.set_references(new)
+            self.static.cancel()
+            self.store.references = self._cfg_refs()
+            self.store.save()
+            self._bias_saved_n = None
+            empty = not self.srv.bias
+        if empty and self.bias_file and not self.bias_readonly and os.path.exists(self.bias_file):
+            os.remove(self.bias_file)
+        self.note("基準点を変更しました: " + ", ".join(f"{r['id']} ({r['pos'][0]:.3f}, {r['pos'][1]:.3f}, {r['pos'][2]:.3f})" for r in new))
+        return new
+
+    def calib_revert_references(self):
+        """校正ページで決めた基準点をやめて、設定ファイルの基準点に戻す"""
+        with self.lock:
+            self._set_cfg_refs(self.cfg_refs0)
+            self.srv.set_references(self.cfg_refs0)
+            self.store.references = None
+            self.store.save()
+            self._bias_saved_n = None
+        self.note("基準点を設定ファイルの値に戻しました")
 
     def set_antenna_current(self, values: dict):
         """今のアンテナ遅延の設定値（Tab5 のコンソールで入れた値）を覚える"""
@@ -577,11 +794,14 @@ def replay_loop(live: Live, path: str, speed: float, loop: bool, start: float = 
             return
         with live.lock:      # 最初から再生し直すときは、状態をリセットする
             live.srv = Server(live.cfg)
+            live.srv.collector = live.collector
             if live.bias_loaded is not None:
                 live.srv.load_bias(live.bias_loaded)
             live.hist.clear()
             live.trails.clear()
             live.out_count.clear()
+            live.heading_est.clear()
+            live.heading_now.clear()
 
 
 def calib_action(live: Live, name: str, body: dict) -> dict:
@@ -595,6 +815,13 @@ def calib_action(live: Live, name: str, body: dict) -> dict:
     if name == "revert_positions":
         live.calib_revert_positions()
         return {}
+    if name == "autocal_run":
+        return dict(result=live.autocal_run(bool(body.get("use_rough", True))))
+    if name == "autocal_apply":
+        return live.autocal_apply(bool(body.get("force", False)))
+    if name == "autocal_clear":
+        live.autocal_clear()
+        return {}
     if name == "antenna_current":
         live.set_antenna_current(body.get("values"))
         return {}
@@ -602,7 +829,12 @@ def calib_action(live: Live, name: str, body: dict) -> dict:
         live.set_ref_correction(bool(body.get("on")))
         return {}
     if name == "reset_bias":
-        live.reset_bias()
+        live.reset_bias(body.get("id"))
+        return {}
+    if name == "references":
+        return dict(references=live.calib_set_references(body.get("values")))
+    if name == "revert_references":
+        live.calib_revert_references()
         return {}
     if name == "save_bias":
         return dict(saved=live.save_bias(force=True))
@@ -665,6 +897,14 @@ def make_handler(live: Live):
                         return self._send(200, f.read(), "font/ttf")
             if self.path == "/api/state":
                 return self._send(200, json.dumps(live.snapshot()).encode(), "application/json")
+            if self.path == "/api/robots":       # 配信フレーム（docs/API.md）。配信の周期を待たず、今の値を返す
+                if live.pub is None:
+                    return self._send(503, b'{"ok":false,"error":"distribution is off"}', "application/json")
+                return self._send(200, live.pub.data or b"{}", "application/json")
+            if self.path == "/ws":               # WebSocket: 配信フレームを新しく出るたびに送る
+                if live.pub is None:
+                    return self._send(503, b"distribution is off", "text/plain")
+                return PUB.serve_ws(self, live.pub)
             if self.path == "/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -727,6 +967,12 @@ def main():
     ap.add_argument("--speed", type=float, default=1.0)
     ap.add_argument("--loop", action="store_true")
     ap.add_argument("--start", type=float, default=0.0, help="再生: ログの先頭から何秒目から再生するか")
+    ap.add_argument("--pub-udp", action="append", default=None, metavar="HOST:PORT",
+                    help="全ロボットの位置を UDP（JSON）で配信する宛先。何度でも指定できる。ブロードキャスト（例 192.168.0.255:47101）・"
+                         "マルチキャスト（例 239.255.47.101:47101）も可。設定の distribution.udp にも書ける。"
+                         "WebSocket（/ws）と HTTP（/api/robots）は、この指定がなくても使える")
+    ap.add_argument("--pub-hz", type=float, default=None, help="配信の周期 [Hz]（既定: 設定の distribution.hz、なければ 5）")
+    ap.add_argument("--no-pub", action="store_true", help="配信をしない（/ws・/api/robots も 503 になる）")
     ap.add_argument("--bias-file", default=None,
                     help="基準点補正の値の保存先（既定: <log-dir>/bias.json、空文字で保存しない。再生のときは使わない）")
     ap.add_argument("--calib-file", default=None,
@@ -767,7 +1013,16 @@ def main():
             time.sleep(0.2)
 
     threading.Thread(target=sampler, daemon=True).start()
-    httpd = ThreadingHTTPServer((args.http_host, args.http_port), make_handler(live))
+    if not args.no_pub:
+        dist = dict(cfg.get("distribution") or {})
+        if args.pub_hz:
+            dist["hz"] = args.pub_hz
+        targets = [PUB.parse_target(s) for s in (args.pub_udp if args.pub_udp is not None else dist.get("udp") or [])]
+        live.pub = PUB.Publisher(live.robots_state, dist, targets)
+        live.pub.start()
+        print(f"配信: {dist.get('hz', PUB.DEFAULTS['hz']):g} Hz  WebSocket ws://localhost:{args.http_port}/ws  "
+              f"HTTP /api/robots  UDP {[f'{h}:{p}' for h, p in targets] or 'なし'}", flush=True)
+    httpd =ThreadingHTTPServer((args.http_host, args.http_port), make_handler(live))
     httpd.daemon_threads = True
     print(f"ダッシュボード: http://localhost:{args.http_port}/   校正ページ: http://localhost:{args.http_port}/calibration", flush=True)
     try:

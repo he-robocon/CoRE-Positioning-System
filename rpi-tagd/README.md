@@ -85,6 +85,23 @@ journalctl -u uwb-tagd -f
 journalctl -u uwb-tagd -p warning   # 警告とエラーだけ
 systemctl status uwb-tagd           # Status: に最新の統計が出る
 ```
+`enable` で、RPi を起動すると UWB（`uwb-tagd`）も自動で動くようになります。
+
+RPi に make・gcc がないとき（`make install` が使えないとき）は、PC で作った実行ファイルを送って
+`install-rpi.sh` で入れます。設定を検査してから入れ（誤りがあれば何も変えずに止まる）、古い設定は
+`/etc/uwb-tagd.conf.bak-日時` に残します:
+```bash
+# PC で（ARM64 向けにビルドして、必要なものを RPi に送る）
+make clean && CFLAGS="-O2 -g -static" make CC=aarch64-linux-gnu-gcc uwb-tagd uwb-probe
+ssh <ユーザー>@<RPi> mkdir -p uwb-install
+scp uwb-tagd uwb-probe uwb-tagd.service install-rpi.sh <設定ファイル> <ユーザー>@<RPi>:uwb-install/
+make clean && make                                               # PC 向けに戻す
+# RPi で
+cd ~/uwb-install && sudo ./install-rpi.sh -c <設定ファイル>      # 入れて、有効にして、いま起動する
+sudo ./install-rpi.sh -n                                          # 有効にするだけ（次の再起動から）
+sudo ./install-rpi.sh -u                                          # 自動起動をやめて取り除く（設定は残す）
+```
+
 - `Type=notify`: 無線の初期化まで終わってから「起動完了」になる（sd_notify を自前で実装。libsystemd は不要）
 - ウォッチドッグ（`WatchdogSec=5s`）: メインループが 5秒止まると、systemd が止めて再起動する。2026-11-24 に
   `systemd-run --user`（疑似無線）で、プロセスを止める（SIGSTOP）と `Result=watchdog` で止められることを確認

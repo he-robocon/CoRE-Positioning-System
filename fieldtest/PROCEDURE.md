@@ -26,7 +26,7 @@ python3 test_fieldtest.py            # すべて ok になること
 ---
 
 ## A. 持ち物
-- Anchor（Tab5 ＋ Stamp UWB）×4、スタンド（アンテナ高さ 1.5 m）、電源
+- Anchor（Tab5 ＋ Stamp UWB）×4、スタンド（アンテナ高さ 2.5 m。人の頭より上。実測して server.yaml の z に入れる）、電源
 - RPi ＋ Stamp UWB ×1、三脚（アンテナ高さを一定にする）、モバイルバッテリー
 - 測位サーバの PC（6GHz Wi-Fi の AP と同じネットワーク）
 - レーザー距離計・巻尺・マスキングテープ（測定点の印）

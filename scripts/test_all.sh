@@ -20,18 +20,45 @@ ok "EKF init"
 echo "== simulator motion (moving tags, about 25 s)"; python3 simulator/test_motion.py >/tmp/t_motion.log 2>&1 || { tail -40 /tmp/t_motion.log; exit 1; }
 ok "motion"
 
+echo "== layers: golden regression, observation (L1) and measurement (L2)"; python3 simulator/test_layers.py >/tmp/t_layers.log 2>&1 || { tail -40 /tmp/t_layers.log; exit 1; }
+ok "layers"
+
+echo "== simulator self-calibration (anchors without a tape measure)"; python3 simulator/test_selfcal.py >/tmp/t_selfcal.log 2>&1 || { tail -40 /tmp/t_selfcal.log; exit 1; }
+ok "self-calibration"
+
 echo "== simulator anchor link bias"; python3 simulator/test_link_bias.py >/tmp/t_link.log 2>&1 || { tail -40 /tmp/t_link.log; exit 1; }
 ok "link bias"
 
 echo "== simulator smoothing"; python3 simulator/test_smoothing.py >/tmp/t_smooth.log 2>&1 || { tail -40 /tmp/t_smooth.log; exit 1; }
 ok "smoothing"
 
+echo "== field map (rulebook fig 3-1) and heading estimate"; python3 simulator/test_field.py >/tmp/t_field.log 2>&1 && python3 simulator/test_heading.py >/tmp/t_heading.log 2>&1 || { tail -40 /tmp/t_field.log /tmp/t_heading.log; exit 1; }
+ok "field map / heading"
+
+echo "== people occlusion model (anchor height vs people standing near anchors)"; python3 simulator/test_people.py >/tmp/t_people.log 2>&1 || { tail -40 /tmp/t_people.log; exit 1; }
+ok "people occlusion"
+
 echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.log 2>&1 || { tail -40 /tmp/t_srv.log; exit 1; }
 python3 server/test_bias.py simulator/out/raw.log >/tmp/t_bias.log 2>&1 || { tail -40 /tmp/t_bias.log; exit 1; }
 ok server
 
+echo "== server launcher (start-server.sh)"; bash server/test_start.sh simulator/out/raw.log >/tmp/t_start.log 2>&1 || { tail -40 /tmp/t_start.log; exit 1; }
+ok "server launcher"
+
+echo "== desktop app (desktop_app.py; opens a real window if a display is available)"; bash server/test_desktop.sh simulator/out/raw.log >/tmp/t_desktop.log 2>&1 || { tail -40 /tmp/t_desktop.log; exit 1; }
+ok "desktop app"
+
 echo "== calibration page (admin screen)"; python3 server/test_calib.py >/tmp/t_calib.log 2>&1 || { tail -40 /tmp/t_calib.log; exit 1; }
 ok "calibration page"
+
+echo "== multiple reference nodes"; python3 server/test_refs.py simulator/out/raw.log >/tmp/t_refs.log 2>&1 || { tail -40 /tmp/t_refs.log; exit 1; }
+ok "multiple references"
+
+echo "== self-calibration in the server (calibration page)"; python3 server/test_autocal.py >/tmp/t_autocal.log 2>&1 || { tail -40 /tmp/t_autocal.log; exit 1; }
+ok "server self-calibration"
+
+echo "== distribution API (UDP / WebSocket / HTTP)"; python3 server/test_publish.py simulator/out/raw.log >/tmp/t_pub.log 2>&1 || { tail -40 /tmp/t_pub.log; exit 1; }
+ok "distribution API"
 
 echo "== fieldtest"; python3 fieldtest/test_fieldtest.py >/tmp/t_ft.log 2>&1 || { tail -40 /tmp/t_ft.log; exit 1; }
 ok fieldtest

@@ -25,9 +25,15 @@ SCENARIO = os.path.join(F.ROOT, "simulator", "config", "scenario.yaml")
 
 
 def build(points, cfg, num_anchors=4, dwell_ref=40.0, dwell=20.0, move_s=5.0, seed=7,
-          ant_err_m=0.08, survey_m=0.005, mark_delay=1.5):
+          ant_err_m=0.08, survey_m=0.005, mark_delay=1.5, structures=False):
+    """structures: フィールドの構造物（simulator/config/field.yaml）で見通しが遮られる世界にするか。既定は遮りなし。
+    これは「評価の手順（校正・基準点補正・静止点の評価）が、真値を取り戻せるか」を確かめるためのシミュレーションなので、
+    構造物による系統的なずれ（2026-11-28 に図どおりの構造物にしたら、構造物のそばの点で 10〜24cm のずれが出た）を混ぜない。
+    構造物の影響は simulator/test_motion.py・test_field.py で見る"""
     sc = F.load_yaml(SCENARIO)
     sc = copy.deepcopy(sc)
+    if not structures:
+        sc["nlos"]["obstacles"] = []
     sc["seed"] = seed
     sc["num_anchors"] = num_anchors
     sc["noise"]["ant_delay_err_sigma_m"] = ant_err_m

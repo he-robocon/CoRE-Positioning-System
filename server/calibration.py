@@ -151,6 +151,32 @@ def clean_antenna(values) -> dict:
     return out
 
 
+def clean_references(values, max_refs=8) -> list[dict]:
+    """基準点の一覧 [{id, pos: [x, y, z]}] を検査して整える（id は 1〜255 で重複なし、1〜max_refs 個）"""
+    if not isinstance(values, list) or not values:
+        raise ValueError("基準点は {id, pos: [x, y, z]} の配列にしてください（1 つ以上）")
+    if len(values) > max_refs:
+        raise ValueError(f"基準点は {max_refs} 個までです")
+    out, seen = [], set()
+    for v in values:
+        if not isinstance(v, dict):
+            raise ValueError("基準点は {id, pos: [x, y, z]} の形にしてください")
+        rid = int(_finite(v.get("id")))
+        if not 1 <= rid <= 255:
+            raise ValueError("基準点の id は 1〜255 にしてください（報告の node_id は 1 バイト）")
+        if rid in seen:
+            raise ValueError(f"基準点の id {rid} が重複しています")
+        seen.add(rid)
+        pos = v.get("pos")
+        if not isinstance(pos, (list, tuple)) or len(pos) != 3:
+            raise ValueError("基準点の位置は [x, y, z] の形にしてください")
+        p = [round(_finite(c), 4) for c in pos]
+        if any(abs(c) > 1000 for c in p):
+            raise ValueError("基準点の位置が範囲外です")
+        out.append(dict(id=rid, pos=p))
+    return out
+
+
 def clean_label(label, default="P") -> str:
     s = "".join(c for c in str(label).strip().upper()[:16] if c.isprintable() and not c.isspace())
     return s or default
@@ -280,6 +306,8 @@ class CalibStore:
 
       antenna_current  Anchor ごとの今のアンテナ遅延の設定値（Tab5 のコンソールで入れた値。サーバは知る手段がない）
       anchors          校正で決めた Anchor 座標（設定ファイルの値の上書き）。null なら設定ファイルのまま
+      offsets          自己校正で求めた Anchor ごとの距離のオフセット [m]（null なら使わない）
+      references       校正ページで決めた基準点の一覧（同上）
       points           静止点の測定点
     path が空か readonly なら、メモリの上だけで保存しない（再生のとき）"""
 
@@ -288,7 +316,9 @@ class CalibStore:
         self.readonly = readonly
         self.antenna_current: dict[int, int] = {}
         self.anchors: dict[int, list] | None = None
+        self.offsets: dict[int, float] | None = None      # 自己校正で求めた Anchor ごとの距離のオフセット [m]（null なら使わない）
         self.points: list[dict] = []
+        self.references: list[dict] | None = None      # 校正ページで決めた基準点（設定ファイルの値の上書き）
         self.saved_at: str | None = None
         self.note: str | None = None          # 読み込めなかった理由
 
@@ -302,6 +332,9 @@ class CalibStore:
             self.points = clean_points(d.get("points") or [])
             a = d.get("anchors")
             self.anchors = None if not a else {int(k): [float(c) for c in v] for k, v in a.items()}
+            o = d.get("offsets")
+            self.offsets = None if not o else {int(k): _finite(v) for k, v in o.items()}
+            self.references = clean_references(d["references"]) if d.get("references") else None
             self.saved_at = d.get("saved_at")
         except (OSError, ValueError, TypeError, AttributeError) as e:
             self.note = f"{self.path} を読めません: {e}"
@@ -314,7 +347,8 @@ class CalibStore:
         d = dict(version=1, saved_at=self.saved_at,
                  antenna_current={str(k): v for k, v in sorted(self.antenna_current.items())},
                  anchors=None if self.anchors is None else {str(k): v for k, v in sorted(self.anchors.items())},
-                 points=self.points)
+                 offsets=None if self.offsets is None else {str(k): v for k, v in sorted(self.offsets.items())},
+                 references=self.references, points=self.points)
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:

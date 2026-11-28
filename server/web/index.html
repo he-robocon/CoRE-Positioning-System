@@ -202,15 +202,23 @@ function drawField() {
   // grid
   for (let x = step; x < FW - 1e-9; x += step) line([[x, 0], [x, FH]], "#1E2946", 1);
   for (let y = step; y < FH - 1e-9; y += step) line([[0, y], [FW, y]], "#1E2946", 1);
-  if (coreField) {
-  // zones (red left, blue right; point symmetric)
-  const z1 = [[0, 8], [2.5, 8], [2.5, 6.8], [1.25, 6.8], [1.25, 4.4], [0, 4.4], [0, 8]];
-  const z2 = [[0, 2.4], [1.6, 2.4], [1.6, 0], [0, 0], [0, 2.4]];
-  line(z1, C.redL, 2, .7); line(z2, C.redL, 2, .7);
-  line(z1.map(([x, y]) => [12 - x, 8 - y]), css("--blue"), 2, .8); line(z2.map(([x, y]) => [12 - x, 8 - y]), css("--blue"), 2, .8);
-  // structures
-  line([[5.16, 3.2], [6.93, 4.86]], C.amber, .45 * s, .18); line([[5.16, 3.2], [6.93, 4.86]], C.amber, 3, 1, 10);
-  line([[1.8, .2], [1.8, 1.2]], C.field, 4, .7); line([[10.2, 6.8], [10.2, 7.8]], C.field, 4, .7);
+  if (coreField && state && state.field_map) {
+    // zones and structures from simulator/config/field.yaml (CoRE rulebook V27.2.3, fig 3-1; blue is point symmetric to red)
+    const poly = (pts) => [...pts, pts[0]];
+    const tcol = (t) => t === "red" ? C.redL : t === "blue" ? css("--blue") : C.amber;
+    for (const z of state.field_map.zones) {
+      const start = z.name === "start zone";
+      line(poly(z.poly), tcol(z.team), start ? 2 : 1.2, start ? .75 : .35);
+    }
+    for (const st of state.field_map.structures) {
+      const pp = st.poly.map(([x, y]) => P(x, y));
+      g.save(); g.beginPath(); pp.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+      g.globalAlpha = st.blocks ? .22 : .08; g.fillStyle = tcol(st.team); g.fill();
+      g.globalAlpha = st.blocks ? (st.confirmed ? 1 : .6) : .3; g.strokeStyle = tcol(st.team); g.lineWidth = st.blocks ? 2 : 1;
+      if (st.blocks && !st.confirmed) g.setLineDash([5, 4]);      // height not in the drawing (to be confirmed)
+      if (st.team === "neutral") { g.shadowColor = C.amber; g.shadowBlur = 10; }
+      g.stroke(); g.restore();
+    }
   }
   // border
   line([[0, 0], [FW, 0], [FW, FH], [0, FH], [0, 0]], C.field, 2.5, 1, 24);
@@ -235,12 +243,13 @@ function drawField() {
     g.fillText(label, right ? px + 14 - tw : mid ? px - tw / 2 : px - 14, top ? py - 26 : py + 36);
   }
   // reference
-  const r = state.reference; {
+  const refs = state.reference.refs || [state.reference];      // 基準点は複数のことがある
+  for (const r of refs) {
     const [px, py] = P(r.pos[0], r.pos[1]);
     g.save(); g.translate(px, py); g.rotate(Math.PI / 4);
     g.fillStyle = r.online ? "#E8E8FF" : "#2A3342"; if (r.online) { g.shadowColor = "#B8C4FF"; g.shadowBlur = 18; }
     g.fillRect(-8, -8, 16, 16); g.restore();
-    g.fillStyle = r.online ? "#E8E8FF" : C.muted; g.fillText("REF", px + 14, py + 5);
+    g.fillStyle = r.online ? "#E8E8FF" : C.muted; g.fillText(refs.length > 1 ? "REF " + r.id : "REF", px + 14, py + 5);
   }
   // tags
   for (const t of state.tags) {
@@ -255,6 +264,11 @@ function drawField() {
     g.shadowBlur = 0; g.lineWidth = 3; g.strokeStyle = "#0B0F17"; g.stroke();
     g.fillStyle = "#0B0F17"; g.font = "700 12px Montserrat"; const lb = "T" + t.id; g.fillText(lb, px - g.measureText(lb).width / 2, py + 4);
     g.restore();
+    if (t.heading !== null && t.heading !== undefined && t.status === "TRACKING") {   // travel direction (not the body heading)
+      const a = -t.heading * Math.PI / 180;       // canvas y points down
+      g.save(); g.translate(px, py); g.rotate(a); g.fillStyle = col; g.strokeStyle = "#0B0F17"; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(26, 0); g.lineTo(17, -7); g.lineTo(17, 7); g.closePath(); g.stroke(); g.fill(); g.restore();
+    }
   }
 }
 

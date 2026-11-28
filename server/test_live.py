@@ -39,7 +39,9 @@ check(sum(a["rate"] > 18 for a in st["anchors"]) == 6, f"Anchor 6台とも約20H
 check(sum(a["master"] for a in st["anchors"]) == 1 and st["anchors"][0]["master"], "マスターは A0 だけ")
 trk = [t for t in st["tags"] if t["status"] == "TRACKING"]
 check(len(trk) == 10, f"Tag 10台を追跡中（{len(trk)}）")
-check(all(4 <= t["rate"] <= 6 for t in trk), f"Tag の出力は約5Hz: {[t['rate'] for t in trk]}")
+hz = float(cfg["solver"]["output_hz"])
+check(all(0.8 * hz <= t["rate"] <= 1.2 * hz for t in trk), f"Tag の出力は設定（{hz:g}Hz）どおり: {[t['rate'] for t in trk]}")
+check(all(t["speed"] is not None for t in trk) and any(t["heading"] is not None for t in trk), "動いている Tag には速さ・向き（進行方向）が出る")
 check(all(t["team"] in ("red", "blue") for t in st["tags"]), "チームの色分け（RED / BLUE）")
 check(st["reference"]["online"] and st["reference"]["bias_pairs"] > 0, "基準点がオンラインで、補正値ができている")
 check(len(st["nodes"]) == 11 and all(n["report_hz"] > 15 for n in st["nodes"]), "受信ノード 11台が約20Hzで報告")

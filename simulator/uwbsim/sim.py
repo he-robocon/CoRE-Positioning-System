@@ -7,12 +7,14 @@
 - マスター基準のTDMAスロット同期（粗い同期）
 - 3D距離による伝搬、受信タイムスタンプ雑音
 - 他ロボット・構造物によるNLOS（正のバイアス、第1到来波電力の低下、取りこぼし増加）
+- フィールドのまわりに立つ・歩く人（scenario の nlos.people。Anchor からの見通しと Anchor 同士の見通しを遮る）
 - UWBの取りこぼし、UDPの欠落と遅延
 """
 from __future__ import annotations
 
 import numpy as np
 
+from . import field as field_map
 from . import protocol as P
 
 
@@ -97,6 +99,72 @@ def seg_intersect(a, b, c, d):
     return None
 
 
+def perimeter_point(u, w, h, off):
+    """フィールドを off だけ外へ広げた長方形のまわりを反時計回りに u [m] 進んだ点。左下の角が u = 0。"""
+    u = u % (2 * (w + h + 4 * off))
+    x0, y0, x1, y1 = -off, -off, w + off, h + off
+    if u < x1 - x0:
+        return np.array([x0 + u, y0])
+    u -= x1 - x0
+    if u < y1 - y0:
+        return np.array([x1, y0 + u])
+    u -= y1 - y0
+    if u < x1 - x0:
+        return np.array([x1 - u, y1])
+    u -= x1 - x0
+    return np.array([x0, y1 - u])
+
+
+def make_people(scenario, anchor_pos, dt=0.05):
+    """フィールドのまわりの人（審判・操作する人・観客）のリスト。scenario["nlos"]["people"] がなければ空。
+    人は円柱（height_m, radius_m）。static は立ちっぱなしの位置 [[x, y], ...]。
+    walkers は、フィールドのまわり（ring_m 以内の外側）を歩く人の数で、speed_range の速さで歩き、
+    pause_s 秒ほど立ち止まっては次へ向かう。次の行き先は、near_anchor_prob の確率で Anchor のそば（角で立ち話をする人）、
+    そうでなければまわりのどこか。フィールドの中には入らない（人は決まった線の上を歩くので、ここでは経路を横切らせない）。
+    乱数は本体と別の列を使う（人を足しても、人がいないときの結果は 1 バイトも変わらない）。"""
+    cfg = scenario["nlos"].get("people")
+    if not cfg:
+        return []
+    h, r = float(cfg.get("height_m", 1.75)), float(cfg.get("radius_m", 0.25))
+    out = [dict(kind="static", pos=np.array(p, float), height=h, radius=r) for p in cfg.get("static") or []]
+    nwalk = int(cfg.get("walkers", 0))
+    if nwalk <= 0:
+        return out
+    w, hh = scenario["field"]
+    rng = np.random.default_rng([int(scenario["seed"]), 7919])
+    ring = float(cfg.get("ring_m", 1.0))
+    sp = cfg.get("speed_range", [0.3, 1.0])
+    pause = float(cfg.get("pause_s", 4.0))
+    p_near = float(cfg.get("near_anchor_prob", 0.3))
+    n = int((scenario["duration_s"] + 1.0) / dt) + 2
+    for _ in range(nwalk):
+        off = rng.uniform(0.4, max(0.4, ring))
+        per = 2 * (w + hh + 4 * off)
+        grid = np.array([perimeter_point(u, w, hh, off) for u in np.linspace(0, per, 2000, endpoint=False)])
+        u = rng.uniform(0, per)
+        target, v, hold = u, rng.uniform(*sp), 0
+        pos = np.zeros((n, 2))
+        for k in range(n):
+            if hold > 0:
+                hold -= 1
+            else:
+                delta = (target - u + per / 2) % per - per / 2
+                step = v * dt
+                if abs(delta) <= step:
+                    u, hold = target, int(pause * rng.uniform(0.5, 1.5) / dt)
+                    if anchor_pos and rng.random() < p_near:
+                        a = np.array(anchor_pos[rng.integers(len(anchor_pos))][:2], float)
+                        target = (np.argmin(np.linalg.norm(grid - a, axis=1)) * per / 2000 + rng.normal(0, 0.3)) % per
+                    else:
+                        target = rng.uniform(0, per)
+                    v = rng.uniform(*sp)
+                else:
+                    u += step * np.sign(delta)
+            pos[k] = perimeter_point(u, w, hh, off)
+        out.append(dict(kind="walker", dt=dt, traj=pos, height=h, radius=r))
+    return out
+
+
 # ---------------------------------------------------------------------------
 class Simulator:
     def __init__(self, scenario: dict, server_cfg: dict):
@@ -142,7 +210,12 @@ class Simulator:
         rp = np.array(ref["pos"]) + rng.normal(0, nz["ref_survey_sigma_m"], 3) * [1, 1, 0.5]
         self.rx_nodes.append(dict(type=P.NODE_REF, id=ref["id"], dt=None, traj=rp[:2], z=rp[2],
                                   clock=mk_clock(), rx_err=rng.normal(0, nz["tag_ant_delay_err_sigma_m"]) * m2s))
-        self.obstacles = [(np.array(o["p0"]), np.array(o["p1"]), o["height"]) for o in scenario["nlos"]["obstacles"]]
+        # 電波を遮る構造物: scenario の nlos.obstacles があればそれ、なければ field.yaml（ルールブック図3-1）の構造物の辺
+        obs = scenario["nlos"].get("obstacles")
+        if obs is None:
+            obs = field_map.obstacles(field_map.load())
+        self.obstacles = [(np.array(o["p0"], float), np.array(o["p1"], float), o["height"]) for o in obs]
+        self.people = make_people(scenario, [a["pos"] for a in self.anchors])
 
     # ---- 幾何 ------------------------------------------------------------
     def node_pos(self, node, t):
@@ -169,10 +242,36 @@ class Simulator:
                 z_ray = p_rx[2] + s * (p_anc[2] - p_rx[2])
                 if z_ray < q["z"] + nl["robot_body_extra_h_m"]:
                     return True
+        if self.people and self.blocked_by_people(p_rx, p_anc, t):
+            return True
         for c, d, h in self.obstacles:
             s = seg_intersect(a2, b2, c, d)
             if s is not None and p_rx[2] + s * (p_anc[2] - p_rx[2]) < h:
                 return True
+        return False
+
+    def person_pos(self, person, t):
+        """人の位置（x, y）[m]"""
+        if person["kind"] == "static":
+            return person["pos"]
+        k = t / person["dt"]
+        i = int(np.clip(k, 0, len(person["traj"]) - 2))
+        f = k - i
+        return person["traj"][i] * (1 - f) + person["traj"][i + 1] * f
+
+    def blocked_by_people(self, p_a, p_b, t):
+        """2 点（3D）の見通しが、人（円柱）に遮られているか。Tag と Anchor の間にも、Anchor 同士にも使う。"""
+        a2, b2 = p_a[:2], p_b[:2]
+        ab = b2 - a2
+        L2 = ab @ ab
+        if L2 < 1e-12:
+            return False
+        for pe in self.people:
+            pq = self.person_pos(pe, t)
+            s = np.clip((pq - a2) @ ab / L2, 0, 1)
+            if np.linalg.norm(a2 + s * ab - pq) < pe["radius"] and 0.02 < s < 0.98:
+                if p_a[2] + s * (p_b[2] - p_a[2]) < pe["height"]:
+                    return True
         return False
 
     def link_excess(self, id_a, id_b, t) -> float:
@@ -196,7 +295,8 @@ class Simulator:
         last_master = [None] * na                       # (master_rx_local_s, sf_index)
         reports = []                                    # (server_time, bytes)
         udp_seq = {id(n): 0 for n in self.rx_nodes}
-        stats = dict(uwb_tx=0, uwb_rx=0, nlos=0, lost=0, udp_lost=0)
+        stats = dict(uwb_tx=0, uwb_rx=0, nlos=0, lost=0, udp_lost=0, anchor_link_nlos=0)
+        anchor_link_people = bool((nl.get("people") or {}).get("anchor_links", True))
         master_base = self.anchors[0]["clock"].to_local(0.01)
 
         for k in range(self.n_sf):
@@ -234,8 +334,13 @@ class Simulator:
                 for i, B in enumerate(self.anchors):
                     if i == j or rng.random() < nz["link_loss"]:
                         continue
-                    t_arr = t_emit + (np.linalg.norm(B["pos"] - A["pos"])
-                                      + self.link_excess(A["id"], B["id"], t_emit)) / P.C
+                    blk = bool(self.people) and anchor_link_people and self.blocked_by_people(A["pos"], B["pos"], t_emit)
+                    if blk:
+                        stats["anchor_link_nlos"] += 1
+                        if rng.random() < nl["extra_loss"]:
+                            continue
+                    t_arr = t_emit + (np.linalg.norm(B["pos"] - A["pos"]) + self.link_excess(A["id"], B["id"], t_emit)
+                                      + (rng.exponential(nl["bias_mean_m"]) if blk else 0.0)) / P.C
                     loc = B["clock"].to_local(t_arr) + B["rx_err"] + rng.normal(0, toa_s)
                     last_rx[i][j] = (k & 0xFF, to_ticks(loc) & P.TS_MASK, loc)
                     if j == 0:

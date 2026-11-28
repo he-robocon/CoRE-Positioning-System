@@ -47,6 +47,7 @@ sc["duration_s"] = DURATION_S
 sc["seed"] = 4
 sc["motion"].update(speed_range=[0.5, 2.0], accel_max=3.0, pause_s=3.0)
 cfg["anchors"] = cfg["anchors"][:4]
+cfg["solver"]["output_hz"] = 5.0       # このテストの基準は 0.2 秒ごとの出力。20Hz との比べ方は一番下
 _sim, log, truth, _ = R.run_scenario(sc, cfg)
 
 
@@ -87,6 +88,19 @@ check(r1["jit"] < 0.6 * r0["jit"], f"なめらかさ（0.2 秒ごとの動きの
 check(r1["still"] < 0.6 * r0["still"], f"止まっている間の 0.2 秒ごとの動き {r0['still']*100:.1f} → {r1['still']*100:.1f}cm（60% 未満）")
 check(r1["avail"] >= 0.99, f"出力率 {r1['avail']*100:.1f}%")
 check(LAG <= r1["delay"] <= LAG + 0.1, f"届くまでの時間の中央値 {r1['delay']:.3f} 秒（ラグなし {r0['delay']:.3f} 秒）")
+
+# 出力を 20Hz にしても、位置の精度が落ちず（同じ測定から求めるので、細かく出すだけ）、出力数が約 4 倍になる
+print("[出力 5Hz と 20Hz（2026-11-28 に server.yaml を 20Hz にした）]")
+c20 = copy.deepcopy(cfg)
+c20["solver"]["output_hz"] = 20.0
+srv5, srv20 = R.replay(cfg, log), R.replay(c20, log)
+_p, ov5, _e = R.evaluate(srv5, truth, DURATION_S, skip_s=3.0)
+_p, ov20, _e = R.evaluate(srv20, truth, DURATION_S, skip_s=3.0)
+n5, n20 = sum(len(v) for v in srv5.outputs.values()), sum(len(v) for v in srv20.outputs.values())
+check(ov20["rms"] <= ov5["rms"] * 1.05, f"RMS {ov5['rms']*100:.1f} → {ov20['rms']*100:.1f}cm（5% 以上悪くならない）")
+check(ov20["p95"] <= ov5["p95"] * 1.05, f"95% {ov5['p95']*100:.1f} → {ov20['p95']*100:.1f}cm（5% 以上悪くならない）")
+check(ov20["avail"] >= 0.99, f"出力率 {ov20['avail']*100:.1f}%")
+check(3.8 < n20 / n5 < 4.2, f"出力の数 {n5} → {n20}（約 4 倍）")
 
 print("\nALL OK" if not bad else f"\n{bad} FAILED")
 sys.exit(1 if bad else 0)

@@ -1,11 +1,14 @@
-"""測位サーバ：Tag・基準点からのUDP報告（バイト列）だけを入力に位置を推定する。
+"""測位サーバ：Tag・基準点からの観測だけを入力に位置を推定する。層の分け方は docs/UPPER_LAYER.md。
 
-実機のサーバでもそのまま使える構成にしてある（入力は UDP の生バイト列と受信時刻のみ）。
+実機のサーバでもそのまま使える構成にしてある（入力は UDP の生バイト列と受信時刻のみ。feed）。
 
-処理の流れ
-  報告をデコード → Anchorパケットを解析・重複を確認 → ノードごとに
-  クロック比 α を推定 → 隣接ペアで TDoA（TDoA3方式）→
-  基準点ならペアごとのバイアスを推定 / Tagなら補正して EKF に入れる → 5Hzで出力
+層とこのファイルの役割
+  L1 観測   observation.py   UDP の報告（バイト列）→ RxEvent。Server.feed が使う。無線を取り替えるときはここのアダプタだけ書く
+                             （観測を直接渡すなら Server.feed_events）
+  L2 測定   measure.py       RxEvent → Measurement（クロック比 α・TDoA3・Anchor 間リンクの補正・距離のオフセット）
+  L3 校正   このファイル      基準点ならペアごとのバイアス b_ij を推定、Tag なら補正（自己校正の観測集めは selfcal.py）
+  L4 推定   TagEKF           補正した TDoA を EKF に入れて、5Hz で出力
+Server は、この 4 つをつなぐだけ（監視用の数え上げと、保存・読み込みもここ）。
 """
 from __future__ import annotations
 
@@ -14,25 +17,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import observation as O
 from . import protocol as P
 from .calib import AnchorTWR
-
-K_M_PER_TICK = P.C * P.TICK_S      # 1tick あたりの距離 ≒ 4.69mm
-
-
-# ---------------------------------------------------------------------------
-class Unwrapper:
-    """40bit のタイムスタンプを、連続したローカル時刻 [tick, int] に展開する。"""
-
-    def __init__(self):
-        self.last = None
-
-    def __call__(self, ts: int) -> int:
-        if self.last is None:
-            self.last = ts
-        else:
-            self.last += P.ts_diff(ts, self.last & P.TS_MASK)
-        return self.last
+from .measure import K_M_PER_TICK, MeasurementBuilder, Unwrapper  # noqa: F401  （Unwrapper は以前ここにあった）
 
 
 # ---------------------------------------------------------------------------
@@ -219,10 +207,7 @@ class TagEKF:
 class NodeState:
     node_type: int
     node_id: int
-    unwrap: Unwrapper = field(default_factory=Unwrapper)
-    last_pkt: dict = field(default_factory=dict)     # anchor_id -> (t_rx_unwrapped, AnchorPacket, nlos_db)
-    alpha: dict = field(default_factory=dict)        # anchor_id -> クロック比（Anchorのtick / Tagのtick）
-    last_any: tuple | None = None                    # 直前に受信したAnchorパケット (anchor_id, seq, t_rx)
+    link: object = None                              # measure.LinkState（クロック比などの測定の状態）。Server が入れる
     ekf: TagEKF | None = None
     next_out: float | None = None
     # 監視用（リアルタイムサーバで使う）
@@ -233,6 +218,11 @@ class NodeState:
     udp_lost: int = 0
     nlos_records: int = 0
 
+    @property
+    def alpha(self) -> dict:
+        """Anchor ごとのクロック比（デバッグ表示用）"""
+        return self.link.alpha if self.link is not None else {}
+
 
 class Server:
     def __init__(self, cfg: dict, reference_correction: bool | None = None):
@@ -241,83 +231,163 @@ class Server:
         self.s = s
         self.ref_corr = s["reference_correction"] if reference_correction is None else reference_correction
         self.anc = {a["id"]: np.array(a["pos"], float) for a in cfg["anchors"]}
-        self.ref_pos = np.array(cfg["reference"]["pos"], float)
+        # 基準点（複数でもよい）。設定の references（なければ reference 1 つ）。node_id → 位置
+        refs = cfg.get("references") or [cfg["reference"]]
+        self.refs: dict[int, np.ndarray] = {int(r["id"]): np.array(r["pos"], float) for r in refs}
+        self.ref_pos = next(iter(self.refs.values()))         # 互換: 最初の基準点の位置
+        # フィールドの構造物で遮られると予想した測定は、雑音を大きく見積もる（solver.map_nlos_sigma_scale。0 で無効）。
+        # 電波の強さの差（nlos_db_threshold）だけでは見分けられない遮りも、地図から予想できる
+        self.map_scale = float(s.get("map_nlos_sigma_scale", 0.0))
+        self.occluder = None
+        if self.map_scale > 0:
+            from . import field as _field
+            self.occluder = _field.Occluder.from_field()
+        self.bias_by_ref: dict[int, dict] = {rid: {} for rid in self.refs}    # 基準点ごとの (i, j) -> [推定値, 標本数]
         self.tag_z = {t["id"]: t["antenna_z"] for t in cfg["tags"]}
         self.nodes: dict[tuple, NodeState] = {}
-        self.bias: dict[tuple, list] = {}                 # (i, j) -> [推定値, サンプル数]
+        self.bias: dict[tuple, list] = {}                 # (i, j) -> [推定値, 標本数]。基準点ごとの値を合わせたもの（Tag の補正に使う）
         self.anchor_seen: dict[tuple, float] = {}         # 重複除去・監視用 (anchor_id, seq) -> 最初に受信した時刻
+        self.bias_dropped: list[int] = []
         self.anchor_status: dict[int, dict] = {}
         # Anchor 間リンクの偏りの補正（2026-11-24 の机の上の試験で、Anchor 間の距離が数分で 10〜27cm 変わり、
         # TDoA のずれの主な原因だった。simulator/test_link_bias.py）
         self.link_corr = bool(s.get("link_correction", True))
+        self.collector = None        # 自己校正の観測（selfcal.EpochCollector）。使うときだけ入れる
+        # Anchor ごとの距離のオフセット f_k [m]（自己校正で求める。TDoA(i→j) から f_j − f_i を引く）。リンクの補正と一緒のときだけ使える
+        # （f はリンクの補正をかけた TDoA に対して定義している）。基準点補正で学習する b_ij は、これを引いたあとの残り
+        self.range_offsets = {int(k): float(v) for k, v in (cfg.get("range_offsets") or {}).items()} if self.link_corr else {}
         # Anchor同士のDS-TWR（座標の校正・移動の検知・リンクの偏りの補正）
         self.twr = AnchorTWR(window_s=float(s.get("link_twr_window_s", 5.0)))
         self.outputs: dict[int, list] = {}                # tag_id -> [(tag_local_s, x, y, server_t)]
         self.counters = dict(reports=0, records=0, bad=0, tdoa=0, tdoa_ref=0, ok=0, reject=0, init=0, nlos_flag=0,
                              dup_anchor_pkts=0, uniq_anchor_pkts=0, link_uncorrected=0)
+        # L2: 観測 → 測定。リンクの補正（DS-TWR）と距離のオフセットも、ここで掛ける
+        self.meas = MeasurementBuilder(self.anc, self.twr, s, self.range_offsets, self.counters)
 
     # ---- 基準点補正の値（保存・読み込み）------------------------------------
+    BIAS_WEIGHT_CAP = 200      # 合わせるときの 1 つの基準点の重みの上限（長く動いた 1 台が他を押しのけないように）
+
+    def _combine_pair(self, k):
+        """基準点ごとの b_ij を合わせて self.bias[k] にする。使える（標本数が bias_min_samples 以上の）基準点があれば
+        その平均（標本数の重み、上限 BIAS_WEIGHT_CAP）、なければ全部の平均。標本数は合計"""
+        ents = [t[k] for t in self.bias_by_ref.values() if k in t]
+        if not ents:
+            self.bias.pop(k, None)
+            return
+        use = [e for e in ents if e[1] >= self.s["bias_min_samples"]] or ents
+        w = [max(min(e[1], self.BIAS_WEIGHT_CAP), 1) for e in use]
+        self.bias[k] = [sum(wi * e[0] for wi, e in zip(w, use)) / sum(w), sum(e[1] for e in use)]
+
+    def _combine_all(self):
+        self.bias = {}
+        for k in {k for t in self.bias_by_ref.values() for k in t}:
+            self._combine_pair(k)
+
+    def set_references(self, refs: list[dict]):
+        """基準点の一覧を入れ替える（[{id, pos}]）。位置が変わった（または新しい）基準点の学習済みの値は捨て、
+        位置が同じものは残す。測位の状態（Tag の EKF など）は作り直さない"""
+        new = {int(r["id"]): np.array(r["pos"], float) for r in refs}
+        tabs = {}
+        for rid, pos in new.items():
+            old = self.refs.get(rid)
+            same = old is not None and bool(np.linalg.norm(old - pos) <= 0.001)
+            tabs[rid] = self.bias_by_ref.get(rid, {}) if same else {}
+        self.refs, self.bias_by_ref = new, tabs
+        self.ref_pos = next(iter(new.values()))
+        self._combine_all()
+
     def bias_state(self) -> dict:
         """学習したペアごとのバイアスを、保存できる形で返す。前提にした Anchor 座標・基準点の位置も入れる"""
         return dict(
             anchors={str(k): [float(x) for x in v] for k, v in self.anc.items()},
-            ref_pos=[float(x) for x in self.ref_pos],
+            ref_pos=[float(x) for x in self.ref_pos],       # 互換（基準点 1 つだった頃の形）
             link_correction=self.link_corr,
+            range_offsets={str(k): float(v) for k, v in sorted(self.range_offsets.items())},
             pairs=[[int(i), int(j), float(b[0]), int(b[1])] for (i, j), b in sorted(self.bias.items())],
+            references={str(rid): dict(pos=[float(x) for x in self.refs[rid]],
+                                       pairs=[[int(i), int(j), float(b[0]), int(b[1])] for (i, j), b in sorted(t.items())])
+                        for rid, t in self.bias_by_ref.items()},
         )
 
     def load_bias(self, state: dict, tol_m: float = 0.001) -> str | None:
-        """bias_state() で保存した値を読み込む。Anchor 座標か基準点の位置が今の設定と違えば読み込まず、
-        理由を返す（置き直したあとの古い補正値を使わないため）。読み込めたら None"""
+        """bias_state() で保存した値を読み込む。Anchor 座標が今の設定と違えば読み込まず、理由を返す（置き直したあとの
+        古い補正値を使わないため）。基準点は 1 つずつ見て、位置が今の設定と同じものだけ読み込む（違うものは捨てる。
+        1 つも読み込めなければ理由を返す）。読み込めたら None"""
         anchors = {int(k): np.array(v, float) for k, v in state.get("anchors", {}).items()}
         # NaN でも「違う」になるよう、<= の否定で比べる
         if set(anchors) != set(self.anc) or any(not np.linalg.norm(anchors[k] - self.anc[k]) <= tol_m for k in anchors):
             return "anchors differ from the config"
-        if not np.linalg.norm(np.array(state.get("ref_pos", [np.nan] * 3), float) - self.ref_pos) <= tol_m:
-            return "reference position differs from the config"
+        # 距離のオフセットを引いたあとの残りを学習した値なので、オフセットが違えば使えない（書かれていなければ「なし」）
+        saved_off = {int(k): float(v) for k, v in (state.get("range_offsets") or {}).items()}
+        if any(not abs(saved_off.get(k, 0.0) - self.range_offsets.get(k, 0.0)) <= tol_m for k in set(saved_off) | set(self.range_offsets)):
+            return "range offsets differ from the config"
         # リンクの偏りの補正の有無で、学習される値が違う。書かれていない値は、補正を入れる前に保存したもの
         if bool(state.get("link_correction", False)) != self.link_corr:
             return f"learned with link_correction={bool(state.get('link_correction', False))}, the config has {self.link_corr}"
-        self.bias = {(int(i), int(j)): [float(v), int(n)] for i, j, v, n in state.get("pairs", [])}
+        saved = state.get("references")
+        if saved is None:       # 基準点が 1 つだった頃の形: 最初の基準点の値として読む
+            saved = {str(next(iter(self.refs))): dict(pos=state.get("ref_pos", [np.nan] * 3), pairs=state.get("pairs", []))}
+        tabs, dropped = {rid: {} for rid in self.refs}, []
+        for rid_s, ent in saved.items():
+            rid = int(rid_s)
+            pos = np.array(ent.get("pos", [np.nan] * 3), float)
+            if rid in self.refs and np.linalg.norm(pos - self.refs[rid]) <= tol_m:
+                tabs[rid] = {(int(i), int(j)): [float(v), int(n)] for i, j, v, n in ent.get("pairs", [])}
+            else:
+                dropped.append(rid)
+        if dropped and not any(tabs.values()):
+            return "reference position differs from the config"
+        self.bias_by_ref = tabs
+        self._combine_all()
+        self.bias_dropped = dropped          # 位置が違って読み込まなかった基準点
         return None
 
-    def reset_bias(self):
-        self.bias = {}
+    def reset_bias(self, ref_id: int | None = None):
+        """学習した値を消す。ref_id を指定すればその基準点だけ"""
+        if ref_id is None:
+            self.bias_by_ref = {rid: {} for rid in self.refs}
+        elif int(ref_id) in self.bias_by_ref:
+            self.bias_by_ref[int(ref_id)] = {}
+        self._combine_all()
 
     # ---- 入力 -------------------------------------------------------------
     def feed(self, server_t: float, data: bytes):
-        try:
-            rep = P.Report.decode(data)
-        except Exception:
+        """UDP の報告のバイト列を 1 つ入れる（L1 のアダプタで観測にしてから feed_events）"""
+        rep = O.decode_report(server_t, data)
+        if rep is None:
             self.counters["bad"] += 1
             return
+        self.feed_events(rep.info, rep.events)
+
+    def feed_events(self, info: O.ReportInfo, events):
+        """観測（報告 1 つぶん）を入れる。無線のアダプタは、バイト列ではなく観測をここへ渡せばよい"""
         self.counters["reports"] += 1
-        key = (rep.node_type, rep.node_id)
+        key = info.node
         if key not in self.nodes:
-            ns = NodeState(rep.node_type, rep.node_id)
-            if rep.node_type == P.NODE_TAG and rep.node_id in self.tag_z:
-                ns.ekf = TagEKF(self.tag_z[rep.node_id], self.s, self.anc)
+            ns = NodeState(key[0], key[1], link=self.meas.state(key))
+            if key[0] == P.NODE_TAG and key[1] in self.tag_z:
+                ns.ekf = TagEKF(self.tag_z[key[1]], self.s, self.anc)
             self.nodes[key] = ns
         ns = self.nodes[key]
         ns.reports += 1
-        ns.records += len(rep.records)
-        ns.last_server_t = server_t
+        ns.records += info.n_records
+        ns.last_server_t = info.server_t
         if ns.last_udp_seq is not None:
-            gap = (rep.udp_seq - ns.last_udp_seq - 1) & 0xFFFF
+            gap = (info.udp_seq - ns.last_udp_seq - 1) & 0xFFFF
             if gap < 1000:
                 ns.udp_lost += gap
-        ns.last_udp_seq = rep.udp_seq
-        for r in rep.records:
-            if r.rx_pwr - r.fp_pwr > self.s["nlos_db_threshold"]:
+        ns.last_udp_seq = info.udp_seq
+        for ev in events:
+            if ev.rx_pwr - ev.fp_pwr > self.s["nlos_db_threshold"]:
                 ns.nlos_records += 1
-            try:
-                pkt = P.AnchorPacket.decode(r.payload)
-            except Exception:
+            if ev.frame is None:
                 self.counters["bad"] += 1
                 continue
             self.counters["records"] += 1
-            self._anchor_monitor(pkt, server_t)
-            self._process(ns, r, pkt, server_t)
+            self._anchor_monitor(ev.frame, ev.server_t)
+            m = self.meas.process(ev)
+            if m is not None:
+                self._on_measurement(ns, m)
 
     def _anchor_monitor(self, pkt, server_t):
         k = (pkt.anchor_id, pkt.seq)
@@ -332,72 +402,43 @@ class Server:
         st["flags"] = pkt.flags
         st["cfg_ver"] = pkt.cfg_ver
         st["n_rx"] = len(pkt.rx)
-        st["sync_lost"] += bool(pkt.flags & P.AnchorPacket.FLAG_SYNC_LOST)
+        st["sync_lost"] += bool(pkt.flags & O.FLAG_SYNC_LOST)
         st["cfg_mismatch"] += pkt.cfg_ver != self.cfg["cfg_ver"]
         self.twr.add(pkt, server_t)
 
-    # ---- 1受信ごとの処理 -----------------------------------------------------
-    def _process(self, ns: NodeState, r: P.RxRecord, pkt: P.AnchorPacket, server_t):
-        j = pkt.anchor_id
-        if j not in self.anc:
-            return
-        t_j = ns.unwrap(r.rx_ts)
-        nlos_db = r.rx_pwr - r.fp_pwr
-
-        # クロック比 α_j = ΔT_j / Δt
-        prev = ns.last_pkt.get(j)
-        if prev is not None:
-            dT = P.ts_diff(pkt.tx_ts, prev[1].tx_ts)
-            dt = t_j - prev[0]
-            if 0 < dt < 0.5 * P.TICK_HZ and dT > 0:
-                a_new = dT / dt
-                a_old = ns.alpha.get(j)
-                if a_old is None or abs(a_new - a_old) > 50e-6:
-                    ns.alpha[j] = a_new
-                else:
-                    ns.alpha[j] = a_old + self.s["alpha_ema"] * (a_new - a_old)
-
-        # 隣接ペア：直前に受信した Anchor i で、j の受信記録に同じ seq があるもの
-        if ns.last_any is not None and j in ns.alpha:
-            i, seq_i, t_i, nlos_i = ns.last_any
-            ent = next((e for e in pkt.rx if e.anchor_id == i and e.seq == seq_i), None)
-            if ent is not None and i != j and i in self.anc and 0 < t_j - t_i < 0.06 * P.TICK_HZ:
-                a = ns.alpha[j]
-                d_anchor_ticks = P.ts_diff(pkt.tx_ts, ent.rx_ts)
-                Dij = np.linalg.norm(self.anc[i] - self.anc[j])
-                meas = K_M_PER_TICK * (a * (t_j - t_i) - d_anchor_ticks) - Dij
-                dtij = (t_j - t_i) * P.TICK_S
-                link_ok = True
-                if self.link_corr:
-                    # Anchor 間リンクの偏りの補正: R_j(i) に乗った余分な遅れ（DS-TWR 距離 − 設計上の距離）を引く
-                    d_twr = self.twr.link_distance(i, j, self.s.get("link_twr_min_samples", 10))
-                    if d_twr is None:
-                        link_ok = False          # まだ DS-TWR が無い（起動直後など）。補正なしの値は混ぜない
-                        self.counters["link_uncorrected"] += 1
-                    else:
-                        meas -= d_twr - Dij
-                if link_ok:
-                    self._on_tdoa(ns, i, j, t_j * P.TICK_S, dtij, meas, max(nlos_db, nlos_i), server_t)
-
-        ns.last_pkt[j] = (t_j, pkt, nlos_db)
-        ns.last_any = (j, pkt.seq, t_j, nlos_db)
+    # ---- 測定 1 本ごとの処理（L3 校正・L4 推定）-----------------------------------
+    def _on_measurement(self, ns: NodeState, m):
+        if self.collector is not None and m.q_link is not None:
+            # 自己校正（selfcal.py）用に、Anchor の座標に依存しない値 q = c·(α·Δt − 返信時間) − d_TWR を貯める
+            z = ns.ekf.z if ns.ekf is not None else (self.refs[ns.node_id][2] if ns.node_id in self.refs else None)
+            if z is not None:
+                self.collector.add((ns.node_type, ns.node_id), float(z), m.i, m.j, m.t, m.q_link)
+        self._on_tdoa(ns, m.i, m.j, m.t, m.dt_ij, m.value, m.nlos_db, m.server_t)
 
     def _on_tdoa(self, ns, i, j, t, dtij, meas, nlos_db, server_t):
         self.counters["tdoa"] += 1
         Ai, Aj = self.anc[i], self.anc[j]
         if ns.node_type == P.NODE_REF:
             self.counters["tdoa_ref"] += 1
+            rid = ns.node_id
+            if rid not in self.refs:
+                if len(self.refs) != 1:
+                    self.counters["ref_unknown"] = self.counters.get("ref_unknown", 0) + 1     # 設定にない基準点
+                    return
+                rid = next(iter(self.refs))        # 基準点が 1 つなら、node_id が違っても（以前と同じく）その基準点として扱う
             if nlos_db > self.s["nlos_db_threshold"]:
                 return
-            expect = np.linalg.norm(self.ref_pos - Aj) - np.linalg.norm(self.ref_pos - Ai)
+            ref_pos = self.refs[rid]
+            expect = np.linalg.norm(ref_pos - Aj) - np.linalg.norm(ref_pos - Ai)
             res = meas - expect
-            b = self.bias.setdefault((i, j), [0.0, 0])
+            b = self.bias_by_ref[rid].setdefault((i, j), [0.0, 0])
             if b[1] == 0:
                 b[0] = res
             elif abs(res - b[0]) < 0.5:   # 外れ値は無視
                 w = max(self.s["bias_ema"], 1.0 / (b[1] + 1))
                 b[0] += w * (res - b[0])
             b[1] += 1
+            self._combine_pair((i, j))
             return
         if ns.ekf is None:
             return
@@ -411,6 +452,11 @@ class Server:
             if self.s.get("nlos_drop", False):
                 return            # NLOS の疑いがある測定は使わない
             sigma *= self.s["nlos_sigma_scale"]
+        if self.occluder is not None and ns.ekf.x is not None:
+            pe = (ns.ekf.x[0], ns.ekf.x[1], ns.ekf.z)
+            if self.occluder.blocked(pe, Ai) or self.occluder.blocked(pe, Aj):
+                self.counters["map_nlos"] = self.counters.get("map_nlos", 0) + 1
+                sigma = max(sigma, self.s["meas_sigma_m"] * self.map_scale)
         res = ns.ekf.update(t, Ai, Aj, dtij, meas, sigma, gate_sigma=self.s["meas_sigma_m"])
         self.counters[res] += 1
         # 5Hz で出力（Tag のローカル時刻で刻む）。output_lag_s > 0 なら、その時間だけ待ってから、

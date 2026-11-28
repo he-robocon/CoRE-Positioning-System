@@ -242,7 +242,7 @@ int main(int argc, char **argv)
      * SIM_CFG_DELTAS="6,-4,10,0": ファームに設定する遅延を 16385 + 各値にする（校正の結果を入れたあとの確認用） */
     const bool line = getenv("SIM_LINE") && atoi(getenv("SIM_LINE"));
     const double line_x[N_ANCHOR] = { 6, -4, 10, 0 };      /* 本当の遅延の、16385 からのずれ [tick]（送信・受信とも）。1 tick ≒ 4.69 mm */
-    const double apos_field[N_ANCHOR][3] = { { -0.3, -0.3, 1.5 }, { 12.3, -0.3, 1.5 }, { 12.3, 8.3, 1.5 }, { -0.3, 8.3, 1.5 } };
+    const double apos_field[N_ANCHOR][3] = { { -0.3, -0.3, 2.5 }, { 12.3, -0.3, 2.5 }, { 12.3, 8.3, 2.5 }, { -0.3, 8.3, 2.5 } };
     const double apos_line[N_ANCHOR][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 2, 0, 0 }, { 3, 0, 0 } };
     const double (*apos)[3] = line ? apos_line : apos_field;
     double cfg_d[N_ANCHOR] = { 0 };

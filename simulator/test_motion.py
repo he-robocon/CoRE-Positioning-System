@@ -54,6 +54,7 @@ def run(motion: dict, seed: int, solver: dict | None = None):
     sc["duration_s"] = DURATION_S
     sc["motion"].update(motion)
     cfg["anchors"] = cfg["anchors"][:4]
+    cfg["solver"]["output_hz"] = 5.0       # 基準（飛び 30cm など）は 0.2 秒ごとの出力で決めた。server.yaml は 20Hz（2026-11-28）
     if solver:
         cfg["solver"].update(solver)
     _sim, log, truth, _ = R.run_scenario(sc, cfg)

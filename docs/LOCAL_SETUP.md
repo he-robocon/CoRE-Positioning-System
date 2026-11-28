@@ -35,7 +35,7 @@ pip install -r simulator/requirements.txt          # numpy, pyyaml, matplotlib
 
 ## 3. Claude Code
 ```bash
-npm install -g @anthropic-ai/claude-code     # 未インストールなら
+curl -fsSL https://claude.ai/install.sh | bash     # 未インストールなら
 cd CoRE-Positioning-System-repo
 claude
 ```
