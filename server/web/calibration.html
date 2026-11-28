@@ -114,6 +114,8 @@ pre.cfg { margin-top: 10px; max-height: 380px; overflow: auto; background: var(-
 #events span { color: var(--orange); margin-right: 10px; }
 canvas { width: 100%; display: block; }
 #map { height: 420px; margin-top: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; cursor: crosshair; }
+#anMap { height: 380px; margin-top: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; cursor: grab; touch-action: none; }
+#anMap.drag { cursor: grabbing; }
 #scatter { height: 300px; margin-top: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; }
 #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--card); border: 1px solid var(--orange);
          padding: 12px 22px; border-radius: 10px; font-weight: 600; letter-spacing: .06em; font-size: 14px; display: none; max-width: 80vw; z-index: 5; }
@@ -144,6 +146,20 @@ canvas { width: 100%; display: block; }
 
     <!-- ============ ANCHORS ============ -->
     <section class="tab" id="tab-anchors">
+      <div class="panel">
+        <h2>Anchor の位置を指定 <small>地図でドラッグ、または数値で入力</small><span class="right" id="anEditState"></span></h2>
+        <div class="note">Anchor を置いた場所（メジャーなどで測った座標）を入れます。<b>地図の緑の点をドラッグ</b>するか、表に数値（単位 m）を入れて、「位置を適用」を押します
+          （ドラッグは 1 cm 刻み。高さ z は表で入れます）。適用するまでは測位に使われません（点線は今の位置）。
+          適用すると<b>測位の状態をやり直し、基準点バイアスを消します</b>（学習し直し）。server.yaml は書き換えず、<b>calibration.json</b> に保存して次の起動でも使います。</div>
+        <canvas id="anMap"></canvas>
+        <div id="anEdit"></div>
+        <div class="row">
+          <button class="btn" id="anApply" disabled>位置を適用</button>
+          <button class="btn ghost" id="anDiscard" disabled>入力を戻す</button>
+          <button class="btn danger" id="revertPos2" style="display:none">設定ファイルの座標に戻す</button>
+          <span class="note" id="anMsg" style="margin:0"></span>
+        </div>
+      </div>
       <div class="panel">
         <h2>自動校正 <small>測量なし。Tag を動かすだけで Anchor の座標を決める</small><span class="right" id="acState"></span></h2>
         <div class="note">Anchor を置いて電源を入れ、<b>Tag（または基準点の RPi）をフィールドの中で歩かせて</b>観測を集めます。
@@ -393,6 +409,7 @@ $("acClear").addEventListener("click", () => { if (confirm("集めた観測を�
 
 /* ---------- ANCHORS ---------- */
 function renderAnchors() {
+  renderAnchorEdit();
   renderAutocal();
   const c = calib, ant = c.antenna, pos = c.positions;
   const need = c.limits.antenna;
@@ -453,9 +470,121 @@ $("applyPos").addEventListener("click", () => {
   if (!confirm("解の Anchor 座標を使い始めますか？\n\n測位の状態をやり直し、基準点バイアスを消します（学習し直しになります）。")) return;
   api("apply_positions").then((r) => r && toast("座標を使い始めました。基準点バイアスを学習し直してください"));
 });
-$("revertPos").addEventListener("click", () => {
+["revertPos", "revertPos2"].forEach((id) => $(id).addEventListener("click", () => {
   if (!confirm("設定ファイルの座標に戻しますか？\n\n測位の状態をやり直し、基準点バイアスを消します。")) return;
-  api("revert_positions").then((r) => r && toast("設定ファイルの座標に戻しました"));
+  api("revert_positions").then((r) => { if (r) { for (const k in dirtyAn) delete dirtyAn[k]; toast("設定ファイルの座標に戻しました"); } });
+}));
+
+/* ---------- Anchor の位置を指定（地図でドラッグ・数値入力） ---------- */
+const dirtyAn = {};      // 適用前の座標 {id: [x, y, z]}（数値）。サーバの値と同じになったら消す
+const AN_SNAP = 0.01;     // ドラッグの刻み [m]
+const anPos = (a) => dirtyAn[a.id] || a.pos;
+const anChanged = (a) => dirtyAn[a.id] && dirtyAn[a.id].some((v, k) => Math.abs(v - a.pos[k]) > 0.00049);
+let anDrag = null;        // ドラッグ中の Anchor の ID
+/* 表示範囲は、フィールドとサーバ上の Anchor・基準点から決める（ドラッグ中に拡大縮小しないように、入力中の座標は含めない） */
+function anGeom(cv) {
+  const f = calib.field || [12, 8];
+  const pts = [[0, 0], [f[0], f[1]], ...calib.anchors.map((a) => a.pos), ...calib.reference.refs.map((x) => x.pos)];
+  let x0 = Math.min(...pts.map((p) => p[0])), x1 = Math.max(...pts.map((p) => p[0]));
+  let y0 = Math.min(...pts.map((p) => p[1])), y1 = Math.max(...pts.map((p) => p[1]));
+  const m = Math.max(x1 - x0, y1 - y0, 1) * 0.1; x0 -= m; x1 += m; y0 -= m; y1 += m;
+  const w = cv.clientWidth, h = cv.clientHeight, s = Math.min(w / (x1 - x0), h / (y1 - y0));
+  const ox = (w - (x1 - x0) * s) / 2 - x0 * s, oy = (h + (y1 - y0) * s) / 2 + y0 * s;
+  return { s, P: (x, y) => [ox + x * s, oy - y * s], inv: (px, py) => [(px - ox) / s, (oy - py) / s], span: [x0, x1, y0, y1], field: f };
+}
+function drawAnchorMap() {
+  const cv = $("anMap"), dpr = window.devicePixelRatio || 1;
+  if (!cv.clientWidth || !calib) return;
+  if (cv.width !== cv.clientWidth * dpr || cv.height !== cv.clientHeight * dpr) { cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr; }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, cv.clientWidth, cv.clientHeight);
+  const G = anGeom(cv), P = G.P;
+  const step = (G.span[1] - G.span[0]) > 5 ? 1 : 0.25;
+  g.strokeStyle = "#1E2946"; g.lineWidth = 1; g.beginPath();
+  for (let x = Math.ceil(G.span[0] / step) * step; x <= G.span[1]; x += step) { const [a, b] = P(x, G.span[2]), [c, d] = P(x, G.span[3]); g.moveTo(a, b); g.lineTo(c, d); }
+  for (let y = Math.ceil(G.span[2] / step) * step; y <= G.span[3]; y += step) { const [a, b] = P(G.span[0], y), [c, d] = P(G.span[1], y); g.moveTo(a, b); g.lineTo(c, d); }
+  g.stroke();
+  const [fx0, fy0] = P(0, 0), [fx1, fy1] = P(G.field[0], G.field[1]);      // フィールドの外形
+  g.strokeStyle = COL.muted; g.lineWidth = 1.5; g.strokeRect(Math.min(fx0, fx1), Math.min(fy0, fy1), Math.abs(fx1 - fx0), Math.abs(fy1 - fy0));
+  g.strokeStyle = COL.field; g.globalAlpha = .35; g.lineWidth = 1.5; g.beginPath();
+  hull(calib.anchors.map(anPos)).forEach((p, k) => { const [x, y] = P(p[0], p[1]); k ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.stroke(); g.globalAlpha = 1;
+  g.font = "600 12px Montserrat";
+  for (const rf of calib.reference.refs) { const [x, y] = P(rf.pos[0], rf.pos[1]); g.save(); g.translate(x, y); g.rotate(Math.PI / 4);
+    g.fillStyle = rf.online ? "#E8E8FF" : "#2A3342"; g.fillRect(-5, -5, 10, 10); g.restore(); g.fillStyle = COL.muted; g.fillText("基準点 " + rf.id, x + 10, y + 4); }
+  for (const a of calib.anchors) {
+    const [x, y] = P(a.pos[0], a.pos[1]);
+    if (anChanged(a)) {       // 今の位置（点線で残す）→ 新しい位置
+      const q = dirtyAn[a.id], [nx, ny] = P(q[0], q[1]);
+      g.strokeStyle = COL.amber; g.lineWidth = 1.5; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+      g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke(); g.setLineDash([]);
+      g.fillStyle = COL.amber; g.beginPath(); g.arc(nx, ny, 9, 0, 7); g.fill();
+      g.fillStyle = "#F2F5F9"; g.fillText(`${A(a.id)}  (${q[0].toFixed(2)}, ${q[1].toFixed(2)})`, nx + 12, ny - 10);
+    } else {
+      g.fillStyle = a.id === anDrag ? COL.amber : COL.green; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill();
+      g.fillStyle = "#F2F5F9"; g.fillText(`${A(a.id)}  (${a.pos[0].toFixed(2)}, ${a.pos[1].toFixed(2)})`, x + 12, y - 10);
+    }
+  }
+}
+function renderAnchorEdit() {
+  const c = calib;
+  for (const id of Object.keys(dirtyAn)) { const a = c.anchors.find((x) => x.id === Number(id)); if (!a || !anChanged(a)) delete dirtyAn[id]; }
+  const n = Object.keys(dirtyAn).length;
+  $("anApply").disabled = !n; $("anDiscard").disabled = !n;
+  $("anMsg").textContent = n ? `${n} 台の位置が変わっています（まだ適用していません）` : "";
+  $("anEditState").innerHTML = c.override.active ? `<span class="pill warn">指定・校正した座標を使用中</span>` : `<span class="pill">server.yaml の座標を使用中</span>`;
+  $("revertPos2").style.display = c.override.active ? "" : "none";
+  const el = $("anEdit");
+  if (!busy(el)) el.innerHTML = `<table><tr><th>Anchor</th><th>X [m]</th><th>Y [m]</th><th>Z [m]</th><th>今の位置からの移動 [cm]</th></tr>` +
+    c.anchors.map((a) => {
+      const p = anPos(a), mv = Math.hypot(p[0] - a.pos[0], p[1] - a.pos[1], p[2] - a.pos[2]) * 100;
+      return `<tr data-id="${a.id}"><td>${A(a.id)}</td>` +
+        ["x", "y", "z"].map((f, k) => `<td><input class="num ap" data-k="${k}" type="number" step="0.001" value="${+p[k].toFixed(4)}"></td>`).join("") +
+        `<td class="${mv < 0.05 ? "dim" : "warnc"}">${mv < 0.05 ? "-" : mv.toFixed(1)}</td></tr>`;
+    }).join("") + `</table>`;
+  if (!anDrag) drawAnchorMap();
+}
+function setDirtyAnchor(id, p) {       // 入力・ドラッグの結果を覚える（サーバの値と同じなら「変更なし」）
+  const a = calib.anchors.find((x) => x.id === id); if (!a) return;
+  if (p.every((v, k) => Math.abs(v - a.pos[k]) <= 0.00049)) delete dirtyAn[id]; else dirtyAn[id] = p;
+}
+$("anEdit").addEventListener("input", (e) => {
+  const tr = e.target.closest("tr[data-id]"); if (!tr || !e.target.classList.contains("ap")) return;
+  const id = Number(tr.dataset.id), a = calib.anchors.find((x) => x.id === id);
+  const p = [...tr.querySelectorAll("input.ap")].map((i) => Number(i.value));
+  if (p.some((v, k) => tr.querySelectorAll("input.ap")[k].value === "" || !isFinite(v))) return;      // 打ちかけは、そろうまで使わない
+  setDirtyAnchor(id, p);
+  const n = Object.keys(dirtyAn).length; $("anApply").disabled = !n; $("anDiscard").disabled = !n;
+  $("anMsg").textContent = n ? `${n} 台の位置が変わっています（まだ適用していません）` : "";
+  drawAnchorMap();
+});
+$("anEdit").addEventListener("change", () => { if (!busy($("anEdit"))) renderAnchorEdit(); });
+function anPointer(e) { const cv = $("anMap"), rc = cv.getBoundingClientRect(); return anGeom(cv).inv(e.clientX - rc.left, e.clientY - rc.top); }
+$("anMap").addEventListener("pointerdown", (e) => {
+  if (!calib) return;
+  const cv = $("anMap"), G = anGeom(cv), rc = cv.getBoundingClientRect(), mx = e.clientX - rc.left, my = e.clientY - rc.top;
+  let best = null, bd = 18;       // 18px 以内で一番近い Anchor をつかむ
+  for (const a of calib.anchors) { const [x, y] = G.P(...anPos(a).slice(0, 2)); const d = Math.hypot(x - mx, y - my); if (d < bd) { bd = d; best = a.id; } }
+  if (best === null) return;
+  anDrag = best; cv.classList.add("drag"); cv.setPointerCapture(e.pointerId); if (document.activeElement) document.activeElement.blur(); e.preventDefault();
+});
+$("anMap").addEventListener("pointermove", (e) => {
+  if (anDrag === null) return;
+  const G = anGeom($("anMap")), [x, y] = anPointer(e), a = calib.anchors.find((q) => q.id === anDrag), z = anPos(a)[2];
+  const cx = Math.min(G.span[1], Math.max(G.span[0], x)), cy = Math.min(G.span[3], Math.max(G.span[2], y));
+  setDirtyAnchor(anDrag, [Math.round(cx / AN_SNAP) * AN_SNAP, Math.round(cy / AN_SNAP) * AN_SNAP, z].map((v) => +v.toFixed(4)));
+  const n = Object.keys(dirtyAn).length; $("anApply").disabled = !n; $("anDiscard").disabled = !n;
+  $("anMsg").textContent = n ? `${n} 台の位置が変わっています（まだ適用していません）` : "";
+  drawAnchorMap();
+});
+const anDragEnd = () => { if (anDrag === null) return; anDrag = null; $("anMap").classList.remove("drag"); renderAnchorEdit(); };
+$("anMap").addEventListener("pointerup", anDragEnd);
+$("anMap").addEventListener("pointercancel", anDragEnd);
+$("anDiscard").addEventListener("click", () => { for (const k in dirtyAn) delete dirtyAn[k]; renderAnchorEdit(); });
+$("anApply").addEventListener("click", () => {
+  const values = {}; for (const id in dirtyAn) values[id] = dirtyAn[id];
+  const ids = Object.keys(values); if (!ids.length) return;
+  const lines = ids.map((id) => `${A(Number(id))}: (${values[id].map((v) => v.toFixed(3)).join(", ")})`).join("\n");
+  if (!confirm(`Anchor の位置を変えますか？\n\n${lines}\n\n測位の状態をやり直し、基準点バイアスを消します（学習し直しになります）。`)) return;
+  api("set_positions", { values }).then((r) => { if (r) { for (const k in dirtyAn) delete dirtyAn[k]; toast("Anchor の位置を変えました。基準点バイアスを学習し直してください"); } });
 });
 
 /* ---------- REFERENCE ---------- */
@@ -763,7 +892,7 @@ function connect() {      // ライブの Tag・Anchor の状態（ダッシュ�
   es.onmessage = (e) => { live = JSON.parse(e.data); renderHeader(); if (tab === "static" && calib) drawMap(); };
   es.onerror = () => { es.close(); setTimeout(connect, 2000); };
 }
-window.addEventListener("resize", () => { if (tab === "static" && calib) { drawMap(); drawScatter(); } });
+window.addEventListener("resize", () => { if (tab === "static" && calib) { drawMap(); drawScatter(); } if (tab === "anchors" && calib) drawAnchorMap(); });
 const TABS = ["anchors", "reference", "static", "debug"];
 window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (TABS.includes(h) && h !== tab) showTab(h); });
 const first = location.hash.slice(1); showTab(TABS.includes(first) ? first : "anchors");

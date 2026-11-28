@@ -41,6 +41,9 @@ def make(people, anchor_z=1.5, duration=1.0):
     sc["duration_s"] = duration
     sc["num_anchors"] = 4
     cfg["anchors"] = [dict(a, pos=[a["pos"][0], a["pos"][1], anchor_z]) for a in cfg["anchors"][:4]]
+    # このテストは人による遮りだけを見る。フィールドの構造物（field.yaml）は入れない
+    # （Tag を置く中央は構造物の中で、構造物のほうが先に見通しを遮ってしまうため）
+    sc["nlos"] = dict(sc["nlos"], obstacles=[])
     if people is not None:
         sc["nlos"] = dict(sc["nlos"], people=people)
     return sc, cfg, S.Simulator(sc, cfg)

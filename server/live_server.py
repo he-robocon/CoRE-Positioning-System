@@ -32,7 +32,7 @@ API:
   POST /api/calib/<操作>   JSON を送る（Content-Type: application/json が必要）。操作の一覧は calib_action()
 
 校正の設定（今のアンテナ遅延・校正した Anchor 座標・測定点）は --calib-file（既定 logs/calibration.json）に保存し、
-起動時に読み込む。校正した Anchor 座標が保存されていれば、設定ファイルの座標の代わりに使う。
+起動時に読み込む。Anchor 座標は校正ページの地図・表で手で指定もできる（set_positions）。校正した・指定した座標が保存されていれば、設定ファイルの座標の代わりに使う。
 """
 from __future__ import annotations
 
@@ -287,7 +287,7 @@ class Live:
                 st = s.anchor_status.get(aid)
                 moved = [k for k, v in moves.items() if v["moved"] and aid in k]
                 anchors.append(dict(
-                    id=aid, pos=a["pos"][:2],
+                    id=aid, pos=a["pos"][:2], z=float(a["pos"][2]) if len(a["pos"]) > 2 else 0.0,   # z は 3D 表示用
                     rate=round(rate(tot["anchors"].get(aid, 0), ref["anchors"].get(aid, 0)), 1),
                     age=round(now - st["last_t"], 2) if st else None,
                     master=bool(st and st.get("flags", 0) & OBS.FLAG_MASTER and now - st["last_t"] < 1),
@@ -319,6 +319,7 @@ class Live:
                     status = "ACQUIRING"
                 tags.append(dict(
                     id=tid, robot=tc.get("robot", ""), team=team_of(tc.get("robot", "")),
+                    z=float(tc.get("antenna_z", 0.0)),       # 3D 表示用。測った値ではなく、設定した Tag のアンテナ高さ
                     x=None if x is None else round(x, 3), y=None if y is None else round(y, 3),
                     sigma=None if sig is None else round(sig, 3),
                     rate=round(rate(tot["tags"].get(tid, 0), ref["tags"].get(tid, 0)), 1),
@@ -355,7 +356,7 @@ class Live:
                 anchors=anchors, tags=tags, nodes=nodes, pairs=pairs,
                 reference=dict(id=ref_cfg["id"], pos=ref_cfg["pos"][:2],
                                online=any(x["online"] for x in refs),      # 基準点が複数なら、どれかがオンライン
-                               refs=[dict(id=x["id"], pos=x["pos"][:2], online=x["online"]) for x in refs],
+                               refs=[dict(id=x["id"], pos=x["pos"][:2], z=float(x["pos"][2]) if len(x["pos"]) > 2 else 0.0, online=x["online"]) for x in refs],
                                correction=bool(s.ref_corr),
                                bias_pairs=sum(1 for b in s.bias.values() if b[1] >= self.srv.s["bias_min_samples"]),
                                bias=[dict(i=k[0], j=k[1], m=round(b[0], 4), n=b[1]) for k, b in sorted(s.bias.items())],
@@ -572,6 +573,32 @@ class Live:
         if not sol["ok"]:
             raise ValueError(sol["reason"])
         new = C.clean_positions({a["id"]: a["solved"] for a in sol["anchors"] if a["solved"]}, set(anc))
+        self._use_anchor_positions(new)
+        self.note("校正した Anchor 座標を使い始めました（測位の状態と基準点バイアスは作り直し）: " +
+                  ", ".join(f"A{i} ({p[0]:.3f}, {p[1]:.3f})" for i, p in sorted(new.items())))
+        return {str(i): p for i, p in new.items()}
+
+    def calib_set_positions(self, values) -> dict:
+        """Anchor 座標を手で指定する（校正ページの地図・表から）。{id: [x, y, z]}。書かなかった Anchor は動かさない。
+        測定した座標を使い始めるときと同じく、測位の状態と基準点バイアスは作り直し、calibration.json に保存する"""
+        with self.lock:
+            known = {a["id"] for a in self.cfg["anchors"]}
+            merged = {a["id"]: list(a["pos"]) for a in self.cfg["anchors"]}
+        new = C.clean_positions(values, known)
+        merged.update(new)
+        ids = sorted(merged)
+        for k, i in enumerate(ids):
+            for j in ids[k + 1:]:
+                d = math.dist(merged[i], merged[j])
+                if d < 0.05:
+                    raise ValueError(f"A{i} と A{j} が近すぎます（{d * 100:.1f} cm）。同じ場所には置けません")
+        self._use_anchor_positions(new)
+        self.note("Anchor 座標を指定しました（測位の状態と基準点バイアスは作り直し）: " +
+                  ", ".join(f"A{i} ({p[0]:.3f}, {p[1]:.3f}, {p[2]:.3f})" for i, p in sorted(new.items())))
+        return {str(i): p for i, p in sorted(merged.items())}
+
+    def _use_anchor_positions(self, new: dict):
+        """{id: [x, y, z]} を使い始める（設定ファイルは書き換えず calibration.json に保存。測位は作り直し）"""
         with self.lock:
             for a in self.cfg["anchors"]:
                 if a["id"] in new:
@@ -580,9 +607,6 @@ class Live:
             self.store.anchors = {a["id"]: list(a["pos"]) for a in self.cfg["anchors"]}
             self.store.save()
         self._after_rebuild()
-        self.note("校正した Anchor 座標を使い始めました（測位の状態と基準点バイアスは作り直し）: " +
-                  ", ".join(f"A{i} ({p[0]:.3f}, {p[1]:.3f})" for i, p in sorted(new.items())))
-        return {str(i): p for i, p in new.items()}
 
     def calib_revert_positions(self):
         """校正した Anchor 座標をやめて、設定ファイルの座標に戻す"""
@@ -812,6 +836,8 @@ def calib_action(live: Live, name: str, body: dict) -> dict:
         return {}
     if name == "apply_positions":
         return dict(positions=live.calib_apply_positions())
+    if name == "set_positions":
+        return dict(positions=live.calib_set_positions(body.get("values")))
     if name == "revert_positions":
         live.calib_revert_positions()
         return {}
@@ -886,6 +912,12 @@ def make_handler(live: Live):
             if self.path in ("/calibration", "/calibration/"):
                 with open(os.path.join(WEB, "calibration.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
+            if self.path == "/field3d.json":      # フィールド CAD の部品（3D 表示用。simulator/tools/step_boxes.py で作る）
+                p = os.path.join(WEB, "field3d.json")
+                if os.path.isfile(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(), "application/json")
+                return self._send(404, b'{"ok":false,"error":"field3d.json not found"}', "application/json")
             if self.path == "/api/calib":
                 return self._send(200, json.dumps(live.calib_state()).encode(), "application/json")
             if self.path == "/api/debug":

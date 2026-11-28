@@ -192,6 +192,27 @@ back = {a["id"]: list(a["pos"]) for a in live.cfg["anchors"]}
 check(back == old and not live.calib_state()["override"]["active"], "設定ファイルの座標に戻せる")
 live3 = L.Live(cfg, None, "TEST", calib_file=calib_path)
 check({a["id"]: list(a["pos"]) for a in live3.cfg["anchors"]} == old, "戻したあとに起動し直すと設定ファイルの座標")
+print("[Anchor 座標を手で指定する（GUI）]")
+live5 = L.Live(cfg, None, "TEST", calib_file=calib_path)
+old5 = {a["id"]: list(a["pos"]) for a in live5.cfg["anchors"]}
+live5.srv.bias[(0, 1)] = [0.1, 99]
+r5 = L.calib_action(live5, "set_positions", {"values": {"1": [old5[1][0] + 0.25, old5[1][1] - 0.1, old5[1][2]]}})
+new5 = {a["id"]: list(a["pos"]) for a in live5.cfg["anchors"]}
+check(new5[1] == [round(old5[1][0] + 0.25, 4), round(old5[1][1] - 0.1, 4), old5[1][2]], "指定した Anchor の座標が変わる")
+check(all(new5[i] == old5[i] for i in (0, 2, 3)) and set(r5["positions"]) == {"0", "1", "2", "3"}, "指定しなかった Anchor は動かない")
+check(np.allclose(live5.srv.anc[1], new5[1]) and live5.srv.bias == {}, "測位は新しい座標で作り直し、基準点バイアスは消える")
+check(live5.calib_state()["override"]["active"], "上書き中と分かる")
+live6 = L.Live(cfg, None, "TEST", calib_file=calib_path)
+check({a["id"]: list(a["pos"]) for a in live6.cfg["anchors"]} == new5, "起動し直しても指定した座標を使う")
+live6.calib_revert_positions()
+check({a["id"]: list(a["pos"]) for a in live6.cfg["anchors"]} == old5, "「設定ファイルの座標に戻す」で戻せる")
+check(raises(ValueError, L.calib_action, live6, "set_positions", {"values": {"9": [0, 0, 1]}}), "知らない Anchor は断る")
+check(raises(ValueError, L.calib_action, live6, "set_positions", {"values": {"0": [0, 0]}}), "座標が 3 つでなければ断る")
+check(raises(ValueError, L.calib_action, live6, "set_positions", {"values": {"0": [0, "x", 1]}}), "数でない値は断る")
+check(raises(ValueError, L.calib_action, live6, "set_positions", {"values": {}}), "空の指定は断る")
+check(raises(ValueError, L.calib_action, live6, "set_positions", {"values": {"0": [old5[1][0], old5[1][1], old5[1][2]]}}),
+      "ほかの Anchor と同じ場所（距離 5 cm 未満）は断る")
+
 with open(calib_path, "w") as f:
     f.write("{ broken")
 live4 = L.Live(cfg, None, "TEST", calib_file=calib_path)

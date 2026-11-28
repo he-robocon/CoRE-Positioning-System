@@ -32,8 +32,8 @@ ok "link bias"
 echo "== simulator smoothing"; python3 simulator/test_smoothing.py >/tmp/t_smooth.log 2>&1 || { tail -40 /tmp/t_smooth.log; exit 1; }
 ok "smoothing"
 
-echo "== field map (rulebook fig 3-1) and heading estimate"; python3 simulator/test_field.py >/tmp/t_field.log 2>&1 && python3 simulator/test_heading.py >/tmp/t_heading.log 2>&1 || { tail -40 /tmp/t_field.log /tmp/t_heading.log; exit 1; }
-ok "field map / heading"
+echo "== field map (rulebook fig 3-1), field CAD (STEP) boxes and heading estimate"; python3 simulator/test_field.py >/tmp/t_field.log 2>&1 && python3 simulator/test_step_boxes.py >/tmp/t_step.log 2>&1 && python3 simulator/test_heading.py >/tmp/t_heading.log 2>&1 || { tail -40 /tmp/t_field.log /tmp/t_step.log /tmp/t_heading.log; exit 1; }
+ok "field map / CAD boxes / heading"
 
 echo "== people occlusion model (anchor height vs people standing near anchors)"; python3 simulator/test_people.py >/tmp/t_people.log 2>&1 || { tail -40 /tmp/t_people.log; exit 1; }
 ok "people occlusion"

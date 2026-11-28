@@ -96,6 +96,10 @@ footer .right { margin-left: auto; }
 .mark button.ghost { background: transparent; color: var(--orange); border: 1px solid var(--orange); }
 #mapSize { cursor: pointer; border-bottom: 1px dashed var(--orange); }
 #mapSize:hover { color: var(--amber); }
+#viewBtn { height: 24px; padding: 0 12px; margin-left: 10px; border-radius: 8px; border: 1px solid var(--orange); background: transparent;
+  color: var(--orange); font: 700 12px Montserrat, sans-serif; letter-spacing: .1em; cursor: pointer; vertical-align: middle; }
+#viewBtn.on { background: var(--orange); color: #1A1200; }
+#field.d3 { cursor: grab; touch-action: none; } #field.d3:active { cursor: grabbing; }
 #fieldEdit { display: none; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .1em; }
 #fieldEdit.open { display: flex; }
 #fieldEdit input { width: 64px; height: 28px; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
@@ -128,6 +132,7 @@ footer .right { margin-left: auto; }
     <div class="left">
     <section class="panel" id="fieldPanel">
       <h2>FIELD <small id="mapSize" title="Click to change the map size">LIVE MAP  12 x 8 m</small>
+        <button id="viewBtn" type="button" title="Switch between the 2D map and the 3D view (drag to rotate, wheel to zoom, double-click to reset)">3D</button>
         <form id="fieldEdit"><span>W</span><input id="fieldW" type="number" step="0.01" min="0.1" max="100" required>
           <span>x H</span><input id="fieldH" type="number" step="0.01" min="0.1" max="100" required><span>m</span>
           <button type="submit">SET</button><button type="button" class="ghost" id="fieldFit" title="Fit to the anchor positions">FIT ANCHORS</button>
@@ -187,6 +192,7 @@ function drawField() {
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
+  if (view3d) { draw3D(cv, w, h, g); return; }
   // 図の大きさは設定の field（既定 12 x 8 m）。机の上の試験などで小さくしたときは、目盛りも細かくする
   const FW = state && state.field ? state.field[0] : 12, FH = state && state.field ? state.field[1] : 8;
   const M = Math.max(FW, FH) * 0.09, coreField = FW === 12 && FH === 8;
@@ -271,6 +277,174 @@ function drawField() {
     }
   }
 }
+
+
+/* ---- 3D view (plain canvas, no library; drag = rotate, wheel = zoom, double-click = reset) ---- */
+let view3d = false, field3d = null;       // field3d: the CAD parts (/field3d.json), loaded once
+fetch("/field3d.json").then((r) => r.ok ? r.json() : null).then((j) => { field3d = j; if (view3d) drawField(); }).catch(() => {});
+try { view3d = localStorage.getItem("view3d") === "1"; } catch (e) { /* storage may be unavailable */ }
+const CAM0 = { yaw: -0.55, pitch: 0.62, zoom: 1 };
+const cam = Object.assign({}, CAM0);
+function draw3D(cv, w, h, g) {
+  const FW = state && state.field ? state.field[0] : 12, FH = state && state.field ? state.field[1] : 8;
+  const T = [FW / 2, FH / 2, 0.4], D = Math.hypot(FW, FH), dist = D * 1.15 * cam.zoom;
+  const sy = Math.sin(cam.yaw), cyw = Math.cos(cam.yaw), sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch);
+  const toCam = [sy * cp, -cyw * cp, sp];                       // from the target to the camera
+  const cpos = T.map((v, i) => v + dist * toCam[i]);
+  const fwd = toCam.map((v) => -v);
+  const right = [cyw, sy, 0];                                   // fwd x up, normalised
+  const up = [-sy * sp, cyw * sp, cp];                          // right x fwd
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const f = Math.min(0.8 * w * dist / FW, 0.82 * h * dist / (FH * sp + 3));
+  const pr = (x, y, z) => {                                     // -> [screen x, screen y, depth]
+    const v = [x - cpos[0], y - cpos[1], z - cpos[2]], zc = dot(v, fwd);
+    return [w / 2 + f * dot(v, right) / zc, h / 2 - 0.02 * h - f * dot(v, up) / zc, zc];
+  };
+  const poly = (pts, fill, fa, stroke, sa, lw) => {
+    g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+    if (fill) { g.globalAlpha = fa; g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.globalAlpha = sa; g.strokeStyle = stroke; g.lineWidth = lw || 1; g.lineJoin = "round"; g.stroke(); }
+    g.globalAlpha = 1;
+  };
+  const path3 = (pts, col, lw, alpha) => {                      // open polyline in the world
+    g.beginPath(); pts.forEach(([x, y, z], i) => { const q = pr(x, y, z); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); });
+    g.globalAlpha = alpha === undefined ? 1 : alpha; g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = g.lineCap = "round"; g.stroke(); g.globalAlpha = 1;
+  };
+  const tcol = (t) => t === "red" ? C.redL : t === "blue" ? css("--blue") : C.amber;
+  // floor: surface, grid, zones
+  poly([[0, 0, 0], [FW, 0, 0], [FW, FH, 0], [0, FH, 0]].map((p) => pr(...p)), "#16213B", 1, null);
+  const step = Math.max(FW, FH) >= 6 ? 1 : 0.25;
+  for (let x = step; x < FW - 1e-9; x += step) path3([[x, 0, 0], [x, FH, 0]], "#27385E", 1, .7);
+  for (let y = step; y < FH - 1e-9; y += step) path3([[0, y, 0], [FW, y, 0]], "#27385E", 1, .7);
+  const fm = state && state.field_map && FW === 12 && FH === 8 ? state.field_map : null;
+  if (fm) for (const z of fm.zones) {
+    const pp = z.poly.map(([x, y]) => pr(x, y, 0)), start = z.name === "start zone";
+    poly(pp, tcol(z.team), start ? .16 : .07, tcol(z.team), start ? .8 : .4, start ? 2 : 1.2);
+  }
+  path3([[0, 0, 0], [FW, 0, 0], [FW, FH, 0], [0, FH, 0], [0, 0, 0]], C.field, 2.5);
+  if (!state) return;
+  $("mapSize").textContent = `LIVE MAP  ${FW} x ${FH} m  ·  3D`;
+  // trails and uncertainty circles on the floor
+  for (const t of state.tags) {
+    if (t.x === null) continue;
+    const col = teamColor(t.team);
+    for (let i = 1; i < t.trail.length; i++) path3([[...t.trail[i - 1], 0.005], [...t.trail[i], 0.005]], col, 3, (i / t.trail.length) * .6);
+    if (t.sigma) {
+      const r = Math.max(t.sigma * 2, 0.1), ring = [];
+      for (let k = 0; k < 24; k++) ring.push(pr(t.x + r * Math.cos(k * Math.PI / 12), t.y + r * Math.sin(k * Math.PI / 12), 0.004));
+      poly(ring, col, .18, null);
+    }
+  }
+  // things with height, drawn far to near
+  const items = [];
+  if (field3d) for (const part of field3d.parts) {      // the real CAD parts (oriented boxes), flat-shaded; faces turned away are skipped
+    const c = part.center, A = part.axes, H = part.half;
+    items.push({ d: pr(c[0], c[1], c[2])[2], draw: () => {
+      if (!part._cols) {                                    // colour of each face (light from above), made once
+        const base = part.color || [0.75, 0.77, 0.8], L = [-0.35, -0.45, 0.82];
+        part._cols = [0, 1, 2].map((k) => [-1, 1].map((sg) => {
+          const n = A[k].map((v) => v * sg), lam = Math.max(0, n[0] * L[0] + n[1] * L[1] + n[2] * L[2]), f = 0.35 + 0.65 * lam;
+          return `rgb(${Math.round(base[0] * 255 * f)},${Math.round(base[1] * 255 * f)},${Math.round(base[2] * 255 * f)})`;
+        }));
+      }
+      const faces = [];
+      for (let k = 0; k < 3; k++) for (let si = 0; si < 2; si++) {
+        const sg = si ? 1 : -1, fc = [c[0] + sg * H[k] * A[k][0], c[1] + sg * H[k] * A[k][1], c[2] + sg * H[k] * A[k][2]];
+        const nrm = [sg * A[k][0], sg * A[k][1], sg * A[k][2]];
+        if (nrm[0] * (cpos[0] - fc[0]) + nrm[1] * (cpos[1] - fc[1]) + nrm[2] * (cpos[2] - fc[2]) <= 0) continue;   // back face
+        const u = A[(k + 1) % 3], v = A[(k + 2) % 3], hu = H[(k + 1) % 3], hv = H[(k + 2) % 3], q = [];
+        for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) q.push(pr(fc[0] + a * hu * u[0] + b * hv * v[0], fc[1] + a * hu * u[1] + b * hv * v[1], fc[2] + a * hu * u[2] + b * hv * v[2]));
+        faces.push({ q, d: pr(fc[0], fc[1], fc[2])[2], col: part._cols[k][si] });
+      }
+      faces.sort((x, y) => y.d - x.d);
+      for (const fc of faces) poly(fc.q, fc.col, 1, "rgba(10,15,25,.55)", 1, 0.6);
+    } });
+  } else if (fm) for (const st of fm.structures) {      // fallback: simple boxes from field.yaml
+    const pts0 = st.poly, hgt = st.height, cx = pts0.reduce((a, p) => a + p[0], 0) / pts0.length, cy = pts0.reduce((a, p) => a + p[1], 0) / pts0.length;
+    items.push({ d: pr(cx, cy, hgt / 2)[2], draw: () => {
+      const faces = [];
+      for (let k = 0; k < pts0.length; k++) {
+        const a = pts0[k], b = pts0[(k + 1) % pts0.length];
+        const q = [pr(a[0], a[1], 0), pr(b[0], b[1], 0), pr(b[0], b[1], hgt), pr(a[0], a[1], hgt)];
+        faces.push({ q, d: pr((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, hgt / 2)[2], top: false });
+      }
+      faces.push({ q: pts0.map(([x, y]) => pr(x, y, hgt)), d: pr(cx, cy, hgt)[2] - 1e-3, top: true });
+      faces.sort((u, v) => v.d - u.d);
+      const col = tcol(st.team);
+      g.save();
+      if (st.blocks && !st.confirmed) g.setLineDash([5, 4]);   // height not in the drawing (to be confirmed)
+      for (const fc of faces) poly(fc.q, col, fc.top ? (st.blocks ? .5 : .2) : (st.blocks ? .28 : .1), col, st.blocks ? .95 : .35, 1.5);
+      g.restore();
+    } });
+  }
+  for (const a of state.anchors) {
+    const z = a.z || 2.5, [px, py, pd] = pr(a.pos[0], a.pos[1], z);
+    items.push({ d: pd, draw: () => {
+      const col = a.moved ? C.redL : rateColor(a.rate), b = pr(a.pos[0], a.pos[1], 0), r = Math.max(5, 0.16 * f / pd);
+      path3([[a.pos[0], a.pos[1], 0], [a.pos[0], a.pos[1], z]], "#4A5B82", 2);
+      g.save(); if (a.rate > 0) { g.shadowColor = col; g.shadowBlur = 16; }
+      g.fillStyle = col; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill(); g.restore();
+      g.lineWidth = 2; g.strokeStyle = "#0B0F17"; g.beginPath(); g.arc(px, py, r, 0, 7); g.stroke();
+      if (a.master) { g.strokeStyle = C.orange; g.lineWidth = 2.5; g.beginPath(); g.arc(px, py, r + 5, 0, 7); g.stroke(); }
+      g.font = "600 13px Montserrat"; g.fillStyle = a.master ? C.orange : "#F2F5F9";
+      g.fillText("A" + a.id + (a.master ? " MASTER" : ""), px + r + 4, py + 4);
+      g.fillStyle = "#4A5B82"; g.beginPath(); g.arc(b[0], b[1], 3, 0, 7); g.fill();
+    } });
+  }
+  for (const r of (state.reference.refs || [state.reference])) {
+    const z = r.z || 0, [px, py, pd] = pr(r.pos[0], r.pos[1], z);
+    items.push({ d: pd, draw: () => {
+      const s2 = Math.max(5, 0.12 * f / pd);
+      path3([[r.pos[0], r.pos[1], 0], [r.pos[0], r.pos[1], z]], "#4A5B82", 1.5);
+      g.save(); g.translate(px, py); g.rotate(Math.PI / 4); g.fillStyle = r.online ? "#E8E8FF" : "#2A3342";
+      if (r.online) { g.shadowColor = "#B8C4FF"; g.shadowBlur = 12; } g.fillRect(-s2, -s2, 2 * s2, 2 * s2); g.restore();
+      g.font = "600 13px Montserrat"; g.fillStyle = r.online ? "#E8E8FF" : C.muted; g.fillText("REF", px + s2 + 6, py + 4);
+    } });
+  }
+  for (const t of state.tags) {
+    if (t.x === null) continue;
+    const z = t.z || 0.5, [px, py, pd] = pr(t.x, t.y, z), col = teamColor(t.team);
+    items.push({ d: pd, draw: () => {
+      const r = Math.max(8, 0.22 * f / pd), sh = pr(t.x, t.y, 0.003);
+      g.globalAlpha = t.status === "TRACKING" ? 1 : .4;
+      g.fillStyle = "rgba(0,0,0,.35)"; g.beginPath(); g.ellipse(sh[0], sh[1], r, r * (0.35 + 0.5 * Math.sin(cam.pitch)) * .6, 0, 0, 7); g.fill();
+      path3([[t.x, t.y, 0], [t.x, t.y, z]], col, 2, .8);
+      if (t.heading !== null && t.heading !== undefined && t.status === "TRACKING") {   // travel direction on the floor (not the body heading)
+        const a = t.heading * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), L = 0.75, W2 = 0.2;
+        poly([pr(t.x + L * ca, t.y + L * sa, 0.01), pr(t.x + 0.4 * ca - W2 * sa, t.y + 0.4 * sa + W2 * ca, 0.01), pr(t.x + 0.4 * ca + W2 * sa, t.y + 0.4 * sa - W2 * ca, 0.01)], col, 1, "#0B0F17", 1, 1.5);
+      }
+      g.shadowColor = col; g.shadowBlur = 16; g.fillStyle = col; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill();
+      g.shadowBlur = 0; g.lineWidth = 2.5; g.strokeStyle = "#0B0F17"; g.stroke();
+      g.fillStyle = "#0B0F17"; g.font = "700 12px Montserrat"; const lb = "T" + t.id; g.fillText(lb, px - g.measureText(lb).width / 2, py + 4);
+      g.globalAlpha = 1;
+    } });
+  }
+  items.sort((u, v) => v.d - u.d);
+  for (const it of items) it.draw();
+  g.font = "600 11px Montserrat"; g.fillStyle = C.muted; g.globalAlpha = 1;
+  g.textAlign = "right"; g.fillText("Tag height = configured antenna height (not measured)", w - 8, h - 6); g.textAlign = "left";
+}
+function setView3d(on) {
+  view3d = on; $("viewBtn").classList.toggle("on", on); $("field").classList.toggle("d3", on);
+  $("viewBtn").textContent = on ? "2D" : "3D";
+  try { localStorage.setItem("view3d", on ? "1" : "0"); } catch (e) { /* ignore */ }
+  drawField();
+}
+(function initView3d() {
+  const cv = $("field"); let drag = null;
+  $("viewBtn").addEventListener("click", () => setView3d(!view3d));
+  cv.addEventListener("pointerdown", (e) => { if (!view3d) return; drag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove", (e) => {
+    if (!view3d || !drag) return;
+    cam.yaw -= (e.clientX - drag.x) * 0.008; cam.pitch = Math.min(1.45, Math.max(0.12, cam.pitch + (e.clientY - drag.y) * 0.006));
+    drag = { x: e.clientX, y: e.clientY }; drawField();
+  });
+  cv.addEventListener("pointerup", () => { drag = null; });
+  cv.addEventListener("pointercancel", () => { drag = null; });
+  cv.addEventListener("wheel", (e) => { if (!view3d) return; e.preventDefault(); cam.zoom = Math.min(2.5, Math.max(0.35, cam.zoom * Math.exp(e.deltaY * 0.001))); drawField(); }, { passive: false });
+  cv.addEventListener("dblclick", () => { if (view3d) { Object.assign(cam, CAM0); drawField(); } });
+  setView3d(view3d);
+})();
 
 /* ---- panels ---- */
 function render() {

@@ -80,7 +80,7 @@ python3 live_server.py --config my_server.yaml --log-dir /data/uwb  # 設定と�
 | `GET /calibration` | 校正ページ（管理者画面）。下の「校正ページ」を見る |
 | `GET /api/calib` | 校正の状態（Anchor 間の DS-TWR・アンテナ遅延と座標の解・基準点バイアス・静止点の結果・保存した測定点） |
 | `GET /api/debug` | デバッグ用の内部状態（カウンタ・Anchor・ノード・EKF・リンク・設定・イベント） |
-| `POST /api/calib/<操作>` | 校正ページの操作（`reset_samples` `apply_positions` `revert_positions` `antenna_current` `reference_correction` `reset_bias` `save_bias` `points` `static_start` `static_cancel` `static_clear`）。`Content-Type: application/json` が必要（別のサイトのページからの POST を断るため）。本体は `live_server.py` の `calib_action()` |
+| `POST /api/calib/<操作>` | 校正ページの操作（`reset_samples` `apply_positions` `set_positions` `revert_positions` `antenna_current` `reference_correction` `reset_bias` `save_bias` `points` `static_start` `static_cancel` `static_clear`）。`Content-Type: application/json` が必要（別のサイトのページからの POST を断るため）。本体は `live_server.py` の `calib_action()` |
 | `POST /api/field` | `{"w": 2.0, "h": 1.3}` ダッシュボードの図の大きさ [m] を変える。画面の FIELD の横の大きさ（`12 x 8 m`）を押しても変えられる。表示だけで測位には影響しない。サーバを起動し直すと設定の `field` に戻る |
 
 ## 校正ページ（管理者画面）
@@ -89,7 +89,7 @@ python3 live_server.py --config my_server.yaml --log-dir /data/uwb  # 設定と�
 
 | タブ | できること |
 |---|---|
-| Anchor | **手順 1: アンテナ遅延**。Anchor 同士の DS-TWR とメジャーで測った距離との差から、Anchor ごとの遅延のずれ δ を出し、Tab5 に入れる新しい設定値（`set tx_ant` / `set rx_ant` / `save` のコマンド）を作る（`fieldtest/calib_antenna.py` と同じ計算）。今の設定値はサーバが知る手段がないので、欄に入れて 「今の値を保存」で覚えさせる。ペアごとの標本数が足りれば（既定 200 回）解く。「標本を捨てる」で数え直し。<br>**手順 2: Anchor 座標**（任意。遅延を直したあとで）。座標と遅延を一緒に解いた結果を表示し、「解の座標を使い始める」で使い始める。設定ファイルは書き換えず、`calibration.json` に保存して次の起動でも使う（「設定ファイルの座標に戻す」で戻す）。使い始めると測位の状態と基準点バイアスは作り直し |
+| Anchor | **Anchor の位置を指定**（ページの先頭）。地図の Anchor をドラッグするか、表に X・Y・Z [m] を入れて「位置を適用」。ドラッグは 1 cm 刻み、適用するまでは測位に使わない（点線が今の位置）。ほかの Anchor と 5 cm 未満に近い置き方は断る。使い始めるときは「解の座標」と同じく、測位の状態と基準点バイアスを作り直し、`calibration.json` に保存（「設定ファイルの座標に戻す」で戻す）。<br>**手順 1: アンテナ遅延**。Anchor 同士の DS-TWR とメジャーで測った距離との差から、Anchor ごとの遅延のずれ δ を出し、Tab5 に入れる新しい設定値（`set tx_ant` / `set rx_ant` / `save` のコマンド）を作る（`fieldtest/calib_antenna.py` と同じ計算）。今の設定値はサーバが知る手段がないので、欄に入れて 「今の値を保存」で覚えさせる。ペアごとの標本数が足りれば（既定 200 回）解く。「標本を捨てる」で数え直し。<br>**手順 2: Anchor 座標**（任意。遅延を直したあとで）。座標と遅延を一緒に解いた結果を表示し、「解の座標を使い始める」で使い始める。設定ファイルは書き換えず、`calibration.json` に保存して次の起動でも使う（「設定ファイルの座標に戻す」で戻す）。使い始めると測位の状態と基準点バイアスは作り直し |
 | 基準点 | **基準点の位置の変更・追加・削除**（複数置ける。ID は基準点ノードの node_id、1〜255、最大 8 個）。基準点ごとにバイアスを学習し、標本数で重みを付けて合わせて（1 つの上限 200）Tag の補正に使う。位置を変えた基準点の学習済みの値だけ消え、測位は止まらない。変更は設定ファイルを書き換えず `calibration.json` に保存（「設定ファイルの基準点に戻す」で戻す）。バイアス b_ij の一覧（合わせた値・基準点ごとの値・**食い違い** = 使える基準点どうしの最大差。大きければ位置の測り間違いか NLOS）、基準点補正の ON/OFF（比べるための一時的な切り替え）、「今すぐ保存」、バイアスを消す（基準点ごと／すべて） |
 | 静止点 | 既知の点に Tag を置いて精度を測る（`fieldtest/evaluate_points.py` のライブ版）。地図をクリックして点を指定 →「開始」。最初の待ち時間を捨て、次の測定時間の出力を真の位置と比べて、偏り・ばらつき・RMS・p95・最大を出す。測定点は保存でき、結果は CSV に出せる。測定の開始と終わりにログのマーカー（点のラベルと `MOVE`）を入れ、結果は `<ログ名>.points.jsonl` にも追記するので、あとから `evaluate_points.py` でも評価できる |
 | デバッグ | カウンタ・Anchor パケットの状態・受信ノード・Tag の EKF・Anchor 間リンク（設計上の距離との差 = リンク補正が引く量）・いま使っている設定・校正の操作のイベント |

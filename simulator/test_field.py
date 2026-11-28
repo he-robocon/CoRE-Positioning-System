@@ -63,13 +63,18 @@ plat = by(sts, "platform", "red")
 lo, hi = bbox(plat["poly"])
 check(np.allclose(lo, [1.5, 0.0]) and np.allclose(hi, [1.95, 2.4]) and not plat["blocks"],
       "土台: 幅 450 × 長さ 2400mm、端から 1500mm（高さ 40mm なので電波は遮らない）")
-c = by(sts, "common mini RP container shelf", "neutral")
-p = np.asarray(c["poly"])
-long_edge = np.linalg.norm(p[1] - p[0])
-short_edge = np.linalg.norm(p[2] - p[1])
-ang = math.degrees(math.atan2(*(p[1] - p[0])[::-1]))
-check(abs(long_edge - 2.4) < 1e-6 and abs(short_edge - 0.45) < 1e-6 and abs(ang - 45) < 1e-6, "中央: 2400 × 450mm、45°")
-check(np.allclose(p.mean(axis=0), [6.0, 4.0]), "中央はフィールドの中心")
+def oriented(st):
+    """中央の部品の 4 隅 → (長さ、幅、角度[度]、中心)"""
+    p = np.asarray(st["poly"])
+    return (np.linalg.norm(p[1] - p[0]), np.linalg.norm(p[2] - p[1]), math.degrees(math.atan2(*(p[1] - p[0])[::-1])), p.mean(axis=0))
+
+
+for nm, L, Wd, ht in (("common zone base", 2.4, 0.45, 0.04), ("common mini RP container shelf", 2.4, 0.42, 0.544),
+                      ("common zone wall", 1.6, 0.085, 0.84)):
+    st = by(sts, nm, "neutral")
+    l, wd, ang, cen = oriented(st)
+    check(abs(l - L) < 1e-4 and abs(wd - Wd) < 1e-4 and abs(ang - 45) < 1e-3 and np.allclose(cen, [6.0, 4.0], atol=1e-4) and abs(st["height"] - ht) < 1e-9,
+          f"中央の {nm}: {L*1000:.0f} × {Wd*1000:.0f}mm、45°、フィールドの中心、高さ {ht*1000:.0f}mm（CAD）")
 
 print("[赤青は点対称]")
 for r in [x for x in zs + sts if x["team"] == "red"]:

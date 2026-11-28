@@ -55,7 +55,7 @@
   シミュレーションで RMS 9.0 → 6.1cm。`simulator/test_smoothing.py`）。出力の時刻は刻みの時刻のままで、サーバから出るのが 0.3 秒遅れる。
   「止まっているか」を判定して加速度の想定を切り替える方式も試したが、雑音の大きさで振る舞いが変わり、シミュレーションと実機の両方では使えなかった
 - Anchor 同士の DS-TWR（非対称型）を Anchor パケットから計算 → 座標・アンテナ遅延の校正（`calib.py`）、移動検知（5cm）
-- 校正ページ `/calibration`（`server/calibration.py`、`server/web/calibration.html`）: 上の DS-TWR からアンテナ遅延と座標の解を出し、基準点バイアスの確認・静止点の精度測定・デバッグ表示をまとめる。校正した座標は設定ファイルを書き換えず `calibration.json` に保存して上書きに使う
+- 校正ページ `/calibration`（`server/calibration.py`、`server/web/calibration.html`）: 上の DS-TWR からアンテナ遅延と座標の解を出し、基準点バイアスの確認・静止点の精度測定・デバッグ表示をまとめる。Anchor 座標は地図のドラッグ・表の入力でも指定できる。校正した・指定した座標は設定ファイルを書き換えず `calibration.json` に保存して上書きに使う
 - Anchor の高さは 2.5m（2026-11-28）。人（高さ 1.75m、背の高い人で 2.0m）が Anchor の前に立つと、1.5m では全 Tag からの見通しと Anchor 同士のリンクが遮られ、
   シミュレーションで RMS 31cm・50cm 超の外れ 9%（2.5m では 8cm・0.3%）。2.0m は人の高さ 1.75m ならほぼ足りるが、2.0m の人で 18cm に悪化。3.0m は 2.5m とほぼ同じ。
   Anchor の z は推定されないので実測が要り、Tag の高さの誤差は Anchor 近くで水平の誤差に効きやすい（`simulator/compare_anchor_layout.py`、`simulator/test_people.py`）

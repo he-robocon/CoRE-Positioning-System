@@ -51,10 +51,10 @@ def structures(fm: dict) -> list[dict]:
                     confirmed=bool(s.get("confirmed", True)))
         out.append(dict(base, team="red", poly=poly))
         out.append(dict(base, team="blue", poly=[_mirror(p, size) for p in poly]))
-    c = fm.get("center_structure")
-    if c:
+    cs = fm.get("center_structures") or ([fm["center_structure"]] if fm.get("center_structure") else [])
+    for c in cs:
         out.append(dict(name=c["name"], team="neutral", poly=_center_poly(c), height=float(c["height"]),
-                        blocks=True, confirmed=bool(c.get("confirmed", True))))
+                        blocks=bool(c.get("blocks", True)), confirmed=bool(c.get("confirmed", True))))
     return out
 
 
