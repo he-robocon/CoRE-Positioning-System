@@ -4,10 +4,10 @@ CoRE（ロボット競技）用の UWB 位置測位システム。ダウンリ�
 設計の要点は `docs/ARCHITECTURE.md`、作業の仕様書は `docs/tasks/`、実機の状況は `fieldtest/BRINGUP_CHECKLIST.md`。
 
 ## このフォルダの位置づけ（2026-12-02）
-このフォルダ（CoRE-Positioning-System-repo）は、リポジトリを 3 つに分ける**前**の、一体のリポジトリ。隣に分割後の
+このフォルダ（CoRE-Positioning-System）は、リポジトリを 3 つに分ける**前**の、一体のリポジトリ。隣に分割後の
 `CoRE-Positioning-Aggregator`（集約部門: server・simulator・fieldtest）・`CoRE-Positioning-RPi`・`CoRE-Positioning-Anchor` がある。
 2 つは別々に進んでいる。**設定ページ（Anchor の台数などの変更。`docs/SETUP_API.md`）・取得元 IP の事前登録・全体の試験（`scripts/run_system.py`）・英語化・負荷試験・ダミー（`server/dummy.py`。Aggregator から移した）はこのフォルダ**にあり、
-**審判システムへの橋渡し（`server/aref_bridge.py`、MQTT）は Aggregator にだけ**ある（`index.html`・`calibration.html`・`live_server.py` は 500〜1000 行ほど違う）。
+**審判システムへの橋渡し（`server/aref_bridge.py`、MQTT）は 2026-12-02 に Aggregator から移した**（両方にある。`index.html`・`calibration.html`・`live_server.py` は 500〜1000 行ほど違う）。
 アプリメニューの「CoRE 測位」は、このフォルダの `server/install-launcher.sh` が入れる項目（`core-positioning-setup.desktop`。ウィンドウの識別名は `core-positioning-setup`）。
 Aggregator の項目（`core-positioning-aggregator.desktop`）は、2026-12-02 にこの PC のメニューから外した（Aggregator のフォルダは残してある。戻すなら Aggregator の `server/install-launcher.sh`。両方入れると同じ名前が 2 つ並ぶ）。
 どちらを今後の本流にするかは未定（変更を Aggregator に移すときは、両側の画面・`live_server.py` の差を合わせる必要がある）。
@@ -20,6 +20,7 @@ Aggregator の項目（`core-positioning-aggregator.desktop`）は、2026-12-02 
 | `tab5-anchor/` | C (ESP-IDF 5.4.4, esp32p4) | Anchor ファーム。`main/anchor_core.c` がハード非依存の中核。`components/anchor_ui/` は LVGL 9.2 の画面 |
 | `simulator/` | Python | 物理シミュレータ（`uwbsim/sim.py`）と測位計算（`uwbsim/server.py`）、パケット（`uwbsim/protocol.py`）、校正（`uwbsim/calib.py`）、フィールドの形（`config/field.yaml` ＝ ルールブック図3-1 と実行委員会の CAD の寸法。`uwbsim/field.py`。3D 表示の部品は `tools/step_boxes.py` が CAD から作る `server/web/field3d.json`）、進行方向の推定（`uwbsim/heading.py`） |
 | `server/` | Python | リアルタイム測位サーバ（リーグ切り替え CoRE-1 / CoRE-2 つき。UDP 47100 → 計算 → HTTP 8080 のダッシュボード・SSE・ログ・配信 API `publish.py`）。`/calibration` は校正ページ（アンテナ遅延・Anchor 座標・基準点バイアス・静止点の精度・デバッグ。計算は `calibration.py`） |
+| `server/aref_bridge.py` | Python | 審判システム（CoRE_AutoRefereeSystem）への橋渡し（配信 API の UDP → MQTT `position/raw`。一方的に送るだけ。操縦者画面のマップに出る） |
 | `fieldtest/` | Python | 実機試験の手順書とツール（アンテナ遅延の校正、静止点の評価、マーカー） |
 | `scripts/test_all.sh` | bash | 実機なしで回せるテストを全部実行（約4分） |
 
@@ -33,6 +34,8 @@ python3 server/test_live.py simulator/out/raw.log
 python3 server/test_calib.py               # 校正ページ（実機なし）
 python3 server/test_setup.py simulator/out/raw.log   # 設定ページで変えられるもの（Anchor の台数・ID・座標、測位の設定、フィールドの大きさ）
 python3 server/test_tags.py simulator/out/raw.log   # Tag の台帳（取得元の IP）と高さの入力（校正ページの Tag タブ）
+python3 server/test_venue_link.py                 # 会場シミュレータとの連携（シナリオ・案の検査・起動。相手側の試験は ../CoRE-Venue-Sim/tests/test_link.py）
+python3 server/test_settings_io.py simulator/out/raw.log   # 設定の保存・読み出し（名前をつけた保存・ファイルの書き出しと読み込み。設定ページの「設定の保存・読み出し」タブ）
 python3 simulator/test_layers.py          # 層の分離の回帰テスト（出力が golden と一致・観測だけで動く・測定が作れる）
 python3 simulator/tools/step_boxes.py フィールドCAD.STEP --out server/web/field3d.json   # CAD（STEP）→ 3D 表示用の部品の箱。CAD を取り替えたときに作り直す
 python3 simulator/tools/step_boxes.py CoRE-1-2027-field.STEP --league core-1 --out server/web/field3d_core1.json   # CoRE-1 の CAD（278MB、数秒）
@@ -41,6 +44,8 @@ python3 server/test_autocal.py            # 自己校正をサーバ・校正ペ
 python3 simulator/test_league.py          # リーグ（CoRE-1 / CoRE-2）の設定と CoRE-1 のフィールドの形（ルールブックの寸法）
 python3 server/test_league.py simulator/out/raw.log   # リーグの切り替え（サーバ・校正ファイル・ロゴ・3D の部品）
 python3 server/test_publish.py simulator/out/raw.log   # 配信 API（UDP・WebSocket・HTTP。形式は docs/API.md）
+python3 server/test_aref_bridge.py simulator/out/raw.log   # 審判システムへの橋渡し（偽ブローカー・mosquitto。審判システムなし）
+./scripts/run_system.py demo --aref-mqtt <ブローカー>   # 実機なしの全体を動かして、審判システムの MQTT へ位置も送る
 python3 fieldtest/test_fieldtest.py
 ./scripts/run_system.py demo --open        # 実機なしで全体（疑似の電波 → uwb-tagd × 11 → サーバ → 画面・API）を動かす。手順は docs/OPERATION.md
 python3 server/test_system.py simulator/out/raw.log   # 上の全体を自動で確かめる（受信記録が欠けない・精度が直接処理と同じ）
@@ -65,12 +70,27 @@ Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。
 - **画面の役割**（2026-12-02）: ダッシュボード（`/`、英語）は「見るだけ」（地図・Tag・全体の状態ピル。細かい受信状況は畳む）。
   **設定ページ（`/setup`。`/calibration` も同じ。日本語）が、変えられる変数の置き場**: Anchor の台数・ID・座標・高さ、基準点、Tag、フィールドの大きさ、測位の設定（なめらかさ・雑音・外れ値など）と、校正（アンテナ遅延・自動校正・静止点）。
   変えた値は設定ファイル（`server.yaml`・`leagues.yaml`）を書き換えず、リーグごとの `calibration*.json` に保存し、「設定ファイルの値に戻す」で戻る。API は `docs/SETUP_API.md`（内部向け）。
+  **設定の保存・読み出し**（2026-12-02。「設定の保存・読み出し」タブ）: いまの設定に名前をつけて残す（校正ファイルと同じフォルダの `presets/<リーグ>/`）・読み出す、ファイルに書き出す・読み込む。リーグが違うファイルは読み込めない。読み込むと `calibration*.json` を置き換える
   Anchor の台数は 3〜12 台、設定にない Anchor の電波は測位にもダッシュボードにも使わない
 - **Tag の高さと取得元**（2026-11-28）: Tag の高さ（`antenna_z`）・ロボット名は、校正ページの Tag タブから入れる（`POST /api/calib/tags`。`calibration.json` の `tags`、リーグごと、server.yaml の値の上書き）。
   設定にない Tag が報告してきたら「未登録」として台帳（`server/registry.py`、`GET /api/tags`）に出て、高さを入れるまで測位しない（高さは推定できないので、推測で測位しない）。
   取得元の IP・ポートは UDP の送り元をサーバが覚える（報告の形式は変えていない）。台帳はメモリ上だけ。
-  **取得元 IP の予定**（2026-12-02）: 設定ページから Tag・基準点の IP を事前に登録・保存できる（`tags[id].ip`・`references[].ip`、リーグごとの `calibration*.json`）。実際の取得元と照らして一致・不一致を出すだけで、測位には使わない（違う IP の報告も使う）
+  **取得元 IP の予定**（2026-12-02）: 設定ページから Tag・基準点の IP を事前に登録・保存できる（`tags[id].ip`・`references[].ip`、リーグごとの `calibration*.json`）。実際の取得元と照らして一致・不一致を出す。既定では測位に使わない（違う IP の報告も使う）が、**IP フィルタ**（設定ページのスイッチ。既定 OFF）を ON にすると、予定の IP から来た Tag の報告だけを追跡する。
+  Tag は「使う／使わない」を選べる（`enabled`。使わない Tag は登録を残したまま、測位・画面・配信から外れる）
+- **会場シミュレータ（`../CoRE-Venue-Sim`）との連携**（2026-12-02。`docs/VENUE_LINK.md`。`server/venue_link.py`）: Anchor の置き方を 3D で考えるソフトと、測位サーバをつなぐ。
+  サーバの設定（リーグ・Anchor の ID と座標・基準点・Tag の高さ）を会場シミュレータが読み（`GET /api/venue/scenario`）、考えた配置は**「案」としてサーバに送る**（`POST /api/venue/propose`）。
+  **案は測位に使わない**: 設定ページの Anchor の画面に出て、「編集欄に読み込む」→ 差を確かめて、人が「適用」を押して初めて変わる（適用は測位をやり直して基準点バイアスを消すので、会場シミュレータから直接は変えさせない。ユーザーと決めた設計）。
+  設定ページ・ダッシュボード（VENUE SIM）から会場シミュレータを起動できる（`POST /api/venue/open`。この PC からだけ。見つからなければボタンは無効）。ライブの位置の重ね表示は、会場シミュレータが配信 API を読むだけ
 - Anchor 座標・アンテナ遅延の校正は Anchor 同士の DS-TWR（サーバが Anchor パケットから外部計算）
+- **審判システムへは、橋渡し `server/aref_bridge.py` から一方的に送るだけ**（2026-12-02。`docs/API.md`）。審判システムと独立して動くのが条件:
+  送り先は既定で操縦者画面のトピック `position/red`・`position/blue`・`position/all`（retain 付き。`--publish views`。審判システムに振り分けの処理が見当たらないため、こちらから直接出す。2026-12-02 にユーザーが選んだ）。
+  審判システムの集計サーバが `position/raw` から同じトピックを出すようになったら二重になるので `--publish raw`（`position/raw` だけ）にする。別プロセスで、審判システムが止まっても測位は変わらない。`theta` は送らない。測位サーバの本体に MQTT を入れない（「UDP のみ」の例外はこの橋渡しだけ）。
+  **審判システムへの影響を最小限にする**（ユーザーの希望。2026-12-02）ため、既定は**審判システムで出撃したロボットの位置だけ**を送る: 審判システムの `game/playerView` を**読むだけ**（購読はこの 1 つだけ。返信なし）で出撃枠を知り、
+  Tag のロボット名とチームコード（`teamName`）が同じものだけを、その枠の ID で送る（`--select sortie` / `--match team`。CoRE-1 で同じチームが複数台なら `TKG/Attacker`）。出撃の情報が来ない・5 秒途切れたら何も送らない。審判システムのコードは変えない
+  測位サーバのダッシュボードの DUMMY ボタンとの整合（2026-12-02）: ダミーは Tag の名前がチームコードでも出る（`Live._dummy_by_name`）。橋渡しは `--live-only` ではダミーを送らず、`--with-dummy` で LIVE と DUMMY だけ送る（ログの再生は送らない）。
+  ダミーのフレームは、チームコードでも `RED 1` でも出撃枠に対応づける（LIVE はチームコードだけ）。
+  測位サーバの PC と審判システムの PC は別（ユーザーに聞いた。2026-12-02）。橋渡しは測位サーバの PC で動かし、審判 PC のブローカー（1883）へ LAN 越しにつなぐ。両方の PC の時計をそろえる（`updatedAt` の途絶判定のため。`docs/API.md`）。
+  CoRE-1 のフィールドの大きさが、こちら（CAD の 27.6 × 18.4 m）と審判システム（24 × 15 m）で違う（`docs/API.md` の最後）
 - 位置の出力は 20Hz（測定と同じ。2026-11-28、5Hz から）。配信に速度と進行方向（`vx, vy, speed_mps, heading_deg`）を足した。進行方向は動きの向きで、機体の向きではない（`docs/API.md`）
 - **リーグ（CoRE-1 / CoRE-2）はダッシュボードのボタンで切り替える**（2026-11-28。`simulator/config/leagues.yaml`、`uwbsim/league.py`、サーバの `Live.switch_league`・`POST /api/league`）。
   切り替わるのはフィールドの形・Anchor と基準点の座標・Tag の一覧・校正の保存先（`calibration.core-1.json` など、リーグごとに別のファイル）。既定は CoRE-2。

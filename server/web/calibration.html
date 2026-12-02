@@ -207,6 +207,7 @@ a.card:hover { border-color: var(--orange); }
       <button data-tab="reference">基準点</button>
       <button data-tab="tags">Tag <span class="bdg" id="bdgTags"></span></button>
       <button data-tab="field">フィールドと測位</button>
+      <button data-tab="settings">設定の保存・読み出し</button>
       <div class="grp">校正</div>
       <button data-tab="antenna">アンテナ遅延</button>
       <button data-tab="autocal">自動校正</button>
@@ -257,6 +258,22 @@ a.card:hover { border-color: var(--orange); }
           </details>
         </div>
       </div>
+      <div class="panel" id="venuePanel" style="margin-top:16px">
+        <h2>会場シミュレータ <small>Anchor の置き方を 3D で考えて、案をここへ</small><span class="right" id="venueState"></span></h2>
+        <div id="venueProposal"></div>
+        <div class="row">
+          <button class="btn" id="venueOpen" title="会場シミュレータ（CoRE-Venue-Sim）を専用のウィンドウで開きます。開くと、いまのこの設定（リーグ・Anchor・基準点・Tag の高さ）が読み込まれます">会場シミュレータを開く</button>
+          <button class="btn ghost" id="venueBrowse" type="button" style="display:none" title="いつものブラウザで開きます">ブラウザで開く</button>
+        </div>
+        <div class="note" id="venueNote"></div>
+        <details><summary>くわしく</summary>
+          <div class="note">会場シミュレータは、柱などの障害物・人・Anchor の置き方を変えながら、電波の見通しと位置の誤差を 3D で確かめるソフトです（別のフォルダ <b>CoRE-Venue-Sim</b>）。
+            ここから開くと、いまの設定が読み込まれた状態で始まります。考えた配置は、会場シミュレータの「確認」の「測位サーバに案として送る」で、ここへ送ります。<br>
+            <b>送られた案は、測位には使われません。</b>ここに出て、「編集欄に読み込む」を押すと上の表と地図に入ります。差を見て、よければ「適用」を押します（適用すると測位をやり直し、基準点バイアスを消します）。<br>
+            Anchor の ID は Tab5 の ID（<b>set id N</b>）です。会場シミュレータで台数や置き場所を変えたときは、どの Tab5 をどこへ置くか、ID を確かめてから適用してください。<br>
+            基準点は会場シミュレータが 1 つだけ持つので、案に入っているのは先頭の基準点の位置です。ほかの基準点は変わりません。</div>
+        </details>
+      </div>
     </section>
 
     <!-- ============ REFERENCE ============ -->
@@ -302,6 +319,8 @@ a.card:hover { border-color: var(--orange); }
         <h2>Tag <small>高さ・取得元 IP の予定</small><span class="right" id="tgSaved"></span></h2>
         <div class="note"><b>高さ</b>は、床から Tag のアンテナまでの高さ [m]（巻尺で測った値）です。UWB の測位は高さを推定できないので、正しい高さを入れないと位置がずれます。</div>
         <div class="stat" id="tgStat"></div>
+        <label class="row" style="gap:8px;margin:6px 0;cursor:pointer" title="ON にすると、IP の予定を登録した Tag のうち、その IP から来た報告だけを追跡します。予定のない Tag や、違う IP から来た報告は使いません（基準点は対象外）">
+          <input type="checkbox" id="tgIpFilter"> <b>登録した IP から来た Tag の報告だけを使う</b> <span class="dim" id="tgIpFilterNote"></span></label>
         <div class="scroll" id="tgList"></div>
         <div class="note" id="tgNote"></div>
         <form id="tgAddForm" class="row">
@@ -355,6 +374,34 @@ a.card:hover { border-color: var(--orange); }
           <button class="btn ghost" id="solDiscard" disabled>入力を戻す</button>
           <button class="btn danger" id="solRevertAll" style="display:none">すべて設定ファイルの値に戻す</button>
         </div>
+      </div>
+    </section>
+
+    <!-- ============ 設定の保存・読み出し ============ -->
+    <section class="tab" id="tab-settings">
+      <div class="sec-head"><h1>設定の保存・読み出し</h1>
+        <div class="lead">このページで決めた設定（Anchor の台数・座標、基準点、Tag の高さ、フィールドの大きさ、測位の設定、アンテナ遅延の値、静止点など）を、
+          名前をつけて残したり、ファイルで持ち出したりできます。設定はリーグ（CoRE-1 / CoRE-2）ごとに別です。</div></div>
+      <div class="panel">
+        <h2>名前をつけて保存 <small>この PC に残す</small><span class="right" id="stLeague"></span></h2>
+        <div class="note">いまの設定に名前をつけて残します。会場や試合ごとに保存しておくと、あとで 1 回の操作で呼び出せます。同じ名前で保存すると上書きします。</div>
+        <div class="row">
+          <label class="f">名前<input id="stName" type="text" maxlength="40" placeholder="例: 会場A 本番" style="width:240px"></label>
+          <button class="btn" id="stSave" style="align-self:flex-end">いまの設定を保存</button>
+        </div>
+        <div id="stList"></div>
+        <div class="note dim" id="stDir"></div>
+      </div>
+      <div class="panel">
+        <h2>ファイルで受け渡し <small>別の PC に移す・バックアップ</small></h2>
+        <div class="note">ファイルに書き出すと、ほかの PC のサーバにも読み込めます。ブラウザの保存先（ダウンロード）に <b>uwb-settings_リーグ名_日時.json</b> ができます。</div>
+        <div class="row">
+          <a class="btn ghost" id="stExport" href="/api/settings/export" download style="display:inline-flex;align-items:center;text-decoration:none">ファイルに書き出す</a>
+          <button class="btn ghost" id="stImportBtn">ファイルから読み込む…</button>
+          <input type="file" id="stImportFile" accept=".json,application/json" style="display:none">
+        </div>
+        <div class="note warn">読み込むと、いまの設定は置き換わり、測位をやり直します（学習した基準点バイアスは、Anchor と基準点の座標が同じなら残ります）。
+          戻したくなりそうなときは、先に上で名前をつけて保存してください。別のリーグのファイルは読み込めません。</div>
       </div>
     </section>
 
@@ -520,9 +567,9 @@ const A = (i) => "A" + i;
 const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const COL = { green: cssv("--green-l"), amber: cssv("--amber"), red: cssv("--red-l"), orange: cssv("--orange"), field: cssv("--field"), muted: cssv("--muted"), border: cssv("--border"), blue: "#5B9CFF" };
 
-const TABS = ["overview", "anchors", "reference", "tags", "field", "antenna", "autocal", "static", "debug"];
+const TABS = ["overview", "anchors", "reference", "tags", "field", "settings", "antenna", "autocal", "static", "debug"];
 /* どの節が、どのデータを使うか（その節を開いている間だけ取りに行く） */
-const NEED = { overview: ["calib", "tags"], anchors: ["calib"], reference: ["calib"], tags: ["tags"], field: ["calib"], antenna: ["calib"], autocal: ["calib"], static: ["calib"], debug: ["debug"] };
+const NEED = { overview: ["calib", "tags"], anchors: ["calib"], reference: ["calib"], tags: ["tags"], field: ["calib"], settings: [], antenna: ["calib"], autocal: ["calib"], static: ["calib"], debug: ["debug"] };
 let calib = null, live = null, debug = null, tagsData = null, tab = "overview", selectedResult = null;
 const dirtyCur = {};      // 打ちかけの「今の設定値」（保存するまで、サーバの値で上書きしない）
 /* サーバが新しい版か（setup を返すか）。古い版では、Anchor の追加・削除と測位の設定は使えない */
@@ -552,9 +599,75 @@ function showTab(t) {
   document.querySelectorAll("#side button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + t));
   $("view").scrollTop = 0;
+  if (t === "settings") loadPresets();
   refreshNow();
 }
 document.querySelectorAll("#side button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+/* ---------- 設定の保存・読み出し ---------- */
+let presets = null;
+async function loadPresets() {
+  try {
+    presets = await fetch("/api/presets", { cache: "no-store" }).then((r) => r.json());
+  } catch (e) { return toast("サーバに接続できません", true); }
+  renderPresets();
+}
+function presetSummary(m) {
+  const a = [m.anchors ? `Anchor ${m.anchors} 台` : "Anchor は設定ファイルのまま"];
+  if (m.tags) a.push(`Tag ${m.tags}`);
+  if (m.solver) a.push(`測位の設定 ${m.solver} 項目`);
+  if (m.field) a.push("フィールドの大きさ");
+  if (m.points) a.push(`静止点 ${m.points}`);
+  return a.join(" ・ ");
+}
+function renderPresets() {
+  if (!presets) return;
+  $("stLeague").textContent = "リーグ: " + presets.league;
+  const ok = presets.available && presets.writable;
+  $("stSave").disabled = !ok; $("stName").disabled = !ok;
+  $("stDir").textContent = !presets.available ? "この起動は校正ファイルを使わないので、名前をつけた保存は使えません（ファイルでの受け渡しは使えます）。"
+    : !presets.writable ? "ログの再生中は、保存・削除できません（読み出しはできます）。" : "保存先: " + presets.dir;
+  $("stList").innerHTML = presets.items.length
+    ? `<div class="scroll"><table><tr><th>名前</th><th>保存した時刻</th><th>中身</th><th></th></tr>` + presets.items.map((it) =>
+        `<tr><td><b>${esc(it.name)}</b></td><td class="dim">${esc(it.saved_at)}</td><td class="dim" style="white-space:normal;text-align:left">${esc(presetSummary(it.summary))}</td>
+         <td><button class="btn small" data-load="${esc(it.name)}">読み出す</button> <button class="btn small danger" data-del="${esc(it.name)}"${presets.writable ? "" : " disabled"}>削除</button></td></tr>`).join("") + "</table></div>"
+    : `<div class="empty">まだ保存がありません</div>`;
+  $("stList").querySelectorAll("[data-load]").forEach((b) => b.addEventListener("click", () => presetLoad(b.dataset.load)));
+  $("stList").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => presetDelete(b.dataset.del)));
+}
+/* 読み出し・読み込みのあとは、画面で打ちかけの値を捨てる（読み込んだ値で表示し直すため） */
+function dropDrafts() {
+  draftAn = null; dirtyField = false;
+  for (const o of [dirtySol, dirtyRef, dirtyTag, dirtyRefIp, dirtyCur]) for (const k in o) delete o[k];
+}
+async function presetSave() {
+  const name = $("stName").value.trim();
+  if (!name) return toast("名前を入れてください", true);
+  if (presets && presets.items.some((x) => x.name === name.replace(/\s+/g, " ")) && !confirm(`「${name}」はもうあります。上書きしますか？`)) return;
+  const r = await api("preset_save", { name });
+  if (r) { toast(r.overwritten ? `「${r.name}」を上書き保存しました` : `「${r.name}」として保存しました`); $("stName").value = ""; loadPresets(); }
+}
+async function presetLoad(name) {
+  if (!confirm(`「${name}」の設定を読み出しますか？\n\nいまの設定は置き換わり、測位をやり直します。\n（いまの設定を残したいときは、先に名前をつけて保存してください）`)) return;
+  const r = await api("preset_load", { name });
+  if (r) { dropDrafts(); toast(`「${r.name}」を読み出しました。基準点バイアスは、座標が同じなら残っています`); loadPresets(); }
+}
+async function presetDelete(name) {
+  if (!confirm(`保存「${name}」を削除しますか？（元に戻せません）`)) return;
+  const r = await api("preset_delete", { name });
+  if (r) { toast(`「${r.name}」を削除しました`); loadPresets(); }
+}
+$("stSave").addEventListener("click", presetSave);
+$("stName").addEventListener("keydown", (e) => { if (e.key === "Enter") presetSave(); });
+$("stImportBtn").addEventListener("click", () => $("stImportFile").click());
+$("stImportFile").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  let data;
+  try { data = JSON.parse(await f.text()); } catch (err) { return toast("JSON のファイルとして読めません: " + f.name, true); }
+  if (!confirm(`「${f.name}」を読み込みますか？\n\nいまの設定は置き換わり、測位をやり直します。`)) return;
+  const r = await api("settings_import", { data });
+  if (r) { dropDrafts(); toast(`「${f.name}」を読み込みました`); loadPresets(); }
+});
 
 /* ---------- 概要 ---------- */
 function alertHtml(cls, text, href) { return `<a class="alert ${cls}" href="${href}"><span>${text}</span><span class="go">${href === "#" ? "" : "開く &rarr;"}</span></a>`; }
@@ -577,6 +690,7 @@ function renderOverview() {
   if (nAn < L2.min) al.push(alertHtml("err", `Anchor が ${nAn} 台です。測位には ${L2.min} 台以上が必要です。`, "#anchors"));
   if (moved.length) al.push(alertHtml("err", `Anchor ${moved.map(A).join("・")} が動いた可能性があります（ペアの距離が 5 cm 以上変わりました）。座標を確かめてください。`, "#anchors"));
   if (L && silent.length && nAn >= L2.min) al.push(alertHtml("warn", `Anchor ${silent.map(A).join("・")} から電波が届いていません。置いた台数と合っているか確かめてください（台数は「Anchor」で変えられます）。`, "#anchors"));
+  if (c.venue && c.venue.proposal) al.push(alertHtml("warn", `会場シミュレータから配置の案（Anchor ${c.venue.proposal.anchors.length} 台）が届いています。確かめて、よければ適用してください。`, "#anchors"));
   if (!c.reference.online) al.push(alertHtml("warn", "基準点ノードがオフラインです。基準点補正が学習できません。", "#reference"));
   if (c.reference.correction === false) al.push(alertHtml("warn", "基準点補正が OFF です（比べるための設定です）。", "#reference"));
   if (unreg.length) al.push(alertHtml("warn", `Tag ${unreg.map((t) => t.id).join("・")} が未登録です。高さを入れるまで測位しません。`, "#tags"));
@@ -893,6 +1007,7 @@ function renderAnchorEdit(force) {
       }).join("") + `</table>`;
   }
   if (anDrag === null) drawAnchorMap();
+  venueStatus(false); renderVenue();
 }
 $("anEdit").addEventListener("input", (e) => {
   const tr = e.target.closest("tr[data-i]"); if (!tr) return;
@@ -944,6 +1059,76 @@ $("anApply").addEventListener("click", () => {
     return api("set_positions", { values }).then((r) => { if (r) { draftAn = null; toast("Anchor の位置を変えました。基準点バイアスを学習し直してください"); } });
   }
   api("set_anchors", { anchors: sorted }).then((r) => { if (r) { draftAn = null; toast(`Anchor を ${sorted.length} 台にしました。基準点バイアスを学習し直してください`); } });
+});
+
+/* ---------- 会場シミュレータとの連携（docs/VENUE_LINK.md） ----------
+   会場シミュレータから届いた案（calib.venue.proposal）は測位に使わない。編集欄（draftAn）に読み込み、差を見て、いつもの「適用」で変える。 */
+let venueSt = null, venueAt = 0, venueSig = "";
+async function venueStatus(force) {
+  if (!force && Date.now() - venueAt < 5000) return;
+  venueAt = Date.now();
+  try { venueSt = await fetch("/api/venue/status", { cache: "no-store" }).then((r) => r.json()); } catch (e) { venueSt = null; }
+  renderVenue();
+}
+const venueProp = () => (calib && calib.venue && calib.venue.proposal) || null;
+function venueDiff(pr) {      // 案といまの Anchor の違い（anDiff と同じ見方）
+  const cur = new Map(calib.anchors.map((a) => [a.id, a.pos])), nw = new Map(pr.anchors.map((a) => [a.id, a.pos]));
+  return {
+    added: [...nw.keys()].filter((id) => !cur.has(id)).sort((a, b) => a - b),
+    removed: [...cur.keys()].filter((id) => !nw.has(id)).sort((a, b) => a - b),
+    moved: [...nw.keys()].filter((id) => cur.has(id)).map((id) => ({ id, cm: Math.hypot(...nw.get(id).map((v, k) => v - cur.get(id)[k])) * 100 })).filter((m) => m.cm > 0.05).sort((a, b) => a.id - b.id),
+  };
+}
+function renderVenue() {
+  if (!calib || tab !== "anchors") return;
+  const pr = venueProp(), st = venueSt, lg = calib.venue ? calib.venue.league : null;
+  const sig = JSON.stringify([pr, lg, st && [st.found, st.running, st.url], calib.anchors, calib.reference.refs.map((r) => r.pos), Math.floor(Date.now() / 30000)]);
+  if (sig === venueSig) return;       // 変わっていなければ作り直さない（押している途中のボタンが消えないように）
+  venueSig = sig;
+  $("venueState").innerHTML = !st ? "" : st.running ? `<span class="pill ok">起動中</span>` : st.found ? `<span class="pill">未起動</span>` : `<span class="pill warn">見つかりません</span>`;
+  $("venueOpen").disabled = !!st && !st.found;
+  $("venueBrowse").style.display = st && st.running ? "" : "none";
+  $("venueNote").textContent = st && !st.found ? "会場シミュレータ（CoRE-Venue-Sim）がこのリポジトリの隣に見つかりません。環境変数 CORE_VENUE_SIM でフォルダを指定してサーバを起動し直してください。"
+    : st && st.running ? "会場シミュレータは起動しています。「確認」タブの「測位サーバとの連携」から、このサーバの設定を読み込んだり、案を送ったりできます。" : "";
+  if (!pr) { $("venueProposal").innerHTML = ""; return; }
+  const d = venueDiff(pr), same = pr.league === lg, ago = Math.max(0, Math.round(Date.now() / 1000 - pr.at));
+  const ref = pr.reference ? calib.reference.refs[0] : null, refMoved = ref && Math.hypot(...pr.reference.map((v, k) => v - ref.pos[k])) > 0.0005;
+  $("venueProposal").innerHTML = `<div class="alert ${same ? "warn" : "err"}" style="margin-top:10px;display:block">` +
+    `<b>会場シミュレータから配置の案が届いています</b>（${pr.anchors.length} 台、${ago < 90 ? `${ago} 秒前` : `${Math.round(ago / 60)} 分前`}）` +
+    (pr.note ? `<div class="note">メモ: ${esc(pr.note)}</div>` : "") +
+    (same ? "" : `<div class="bad">⚠ 案のリーグ（${esc(pr.league)}）と、いまのリーグ（${esc(lg)}）が違います。「概要」でリーグを切り替えてから読み込んでください。</div>`) +
+    `<div style="margin-top:6px">${diffHtml(d) || `<span class="dim">Anchor はいまと同じです。</span>`}</div>` +
+    `<div class="note">${pr.anchors.map((a) => `${A(a.id)} (${a.pos.map((v) => v.toFixed(2)).join(", ")})`).join(" / ")}</div>` +
+    (refMoved ? `<div class="note">基準点 R${ref.id}: (${pr.reference.map((v) => v.toFixed(2)).join(", ")})（いま (${ref.pos.map((v) => v.toFixed(2)).join(", ")})）</div>` : "") +
+    `<div class="row"><button class="btn" id="venueLoad" ${same ? "" : "disabled"}>Anchor を編集欄に読み込む</button>` +
+    (refMoved ? `<button class="btn ghost" id="venueRef" ${same ? "" : "disabled"} title="すぐ適用します。位置を変えた基準点の学習済みの値は消えます">基準点も案の位置にする</button>` : "") +
+    `<button class="btn ghost" id="venueDrop">案を捨てる</button></div></div>`;
+}
+$("venuePanel").addEventListener("click", async (e) => {
+  const id = e.target.id, pr = venueProp();
+  if (id === "venueOpen") {
+    try {
+      const j = await fetch("/api/venue/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json());
+      if (!j.ok) toast(String(j.error || "開けませんでした"), true);
+      else toast(j.already ? "会場シミュレータはもう起動しています（そのウィンドウを見てください）" : "会場シミュレータを起動しました。開くまで数秒かかります");
+    } catch (err) { toast("サーバに接続できません", true); }
+    venueStatus(true);
+  } else if (id === "venueBrowse" && venueSt && venueSt.url) {
+    window.open(venueSt.url, "_blank", "noopener");
+  } else if (id === "venueLoad" && pr) {
+    draftAn = pr.anchors.map((a) => ({ id: a.id, pos: a.pos.slice() }));
+    renderAnchorEdit(true);
+    toast("編集欄に読み込みました。差を確かめて、「適用」を押してください");
+    $("anApply").scrollIntoView({ block: "center", behavior: "smooth" });
+  } else if (id === "venueRef" && pr && pr.reference) {
+    const refs = calib.reference.refs, ref = refs[0];
+    if (!confirm(`基準点 R${ref.id} の位置を (${pr.reference.map((v) => v.toFixed(3)).join(", ")}) にしますか？\n\n位置を変えた基準点の学習済みの値は消えます。`)) return;
+    const values = refs.map((r, i) => ({ id: r.id, pos: i === 0 ? pr.reference.slice() : r.pos.slice() }));
+    api("references", { values }).then((r) => { if (r) toast(`基準点 R${ref.id} の位置を変えました`); });
+  } else if (id === "venueDrop") {
+    await fetch("/api/venue/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+    refreshNow();
+  }
 });
 
 /* ---------- フィールドと測位 ---------- */
@@ -1120,7 +1305,7 @@ $("resetBias").addEventListener("click", () => { if (confirm("すべての基準
 /* ---------- TAGS ---------- */
 const dirtyTag = {};      // 打ちかけの名前・高さ（適用するまで、サーバの値で上書きしない）
 const tagVal = (t, f) => (dirtyTag[t.id + ":" + f] !== undefined ? dirtyTag[t.id + ":" + f] : f === "z" ? (t.z === null ? "" : t.z) : t.robot);
-const STATUS_PILL = { TRACKING: ["ok", "測位中"], STALE: ["warn", "途切れた"], ACQUIRING: ["warn", "測位の準備中"], "NO DATA": ["", "報告なし"], UNREGISTERED: ["err", "未登録"] };
+const STATUS_PILL = { TRACKING: ["ok", "測位中"], STALE: ["warn", "途切れた"], ACQUIRING: ["warn", "測位の準備中"], "NO DATA": ["", "報告なし"], UNREGISTERED: ["err", "未登録"], DISABLED: ["", "使わない"], "IP BLOCKED": ["err", "IP で除外"] };
 const srcCell = (t) => t.ip ? `${esc(t.ip)}<small class="dim">:${t.port}</small>` + (t.multi_source ? ` <span class="pill err" title="同じ id が別の IP からも同時に来ています。2 台が同じ node_id になっていないか確認してください">重複</span>` : "") : `<span class="dim">-</span>`;
 const ipVal = (t) => (dirtyTag[t.id + ":ip"] !== undefined ? dirtyTag[t.id + ":ip"] : t.expected_ip || "");
 const ipInput = (t) => `<input class="txt tip" data-f="ip" maxlength="45" value="${esc(ipVal(t))}" placeholder="192.168.1.10" style="text-transform:none;width:130px">` +
@@ -1135,19 +1320,20 @@ function renderTags() {
   const live_ = tags.filter((t) => t.age !== null && t.age < 2);
   $("tgSaved").textContent = d.persistent ? `${d.league.label} の設定に保存` : "保存しません（再生中、またはログの保存先なし）";
   $("tgStat").innerHTML = [
-    ["登録済みの Tag", `${reg.length} 台`],
+    ["登録済みの Tag", `${reg.length} 台` + (reg.some((t) => !t.enabled) ? `（使う ${reg.filter((t) => t.enabled).length} 台）` : "")],
     ["報告が来ている", `${live_.length} 台（これまでに ${seen.length} 台）`],
     ["未登録", unreg.length ? `<span class="bad">${unreg.length} 台（Tag ${unreg.map((t) => t.id).join(", ")}）</span>` : "0 台"],
     ["IP の予定", `${reg.filter((t) => t.expected_ip).length} / ${reg.length} 台に登録済み` + (tags.some((t) => t.ip_status === "mismatch") ? ` <span class="bad">（違う IP から ${tags.filter((t) => t.ip_status === "mismatch").length} 台）</span>` : "")],
     ["IP の重複", tags.some((t) => t.multi_source) ? `<span class="bad">あり</span>` : "なし"],
   ].map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join("");
   const list = $("tgList");
-  if (!busy(list)) list.innerHTML = tags.length ? `<table><tr><th>ID</th><th>ロボット名</th><th>高さ [m]</th><th>設定ファイルの高さ</th><th>予定の IP</th><th>取得元</th><th>最後の報告</th><th>報告 [Hz]</th><th>UDP 損失</th><th>状態</th><th></th></tr>` +
+  if (!busy(list)) list.innerHTML = tags.length ? `<table><tr><th title="チェックを外すと、登録は残したまま、測位・画面・配信から外します">使う</th><th>ID</th><th>ロボット名</th><th>高さ [m]</th><th>設定ファイルの高さ</th><th>予定の IP</th><th>取得元</th><th>最後の報告</th><th>報告 [Hz]</th><th>UDP 損失</th><th>状態</th><th></th></tr>` +
     tags.map((t) => {
       const [cls, label] = STATUS_PILL[t.status] || ["", t.status];
       const changed = ["z", "robot", "ip"].some((f) => dirtyTag[t.id + ":" + f] !== undefined);
       const entered = t.z_source === "entered";
-      return `<tr data-id="${t.id}" data-reg="${t.registered ? 1 : 0}"><td>#${t.id}</td>` +
+      return `<tr data-id="${t.id}" data-reg="${t.registered ? 1 : 0}" ${t.enabled === false ? 'style="opacity:.55"' : ""}>` +
+        `<td><input type="checkbox" class="tgen" ${t.enabled !== false ? "checked" : ""} ${t.registered ? "" : "disabled"} title="${t.registered ? "実際に使う（外すと使わない）" : "登録すると選べます"}"></td><td>#${t.id}</td>` +
         `<td><input class="txt tn" data-f="robot" maxlength="32" value="${esc(tagVal(t, "robot"))}" placeholder="RED 1" style="text-transform:none;width:120px"></td>` +
         `<td><input class="num tz" data-f="z" type="number" step="0.001" min="0" max="${d.z_max}" value="${esc(tagVal(t, "z"))}" placeholder="${t.registered ? "" : "必須"}"></td>` +
         `<td class="${t.z_config === null || t.z_config === undefined ? "dim" : entered && t.z !== t.z_config ? "warnc" : ""}">${t.z_config === null || t.z_config === undefined ? "-" : t.z_config.toFixed(3)}</td>` +
@@ -1162,6 +1348,8 @@ function renderTags() {
   $("tgNote").innerHTML = (d.dummy ? `<div class="warnc">ダミーを表示中です。取得元・位置・報告は偽です（IP と高さの予定は、本物の設定として保存されます）。</div>` : "") + (unreg.length ? `<div class="warnc">未登録の Tag は、高さが分かるまで測位をしません。高さを入れて「登録」を押してください。</div>` : "") +
     multi.map((t) => `<div class="bad">Tag ${t.id}: ${t.sources.filter((x) => x.age <= 10).map((x) => esc(x.ip)).join(" と ")} の両方から、同じ id で報告が来ています。RPi の node_id を確認してください。</div>`).join("") +
     `<div>高さと IP は「適用」を押すまで反映されません。高さを変えた Tag は、測位をやり直します（位置が出るまで 1 秒ほどかかります）。IP の予定は、測位には影響しません。</div>`;
+  const ipf = $("tgIpFilter"); if (document.activeElement !== ipf) ipf.checked = !!d.ip_filter;
+  $("tgIpFilterNote").textContent = d.ip_filter ? `ON（使わなかった報告 ${d.ip_rejected} 件）` : "OFF（どの IP の報告も使います）";
   $("tgRevertAll").style.display = tags.some((t) => t.z_source === "entered") ? "" : "none";
   const idIn = $("tgAddId"); if (!idIn.value && document.activeElement !== idIn) idIn.value = Math.min(255, Math.max(0, ...tags.map((t) => t.id)) + 1);
   const refIp = (r) => dirtyRefIp[r.id] !== undefined ? dirtyRefIp[r.id] : r.expected_ip || "";
@@ -1192,6 +1380,17 @@ $("tgRefs").addEventListener("click", (e) => {
   } else if (e.target.classList.contains("rpadopt")) {
     api("adopt_ips", { kind: "ref", ids: [rid] }).then((j) => { if (j) { delete dirtyRefIp[rid]; toast(`基準点 ${rid} の予定の IP を、いまの取得元にしました`); } });
   }
+});
+$("tgList").addEventListener("change", (e) => {
+  if (!e.target.classList.contains("tgen")) return;
+  const tr = e.target.closest("tr[data-id]"), id = Number(tr.dataset.id), t = tagsData.tags.find((x) => x.id === id), on = e.target.checked;
+  if (!t || !t.registered) return;
+  api("tags", { values: [{ id, antenna_z: t.z, enabled: on }] }).then((j) => { if (j) toast(on ? `Tag ${id} を使います` : `Tag ${id} は使いません（登録は残ります）`); else e.target.checked = !on; });
+});
+$("tgIpFilter").addEventListener("change", (e) => {
+  const on = e.target.checked;
+  if (on && !confirm("登録した IP から来た Tag の報告だけを使います。\n\nIP の予定がない Tag と、違う IP から来た報告は追跡しません（基準点は対象外）。\nIP の予定を入れていない Tag があると、位置が出なくなります。よろしいですか？")) { e.target.checked = false; return; }
+  api("ip_filter", { on }).then((j) => { if (j) toast(on ? "IP フィルタを ON にしました" : "IP フィルタを OFF にしました"); else e.target.checked = !on; });
 });
 $("tgList").addEventListener("input", (e) => {
   const tr = e.target.closest("tr[data-id]"); if (!tr || !e.target.dataset.f) return;
@@ -1441,6 +1640,7 @@ function renderHeader() {
   $("bdgTags").textContent = live.tags ? live.tags.length : "";
 }
 function renderTab() {
+  if (tab === "settings") return;      // この節は、開いたとき・操作したときだけ取りに行く（打っている名前が消えないように）
   if (tab === "debug") return renderDebug();
   if (tab === "tags") return tagsData && renderTags();
   if (!calib) return;

@@ -57,6 +57,15 @@ ok "setup page backend"
 echo "== tag source IP presets (register IPs before the RPis connect; match / mismatch; adopt)"; python3 server/test_ip_presets.py simulator/out/raw.log >/tmp/t_ip.log 2>&1 || { tail -40 /tmp/t_ip.log; exit 1; }
 ok "IP presets"
 
+echo "== tag use/don't use, and IP filter (track only Tags from their registered IP)"; python3 server/test_tag_enable.py simulator/out/raw.log >/tmp/t_enable.log 2>&1 || { tail -40 /tmp/t_enable.log; exit 1; }
+ok "tag enable / IP filter"
+
+echo "== settings save / load (named saves on this PC, export / import a file; per league)"; python3 server/test_settings_io.py simulator/out/raw.log >/tmp/t_settings_io.log 2>&1 || { tail -40 /tmp/t_settings_io.log; exit 1; }
+ok "settings save / load"
+
+echo "== venue simulator link (scenario out, proposal in, launch; the proposal never changes the live anchors)"; python3 server/test_venue_link.py >/tmp/t_venue.log 2>&1 || { tail -40 /tmp/t_venue.log; exit 1; }
+ok "venue simulator link"
+
 echo "== dummy robots (made-up robots while nothing is connected)"; python3 server/test_dummy.py simulator/out/raw.log >/tmp/t_dummy.log 2>&1 || { tail -40 /tmp/t_dummy.log; exit 1; }
 ok "dummy robots"
 
@@ -86,6 +95,8 @@ ok "server self-calibration"
 
 echo "== distribution API (UDP / WebSocket / HTTP)"; python3 server/test_publish.py simulator/out/raw.log >/tmp/t_pub.log 2>&1 || { tail -40 /tmp/t_pub.log; exit 1; }
 ok "distribution API"
+echo "== bridge to the referee system (send-only MQTT; fake broker and mosquitto)"; python3 server/test_aref_bridge.py simulator/out/raw.log >/tmp/t_aref.log 2>&1 || { tail -40 /tmp/t_aref.log; exit 1; }
+ok "bridge to the referee system"
 
 echo "== league switch (CoRE-1 / CoRE-2): config, field shape, server, per-league calibration files, logo"; python3 simulator/test_league.py >/tmp/t_lg1.log 2>&1 && python3 server/test_league.py simulator/out/raw.log >/tmp/t_lg2.log 2>&1 || { tail -40 /tmp/t_lg1.log /tmp/t_lg2.log; exit 1; }
 ok "league switch"

@@ -33,10 +33,22 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TITLE = "CoRE Positioning"
-ICON = "network-wireless"
+ICON_FILE = os.path.join(HERE, "web", "app-icon.png")      # 作り直すのは make_icon.py
+ICON = "network-wireless"                                   # ファイルが無いときのテーマのアイコン
 APP_ID = "core-positioning-setup"      # ウィンドウの識別名。CoRE-Positioning-Aggregator の desktop_app.py（core-positioning-system）と分ける（両方のアイコンを並べても混ざらないように）
 LOG_DIR = os.path.join(HERE, "logs")
 SERVER_LOG = os.path.join(LOG_DIR, "desktop_server.log")
+
+
+def set_icon(window):
+    """ウィンドウのアイコン。専用の画像があればそれ、無ければテーマのアイコン。"""
+    try:
+        if os.path.isfile(ICON_FILE):
+            window.set_icon_from_file(ICON_FILE)
+            return
+    except Exception:
+        pass
+    window.set_icon_name(ICON)
 
 
 # ---------- 画面に出すメッセージ（端末がないので、ダイアログで知らせる） ----------
@@ -53,7 +65,7 @@ def show_error(msg):
             raise RuntimeError("no display")
         d = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE, text=TITLE)
         d.format_secondary_text(msg)
-        d.set_icon_name(ICON)
+        set_icon(d)
         d.run()
         d.destroy()
         return
@@ -182,7 +194,7 @@ def run_webkit_window(url, port):
     GLib.set_prgname(APP_ID)
     GLib.set_application_name(TITLE)
     win = Gtk.Window(title=TITLE)
-    win.set_icon_name(ICON)
+    set_icon(win)
     win.set_default_size(1440, 900)
     win.connect("destroy", Gtk.main_quit)
 

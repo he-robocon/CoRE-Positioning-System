@@ -244,7 +244,7 @@ class Server:
             # リーグ（CoRE-1 / CoRE-2）で違うフィールドの形。設定に field_file がなければ config/field.yaml
             self.occluder = _field.Occluder.from_field(_field.load(cfg.get("field_file")))
         self.bias_by_ref: dict[int, dict] = {rid: {} for rid in self.refs}    # 基準点ごとの (i, j) -> [推定値, 標本数]
-        self.tag_z = {t["id"]: t["antenna_z"] for t in cfg["tags"]}
+        self.tag_z = {t["id"]: t["antenna_z"] for t in cfg["tags"] if t.get("enabled", True)}      # 使わない Tag（enabled: false）は追跡しない
         self.nodes: dict[tuple, NodeState] = {}
         self.bias: dict[tuple, list] = {}                 # (i, j) -> [推定値, 標本数]。基準点ごとの値を合わせたもの（Tag の補正に使う）
         self.anchor_seen: dict[tuple, float] = {}         # 重複除去・監視用 (anchor_id, seq) -> 最初に受信した時刻

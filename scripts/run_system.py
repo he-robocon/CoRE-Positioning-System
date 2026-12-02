@@ -41,6 +41,7 @@ from uwbsim import protocol as P  # noqa: E402
 
 TAGD = os.path.join(ROOT, "rpi-tagd", "uwb-tagd")
 SERVER = os.path.join(ROOT, "server", "live_server.py")
+BRIDGE = os.path.join(ROOT, "server", "aref_bridge.py")
 DEFAULT_LOG = os.path.join(ROOT, "simulator", "out", "raw.log")
 DEFAULT_CONFIG = os.path.join(ROOT, "simulator", "config", "server.yaml")
 
@@ -99,7 +100,10 @@ class System:
     """測位サーバ 1 つ ＋ uwb-tagd（疑似無線）× ノード数 ＋ 疑似の電波の送り手"""
 
     def __init__(self, log_path=DEFAULT_LOG, config=DEFAULT_CONFIG, http_port=8080, udp_port=47100,
-                 base_port=47200, log_dir=None, speed=1.0, seconds=None, quiet=False):
+                 base_port=47200, log_dir=None, speed=1.0, seconds=None, quiet=False,
+                 aref_mqtt=None, aref_udp_port=47101, aref_all=False):
+        self.aref_all = aref_all
+        self.aref_mqtt, self.aref_udp_port = aref_mqtt, aref_udp_port      # 審判システムの MQTT ブローカー（HOST[:PORT]）。None なら橋渡しは起動しない
         self.log_path, self.config = log_path, config
         self.http_port, self.udp_port, self.base_port = http_port, udp_port, base_port
         self.speed, self.seconds, self.quiet = speed, seconds, quiet
@@ -138,9 +142,18 @@ class System:
             raise RuntimeError(f"ERROR: HTTP port {self.http_port} is in use -> stop the other server, or use --http-port")
         self.ensure_built()
         self.say(f"starting the positioning server (http {self.http_port}, udp {self.udp_port}) ...")
-        self._spawn("server", [sys.executable, SERVER, "--config", self.config, "--http-port", str(self.http_port),
-                               "--udp-port", str(self.udp_port), "--log-dir", self.log_dir], "server.out")
+        server_args = [sys.executable, SERVER, "--config", self.config, "--http-port", str(self.http_port),
+                       "--udp-port", str(self.udp_port), "--log-dir", self.log_dir]
+        if self.aref_mqtt:
+            server_args += ["--pub-udp", f"127.0.0.1:{self.aref_udp_port}"]
+        self._spawn("server", server_args, "server.out")
         self.wait_http()
+        if self.aref_mqtt:
+            self._spawn("aref-bridge", [sys.executable, BRIDGE, "--udp", str(self.aref_udp_port), "--mqtt", self.aref_mqtt,
+                                        "--live-only", "--stats-every", "5",
+                                        # 疑似の Tag の名前は RED 1 などなので、枠の名前で対応づける（実機では Tag のロボット名をチームコードにする）
+                                        "--select", "all" if self.aref_all else "sortie", "--match", "slot"], "aref_bridge.out")
+            self.say(f"started the bridge to the referee system (position/raw -> MQTT {self.aref_mqtt})")
         for typ, nid in self.nodes:
             port = self.base_port + (0 if typ == P.NODE_REF else nid)
             conf = os.path.join(self._own_tmp, f"tagd_{'ref' if typ == P.NODE_REF else 'tag'}{nid}.conf")
@@ -244,7 +257,8 @@ def cmd_demo(a):
         # Anchor パケットの通し番号（seq）は 8bit で、ログの時間で 12.8 秒ごとに一周する。サーバは「5 秒以内に同じ番号」を重複とみなす
         print(f"WARNING: speed x{a.speed:g} is too fast: the server will treat new anchor packets as duplicates "
               "(the 8-bit sequence number wraps within 5 s) -> use --speed 2 or less")
-    sysm = System(a.log, a.config, a.http_port, a.udp_port, a.base_port, a.log_dir, a.speed, a.seconds)
+    sysm = System(a.log, a.config, a.http_port, a.udp_port, a.base_port, a.log_dir, a.speed, a.seconds,
+                  aref_mqtt=a.aref_mqtt, aref_udp_port=a.aref_udp_port, aref_all=a.aref_all)
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         sysm.start()
@@ -299,6 +313,11 @@ def main():
     d.add_argument("--udp-port", type=int, default=47100)
     d.add_argument("--base-port", type=int, default=47200, help="first fake-radio port of the daemons (127.0.0.1)")
     d.add_argument("--log-dir", help="where the server keeps logs and calibration (default: a temporary folder)")
+    d.add_argument("--aref-mqtt", metavar="HOST[:PORT]",
+                   help="also send the positions to the referee system's MQTT broker (position/raw), so they show on the pilot screens")
+    d.add_argument("--aref-all", action="store_true",
+                   help="with --aref-mqtt: send every robot, not only the ones the referee system has sent out (default: sortie only)")
+    d.add_argument("--aref-udp-port", type=int, default=47101, help="localhost UDP port between the server and the bridge (default 47101)")
     d.add_argument("--open", action="store_true", help="open the dashboard in the browser")
     d.add_argument("--exit", action="store_true", help="stop when the log has been played")
     d.set_defaults(fn=cmd_demo)

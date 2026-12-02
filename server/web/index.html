@@ -200,6 +200,7 @@ footer .right { margin-left: auto; }
       <button type="button" class="chip status" id="statusBtn" data-pop="statusPop" aria-expanded="false" aria-controls="statusPop"
         title="Overall status. Click for the details."><span class="dot"></span><span class="stText" id="stText">CONNECTING</span><span class="more" id="stMore"></span></button>
       <a class="chip" href="/setup" title="Setup: anchors, tags, field size, calibration and diagnostics">SETUP</a>
+      <a class="chip" href="#" id="venueChip" title="Open the venue simulator (CoRE-Venue-Sim): plan the anchor layout in 3D with this setup loaded">VENUE SIM</a>
       <div class="pop" id="statusPop" role="dialog" aria-label="System status"></div>
     </div>
   </header>
@@ -238,6 +239,7 @@ footer .right { margin-left: auto; }
           <span>RECORDING</span><b id="fLog"></b>
           <span>TRAFFIC</span><b id="fTraffic"></b>
           <span>ANCHOR PAIRS</span><b id="fPairs"></b>
+          <span>IP FILTER</span><b id="fIpf"></b>
           <span>SOLVER</span><b id="solver"></b>
         </div>
       </div>
@@ -583,6 +585,7 @@ const nodeName = (n) => (n.type === "ref" ? "REF" : "T" + n.id);
 function nodeIssue(n) {
   const nm = nodeName(n);
   if (n.age > 1) return { sev: 2, key: nm + ":silent", text: `${nm} silent for ${n.age.toFixed(0)} s` };
+  if (n.ip_status === "mismatch") return { sev: 1, key: nm + ":ip", text: `${nm} wrong IP (${n.ip})` };
   if (n.udp_loss > 5) return { sev: 2, key: nm + ":loss", text: `${nm} UDP loss ${n.udp_loss.toFixed(0)} %` };
   if (n.udp_loss > 2) return { sev: 1, key: nm + ":loss", text: `${nm} UDP loss ${n.udp_loss.toFixed(1)} %` };
   if (n.report_hz < 15) return { sev: 1, key: nm + ":slow", text: `${nm} slow (${n.report_hz.toFixed(0)} Hz)` };
@@ -741,6 +744,7 @@ function render() {
   $("fLog").textContent = st.log ? `REC  ${st.log}` : "NOT RECORDING";
   $("fTraffic").textContent = `${st.traffic.pps.toFixed(0)} PKT/S   ${st.traffic.kbps.toFixed(1)} KB/S`;
   const moved = st.pairs.filter((p) => p.moved).length;
+  $("fIpf").textContent = st.ip_filter ? `ON  /  ${st.ip_rejected} REJECTED` : "OFF";
   $("fPairs").textContent = st.pairs.length ? `${st.pairs.length}  /  MOVED ${moved}` : "--";
   $("fClock").textContent = `${st.clock}   T+${st.t.toFixed(0)} S`;
   const mk = st.markers || [];
@@ -769,6 +773,18 @@ $("markForm").addEventListener("submit", (e) => {
 /* 図の大きさは SETUP ページで変える（ここでは表示だけ。POST /api/field はサーバに残してある） */
 drawField();
 connect();
+
+/* VENUE SIM chip: open the venue simulator (this PC only; the server starts it with this setup loaded) */
+$("venueChip").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const a = $("venueChip"), t0 = a.textContent;
+  const say = (m) => { a.textContent = m; setTimeout(() => (a.textContent = t0), 3500); };
+  try {
+    const j = await fetch("/api/venue/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json());
+    say(!j.ok ? "NOT AVAILABLE" : j.already ? "ALREADY OPEN" : "OPENING...");
+    if (!j.ok) a.title = j.error || "";
+  } catch (err) { say("NO SERVER"); }
+});
 </script>
 </body>
 </html>

@@ -83,6 +83,23 @@ check(fr["mode"] == "DUMMY" and all(r["quality"] == "ok" for r in fr["robots"]) 
       f"配信フレームの mode は DUMMY（--live-only の橋渡しは送らない）。10 台とも ok: {[r['quality'] for r in fr['robots']][:3]}…")
 check(all(r["x"] is not None and r["heading_deg"] is not None and r["speed_mps"] is not None for r in fr["robots"]), "位置・速度・進行方向が入る")
 
+print("[Tag の名前がチームコードのとき（審判システムの出撃登録に合わせた運用）も、ダミーが出る]")
+import copy  # noqa: E402
+cfg_save = cfg
+cfg = copy.deepcopy(cfg_save)
+codes = ["RKGR", "FRCI", "RKMS", "FLBR"]
+cfg["tags"] = [dict(t, robot=codes[i]) for i, t in enumerate(cfg["tags"][:4])]
+live = new_live()
+live.set_dummy(True)
+st = live.snapshot()
+check([t["robot"] for t in st["tags"]] == codes and all(t["status"] == "TRACKING" and 0 < t["x"] < 12 for t in st["tags"]),
+      f"RED 1 などの名前でない Tag（{codes}）にも、動くダミーが 1 つずつ出る")
+check(len({(t["x"], t["y"]) for t in st["tags"]}) == 4, "Tag ごとに別の動き（同じ位置に重ならない）")
+fr = PUB.build_frame(live.robots_state(), 1, 1700000000.0)
+check(fr["mode"] == "DUMMY" and [r["name"] for r in fr["robots"]] == codes and all(r["quality"] == "ok" for r in fr["robots"]),
+      "配信フレームの mode は DUMMY、ロボット名はチームコードのまま（橋渡しがチームコードで出撃枠に対応づけられる）")
+cfg = cfg_save
+
 print("[切る]")
 check(live.set_dummy(False)["on"] is False, "set_dummy(False) で切れる")
 st = live.snapshot()

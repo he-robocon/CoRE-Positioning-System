@@ -41,6 +41,8 @@ TARGETS = [
     ("server/calibration.py", "py"),
     ("server/registry.py", "py"),
     ("server/dummy.py", "py"),
+    ("server/aref_bridge.py", "py"),
+    ("server/venue_link.py", "py"),
     ("server/desktop_app.py", "py"),
     ("server/bench.py", "py"),
     ("fieldtest/*.py", "py"),

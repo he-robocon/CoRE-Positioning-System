@@ -264,8 +264,8 @@ check(code == 200 and "校正".encode() in body, "GET /calibration でページ�
 import re  # noqa: E402
 _page = body.decode()
 _nav, _secs = re.findall(r'<button data-tab="(\w+)"', _page), re.findall(r'<section class="tab" id="tab-(\w+)"', _page)
-check(_nav == _secs == ["overview", "anchors", "reference", "tags", "field", "antenna", "autocal", "static", "debug"],
-      f"設定ページの左の項目と節が対応している（概要・Anchor・基準点・Tag・フィールドと測位・アンテナ遅延・自動校正・精度の確認・デバッグ）: {_nav}")
+check(_nav == _secs == ["overview", "anchors", "reference", "tags", "field", "settings", "antenna", "autocal", "static", "debug"],
+      f"設定ページの左の項目と節が対応している（概要・Anchor・基準点・Tag・フィールドと測位・設定の保存・読み出し・アンテナ遅延・自動校正・精度の確認・デバッグ）: {_nav}")
 check("UWB 設定" in _page and "set_anchors" in _page and "set_solver" in _page, "設定ページが Anchor の追加・削除と測位の設定の API を使う")
 code, body = req("/api/calib")
 check(code == 200 and "pairs" in json.loads(body), "GET /api/calib")

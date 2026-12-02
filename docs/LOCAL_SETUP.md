@@ -5,9 +5,8 @@
 
 ```bash
 cd ~/scramble_circuit/software
-# 既存のフォルダとは別の場所に取り出す（古い rpi-tagd/ や simulator/ と混ざらないように）
-git clone CoRE-Positioning-System/core-positioning-system.bundle CoRE-Positioning-System-repo -b main
-cd CoRE-Positioning-System-repo
+git clone <リモートの URL> CoRE-Positioning-System -b main
+cd CoRE-Positioning-System
 git log --oneline | head          # 履歴を確認
 ```
 ブランチ名が違う場合は `git bundle list-heads <bundle>` で確認する。
@@ -36,7 +35,7 @@ pip install -r simulator/requirements.txt          # numpy, pyyaml, matplotlib
 ## 3. Claude Code
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash     # 未インストールなら
-cd CoRE-Positioning-System-repo
+cd CoRE-Positioning-System
 claude
 ```
 - 起動すると `CLAUDE.md`（このプロジェクトの約束ごと）が自動で読まれる

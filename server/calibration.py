@@ -11,6 +11,7 @@ HTTP や時計に依存しない（実機なしでテストできるように li
 """
 from __future__ import annotations
 
+import copy
 import ipaddress
 import json
 import math
@@ -172,6 +173,7 @@ def clean_tags(values) -> dict:
     """Tag の設定 [{id, antenna_z, robot?, ip?}] を検査して整える → {id: {robot, antenna_z, ip?}}。
     id は 0〜255（報告の node_id は 1 バイト）で重複なし、高さは 0〜3 m（0.1mm に丸める）、ロボット名は印字できる文字で 32 文字まで。
     ip は取得元 IP の予定（事前に登録しておく。空なら予定なし）。**書いたときだけ**結果に入る（ip が None なら「予定を消す」）。
+    enabled は「実際に使うか」（false なら、登録は残したまま、測位・画面・配信から外す）。書いたときだけ結果に入る。
     別の Tag と同じ IP は不可（1 台の RPi は 1 つの Tag）。おかしければ ValueError"""
     if not isinstance(values, list) or not values:
         raise ValueError("Tag は {id, antenna_z} の配列にしてください（1 つ以上）")  # ja: 校正ページに出す文
@@ -201,6 +203,10 @@ def clean_tags(values) -> dict:
                 out[tid]["ip"] = clean_ip(v["ip"])
             except ValueError as e:
                 raise ValueError(f"Tag {tid}: {e}") from None
+        if "enabled" in v:
+            if not isinstance(v["enabled"], bool):
+                raise ValueError(f"Tag {tid}: 「使う」は true か false にしてください")  # ja: 校正ページに出す文
+            out[tid]["enabled"] = v["enabled"]
     used = {}
     for tid, t in out.items():
         if t.get("ip"):
@@ -516,6 +522,7 @@ class CalibStore:
         self.offsets: dict[int, float] | None = None      # 自己校正で求めた Anchor ごとの距離のオフセット [m]（null なら使わない）
         self.points: list[dict] = []
         self.references: list[dict] | None = None      # 校正ページで決めた基準点（設定ファイルの値の上書き）
+        self.ip_filter = False                         # true なら、予定の IP から来た Tag の報告だけを使う（IP の予定がない Tag は追跡しない）
         self.tags: dict[int, dict] = {}                # 校正ページで入力した Tag の高さ・ロボット名（設定ファイルの値の上書き）
         self.anchor_set: list[int] | None = None       # 設定ページで決めた Anchor の組（id の並び。null なら設定ファイルの組）
         self.solver: dict = {}                         # 設定ページで変えた測位の設定（設定ファイルの値の上書き）
@@ -529,40 +536,139 @@ class CalibStore:
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
-            self.antenna_current = clean_antenna(d.get("antenna_current") or {})
-            self.points = clean_points(d.get("points") or [])
-            a = d.get("anchors")
-            self.anchors = None if not a else {int(k): [float(c) for c in v] for k, v in a.items()}
-            o = d.get("offsets")
-            self.offsets = None if not o else {int(k): _finite(v) for k, v in o.items()}
-            self.references = clean_references(d["references"]) if d.get("references") else None
-            self.tags = clean_tags([dict(id=k, **v) for k, v in d["tags"].items()]) if d.get("tags") else {}
-            ids = d.get("anchor_set")
-            self.anchor_set = None if not ids else [int(k) for k in ids]
-            self.solver = clean_solver(d.get("solver") or {}, strict=False)      # 知らない・おかしな項目は捨てる（ほかの設定は残す）
-            try:
-                self.field = clean_field(d["field"]) if d.get("field") else None
-            except ValueError:
-                self.field = None
-            self.saved_at = d.get("saved_at")
+            self.load_dict(d, strict=False)
         except (OSError, ValueError, TypeError, AttributeError) as e:
             self.note = f"{self.path} を読めません: {e}"  # ja: 校正ページに出す文
+
+    def load_dict(self, d: dict, strict: bool = False):
+        """保存内容（to_dict の形）を取り込む。strict でなければ、測位の設定・フィールドの大きさの知らない・おかしな項目は捨てる
+        （保存ファイルの読み込み。ほかの設定は残す）。strict なら ValueError（ファイルの取り込み）。途中で失敗したら、何も取り込まない"""
+        if not isinstance(d, dict):
+            raise ValueError("設定は JSON のオブジェクトにしてください")  # ja: 校正ページに出す文
+        antenna_current = clean_antenna(d.get("antenna_current") or {})
+        points = clean_points(d.get("points") or [])
+        a = d.get("anchors")
+        anchors = None if not a else {int(k): [float(c) for c in v] for k, v in a.items()}
+        o = d.get("offsets")
+        offsets = None if not o else {int(k): _finite(v) for k, v in o.items()}
+        references = clean_references(d["references"]) if d.get("references") else None
+        tags = clean_tags([dict(id=k, **v) for k, v in d["tags"].items()]) if d.get("tags") else {}
+        ids = d.get("anchor_set")
+        anchor_set = None if not ids else [int(k) for k in ids]
+        solver = clean_solver(d.get("solver") or {}, strict=strict)      # 知らない・おかしな項目は捨てる（ほかの設定は残す）
+        try:
+            field = clean_field(d["field"]) if d.get("field") else None
+        except ValueError:
+            if strict:
+                raise
+            field = None
+        self.antenna_current, self.points, self.anchors, self.offsets = antenna_current, points, anchors, offsets
+        self.references, self.tags, self.anchor_set, self.solver, self.field = references, tags, anchor_set, solver, field
+        self.ip_filter = d.get("ip_filter") is True
+        self.saved_at = d.get("saved_at")
+
+    def to_dict(self) -> dict:
+        """保存する内容（calibration.json の中身）。あとで内部の値が変わっても影響しないよう、コピーを返す"""
+        return copy.deepcopy(dict(version=1, saved_at=self.saved_at,
+                    antenna_current={str(k): v for k, v in sorted(self.antenna_current.items())},
+                    anchors=None if self.anchors is None else {str(k): v for k, v in sorted(self.anchors.items())},
+                    offsets=None if self.offsets is None else {str(k): v for k, v in sorted(self.offsets.items())},
+                    references=self.references, points=self.points, ip_filter=self.ip_filter,
+                    tags={str(k): v for k, v in sorted(self.tags.items())},
+                    anchor_set=self.anchor_set, solver=self.solver, field=self.field))
 
     def save(self) -> bool:
         """書きかけのファイルを残さないよう、一時ファイル → 名前の変更"""
         if not self.path or self.readonly:
             return False
         self.saved_at = time.strftime("%Y-%m-%d %H:%M:%S")
-        d = dict(version=1, saved_at=self.saved_at,
-                 antenna_current={str(k): v for k, v in sorted(self.antenna_current.items())},
-                 anchors=None if self.anchors is None else {str(k): v for k, v in sorted(self.anchors.items())},
-                 offsets=None if self.offsets is None else {str(k): v for k, v in sorted(self.offsets.items())},
-                 references=self.references, points=self.points,
-                 tags={str(k): v for k, v in sorted(self.tags.items())},
-                 anchor_set=self.anchor_set, solver=self.solver, field=self.field)
-        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, indent=1)
-        os.replace(tmp, self.path)
+        write_json_atomic(self.path, self.to_dict())
         return True
+
+
+def write_json_atomic(path: str, obj) -> None:
+    """書きかけのファイルを残さないよう、一時ファイル → 名前の変更"""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+# ---- 設定の保存・読み出し（設定ページの「保存と読み出し」）----
+SETTINGS_FORMAT = "core-uwb-settings"     # 書き出したファイルの印（別のファイルを間違えて読み込まないように）
+SETTINGS_KEYS = ("antenna_current", "anchors", "offsets", "references", "points", "ip_filter", "tags", "anchor_set", "solver", "field")
+PRESET_NAME_MAX = 40
+
+
+def make_settings_file(store: "CalibStore", league: str, name: str | None = None) -> dict:
+    """設定ページで決めた設定（リーグ 1 つぶん）を、1 つのファイルにまとめる。書き出し・名前つき保存で同じ形"""
+    return dict(format=SETTINGS_FORMAT, version=1, league=league, name=name,
+                exported_at=time.strftime("%Y-%m-%d %H:%M:%S"), settings=store.to_dict())
+
+
+def parse_settings_file(obj, league: str | None = None) -> dict:
+    """読み込むファイルの中身から、設定（CalibStore.load_dict に渡す形）を取り出す。
+    書き出したファイルのほか、calibration.json そのものも読める。リーグが違えば ValueError（Anchor・基準点の座標はリーグごとに違うので）"""
+    if not isinstance(obj, dict):
+        raise ValueError("設定ファイルの形が違います（JSON のオブジェクトではありません）")  # ja: 校正ページに出すエラー文
+    if obj.get("format") == SETTINGS_FORMAT:
+        settings, file_league = obj.get("settings"), obj.get("league")
+        if not isinstance(settings, dict):
+            raise ValueError("設定ファイルに settings がありません")  # ja: 校正ページに出すエラー文
+    elif any(k in obj for k in SETTINGS_KEYS):      # calibration.json そのもの
+        settings, file_league = obj, None
+    else:
+        raise ValueError("UWB の設定ファイルではありません（このページから書き出したファイルを選んでください）")  # ja: 校正ページに出すエラー文
+    if league and file_league and file_league != league:
+        raise ValueError(f"このファイルは別のリーグ（{file_league}）の設定です。いまは {league} です。"  # ja: 校正ページに出すエラー文
+                         "リーグを切り替えてから読み込んでください")
+    return settings
+
+
+def settings_summary(settings: dict) -> dict:
+    """設定の中身を一言で（保存の一覧に出す）。anchors と references は、設定ファイルのままなら None"""
+    return dict(anchors=len(settings.get("anchor_set") or []) or None, references=len(settings.get("references") or []) or None,
+                tags=len(settings.get("tags") or {}), solver=len(settings.get("solver") or {}),
+                field=bool(settings.get("field")), points=len(settings.get("points") or []))
+
+
+def clean_preset_name(name) -> str:
+    """保存の名前。ファイル名になるので、/ や . で始まるものなどは断る"""
+    if not isinstance(name, str):
+        raise ValueError("名前を入れてください")  # ja: 校正ページに出すエラー文
+    s = " ".join(name.split())
+    if not s:
+        raise ValueError("名前を入れてください")  # ja: 校正ページに出すエラー文
+    if len(s) > PRESET_NAME_MAX:
+        raise ValueError(f"名前は {PRESET_NAME_MAX} 文字までにしてください")  # ja: 校正ページに出すエラー文
+    if s.startswith(".") or any((not c.isprintable()) or c in '/\\:*?"<>|' for c in s):
+        raise ValueError('名前に使えない文字があります（/ \\ : * ? " < > | と、先頭の . は使えません）')  # ja: 校正ページに出すエラー文
+    return s
+
+
+def preset_path(preset_dir: str, name: str) -> str:
+    return os.path.join(preset_dir, clean_preset_name(name) + ".json")
+
+
+def list_presets(preset_dir: str | None) -> list[dict]:
+    """名前つきの保存の一覧（新しい順）。読めないファイルは飛ばす"""
+    out = []
+    if not preset_dir or not os.path.isdir(preset_dir):
+        return out
+    for fn in os.listdir(preset_dir):
+        if not fn.endswith(".json"):
+            continue
+        p = os.path.join(preset_dir, fn)
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            settings = parse_settings_file(d)
+            out.append(dict(name=fn[:-5], saved_at=d.get("exported_at") or time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(p))),
+                            summary=settings_summary(settings), _t=os.path.getmtime(p)))
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    out.sort(key=lambda x: -x["_t"])
+    for x in out:
+        del x["_t"]
+    return out

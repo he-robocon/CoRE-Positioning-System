@@ -72,6 +72,7 @@ import calibration as C  # noqa: E402
 import publish as PUB  # noqa: E402
 import registry as REG  # noqa: E402
 from dummy import DummyFrames  # noqa: E402
+import venue_link as VL  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 SUPERFRAME_HZ = 20.0
@@ -116,6 +117,7 @@ class Live:
         self.events = collections.deque(maxlen=200)      # (時刻の文字列, 内容)。デバッグ画面に出す
         self.static = C.StaticCheck()
         self.points_file = None
+        self.venue = VL.VenueLink()                   # 会場シミュレータ（CoRE-Venue-Sim）から届いた配置の案と、その起動（docs/VENUE_LINK.md）
         self.registry = REG.NodeRegistry()            # 報告してきたノードの取得元（IP・ポート）。リーグを切り替えても、同じ RPi なので持ち続ける
         self._conflict_noted: dict[tuple, float] = {}   # ノードごとの「別の IP からも来ている」を最後にイベントに出した時刻（出しすぎない）
         self._wall = (0, "")
@@ -130,6 +132,8 @@ class Live:
         # 向き（進行方向）と速度: 出力の位置から求める（uwbsim/heading.py）。Tag ごとの推定器と、最新の値
         self.heading_est: dict[int, HeadingEstimator] = {}
         self.heading_now: dict[int, dict] = {}
+        self.ip_filter = False                           # true なら、予定の IP から来た Tag の報告だけを使う（校正ページ。リーグごとに保存）
+        self.ip_rejected = 0                             # IP フィルタで使わなかった報告の数
         self.dummy_since = (0.0, "")                     # ダミーを入れた時刻（サーバ起動からの秒, 時計の文字列）
         self.dummy_on = False                            # ダミー（動くロボットの偽の位置）を出しているか。何も接続されていないときだけ入れられる
         self.log = None
@@ -149,17 +153,20 @@ class Live:
         self._setup_league(LG.pick(self.leagues, league, self.cfg_base.get("league")))
 
     # ---- リーグ（CoRE-1 / CoRE-2）----
-    def _setup_league(self, name: str):
+    def _setup_league(self, name: str, store: "C.CalibStore | None" = None):
         """リーグ name の設定で、設定・校正の保存先・測位（Server）・フィールドの形・基準点バイアスを用意する。
-        起動時と switch_league から呼ぶ（switch_league では lock を持っている）"""
+        起動時と switch_league・設定の読み込みから呼ぶ（lock を持っている）。store を渡すと、ファイルを読む代わりにそれを使う（設定の読み込み）"""
         self.league = name
         self.cfg = LG.apply(self.cfg_base, self.leagues, name)   # 校正で Anchor 座標を変えるので、元の設定は触らない
         self.cfg_anchors0 = copy.deepcopy(self.cfg["anchors"])      # 設定ファイルの座標（上書きを戻すときに使う）
         self.cfg_refs0 = self._cfg_refs()                           # 設定ファイルの基準点（同上）
         # 校正ページの設定。校正した Anchor 座標が保存されていれば、設定ファイルの座標の代わりに使う
         calib_file = LG.derived_path(self.calib_base, name, self.leagues)
-        self.store = C.CalibStore(calib_file, self.calib_readonly)
-        self.store.load()
+        if store is None:
+            self.store = C.CalibStore(calib_file, self.calib_readonly)
+            self.store.load()
+        else:
+            self.store = store
         anchor_set_used = False
         if self.store.anchor_set:
             # 設定ページで台数・ID を変えている: その組にする。座標は 保存した値 → 設定ファイルの値 の順。どちらにもない id は捨てる
@@ -189,6 +196,7 @@ class Live:
             self._set_cfg_refs(self.store.references)
             self.note(f"校正ページで決めた基準点を使います: {calib_file}（基準点 {[r['id'] for r in self.store.references]}）")  # ja: 校正ページのデバッグ欄に出す文
         # 校正ページで入力した Tag の高さ・ロボット名（設定ファイルの値の上書き。設定にない Tag の追加も）
+        self.ip_filter = bool(self.store.ip_filter)
         self.cfg_tags0 = copy.deepcopy(self.cfg["tags"])             # 設定ファイルの Tag（上書きを戻すときに使う）
         if self.store.tags:
             for tid, v in self.store.tags.items():
@@ -259,19 +267,96 @@ class Live:
         with self.lock:
             old = self.league
             self._setup_league(name)
-            self.hist.clear()
-            self.hist.append((self.now(), self._totals()))       # snapshot() が空の履歴を見ないように
-            self.trails.clear()
-            self.out_count.clear()
-            self.heading_est.clear()
-            self.heading_now.clear()
-            self.static.cancel()
-            self.collector.clear()           # 集めた観測は別のリーグの Anchor のもの
-            self.autocal_result = None
+            self._after_setup()
         self.note(f"リーグを {LG.label(self.leagues, old)} から {LG.label(self.leagues, name)} に切り替えました"  # ja: 校正ページのデバッグ欄に出す文
                   f"（フィールド {self.field[0]:g} × {self.field[1]:g} m、Anchor {len(self.cfg['anchors'])}、Tag {len(self.cfg['tags'])}。"  # ja: 校正ページのデバッグ欄に出す文
                   "測位の状態は作り直し）")
         return name
+
+    def _after_setup(self):
+        """_setup_league で測位（Server）を作り直したあとの、画面・集計の後始末。lock を持っているときに呼ぶ"""
+        self.hist.clear()
+        self.hist.append((self.now(), self._totals()))       # snapshot() が空の履歴を見ないように
+        self.trails.clear()
+        self.out_count.clear()
+        self.heading_est.clear()
+        self.heading_now.clear()
+        self.static.cancel()
+        self.collector.clear()           # 集めた観測は別の Anchor の組のものかもしれない
+        self.autocal_result = None
+
+    # ---- 設定の保存・読み出し（設定ページ）----
+    # 設定ページで決めた設定（calibration.json の中身。リーグごと）を、ファイルに書き出す・読み込む、名前をつけてこの PC に残す・呼び出す。
+    # 読み込むと、起動し直したのと同じ状態になる（測位の状態は作り直し。基準点バイアスは Anchor・基準点の座標が同じなら残る）
+    def settings_export(self) -> dict:
+        with self.lock:
+            return C.make_settings_file(self.store, self.league)
+
+    def settings_import(self, obj, what: str = "ファイル") -> dict:  # ja: 校正ページのデバッグ欄に出す文
+        """obj（書き出したファイル、または calibration.json の中身）の設定を使い始める。おかしければ ValueError で、何も変えない。
+        いまの設定は、読み込む前に calibration.json に残っているものを置き換える（戻したいときは、先に名前をつけて保存する）"""
+        settings = C.parse_settings_file(obj, self.league)
+        st = C.CalibStore(self.store.path, self.store.readonly)
+        try:
+            st.load_dict(settings, strict=True)
+        except (TypeError, AttributeError, KeyError) as e:
+            raise ValueError(f"設定ファイルの中身が正しくありません: {e}")  # ja: 校正ページに出すエラー文
+        st.save()                       # 書けなければ OSError で、ここで止まる（まだ何も変えていない）
+        try:
+            self.save_bias()            # 学習した基準点バイアスを残す（座標が同じなら、組み直した測位が読み込む）
+        except OSError as e:
+            self.note(f"基準点補正の値を保存できません: {e}")  # ja: 校正ページのデバッグ欄に出す文
+        with self.lock:
+            self._setup_league(self.league, store=st)
+            self._after_setup()
+            summary = C.settings_summary(st.to_dict())
+        self.note(f"設定を読み込みました（{what}）。Anchor {len(self.cfg['anchors'])} 台、Tag {len(self.cfg['tags'])}。測位の状態は作り直し")  # ja: 校正ページのデバッグ欄に出す文
+        return summary
+
+    def _preset_dir(self) -> str | None:
+        """名前をつけた保存の置き場（校正ファイルと同じフォルダの presets/<リーグ>/）。校正ファイルを使わない起動では None"""
+        if not self.calib_base:
+            return None
+        return os.path.join(os.path.dirname(os.path.abspath(self.calib_base)), "presets", self.league)
+
+    def presets_state(self) -> dict:
+        d = self._preset_dir()
+        return dict(available=d is not None, writable=d is not None and not self.calib_readonly, dir=d,
+                    league=self.league, items=C.list_presets(d))
+
+    def preset_save(self, name) -> dict:
+        """いまの設定に名前をつけて残す。同じ名前があれば上書き"""
+        d = self._preset_dir()
+        if d is None or self.calib_readonly:
+            raise ValueError("この起動では保存できません（ログの再生中、または校正ファイルを使わない起動です）")  # ja: 校正ページに出すエラー文
+        path = C.preset_path(d, name)
+        existed = os.path.exists(path)
+        with self.lock:
+            obj = C.make_settings_file(self.store, self.league, C.clean_preset_name(name))
+        C.write_json_atomic(path, obj)
+        return dict(name=C.clean_preset_name(name), overwritten=existed)
+
+    def preset_load(self, name) -> dict:
+        d = self._preset_dir()
+        path = C.preset_path(d, name) if d else None
+        if not path or not os.path.isfile(path):
+            raise ValueError("その名前の保存はありません")  # ja: 校正ページに出すエラー文
+        try:
+            with open(path, encoding="utf-8") as f:
+                obj = json.load(f)
+        except (OSError, ValueError) as e:
+            raise ValueError(f"保存を読めません: {e}")  # ja: 校正ページに出すエラー文
+        return dict(name=C.clean_preset_name(name), applied=self.settings_import(obj, f"保存「{C.clean_preset_name(name)}」"))  # ja: 校正ページのデバッグ欄に出す文
+
+    def preset_delete(self, name) -> dict:
+        d = self._preset_dir()
+        path = C.preset_path(d, name) if d else None
+        if not path or not os.path.isfile(path):
+            raise ValueError("その名前の保存はありません")  # ja: 校正ページに出すエラー文
+        if self.calib_readonly:
+            raise ValueError("この起動では消せません")  # ja: 校正ページに出すエラー文
+        os.remove(path)
+        return dict(name=C.clean_preset_name(name))
 
     def now(self) -> float:
         return time.monotonic() - self.t0
@@ -307,10 +392,20 @@ class Live:
                     reason="Real data is arriving, so dummy data is off. Dummy data is only for when nothing is connected." if blocked else "")
 
     def _dummy_by_name(self, now: float) -> dict:
-        """ロボット名 → ダミーの行。ダミーのロボットは、設定の Tag の名前（RED 1 など）に合わせる。lock を持っているときに呼ぶ"""
-        names = [str(tc.get("robot", "")).upper() for tc in self.cfg["tags"]]
+        """ロボット名 → ダミーの行。ダミーのロボットは、設定の Tag の名前に合わせる（RED 1 などは名前どおりの動き、チームコードなどそれ以外の名前の Tag にも別の動きを 1 つずつ）。
+        使わない Tag（enabled が false）は含めない。lock を持っているときに呼ぶ"""
+        names = [str(tc.get("robot", "")).upper() for tc in self._tags_on()]
         n = max(1, min(7, max(sum(x.startswith("RED") for x in names), sum(x.startswith("BLUE") for x in names))))
-        return {r["name"]: r for r in DummyFrames(n, field=tuple(self.field)).robots(now)}
+        by = {r["name"]: r for r in DummyFrames(n, field=tuple(self.field)).robots(now)}
+        # 名前が RED n / BLUE n でない Tag（チームコードの名前など。審判システムの出撃登録に合わせた運用）にも、順に別の動きを割り当てる（赤・青が交互）
+        pool = DummyFrames(7, field=tuple(self.field)).robots(now)
+        pool = [r for pair in zip(pool[:7], pool[7:]) for r in pair]
+        k = 0
+        for nm in names:
+            if nm not in by:
+                by[nm] = pool[k % len(pool)]
+                k += 1
+        return by
 
     def set_dummy(self, on) -> dict:
         """ダミーを入れる・切る。何も接続されていないときだけ入れられる（DummyUnavailable）"""
@@ -346,6 +441,10 @@ class Live:
         if self._wall[0] != sec:
             self._wall = (sec, time.strftime("%H:%M:%S"))
         return self._wall[1]
+
+    def _tags_on(self) -> list:
+        """実際に使う Tag（enabled が false でないもの）。測位・画面・配信はこれだけを出す。lock を持っているときに呼ぶ"""
+        return [t for t in self.cfg["tags"] if t.get("enabled", True)]
 
     def _expected_ip(self, key) -> str | None:
         """ノード key = (node_type, node_id) の、取得元 IP の予定（事前に登録した値。なければ None）。lock を持っているときに呼ぶ"""
@@ -383,6 +482,11 @@ class Live:
         t = self.now() if server_t is None else server_t
         with self.lock:
             self._track_source(data, t, addr)
+            if self.ip_filter and addr is not None:        # 予定の IP から来た Tag の報告だけを使う（台帳には記録する。IP の予定がない Tag は追跡しない）
+                key = P.peek_node(data)
+                if key is not None and key[0] == P.NODE_TAG and self._expected_ip(key) != addr[0]:
+                    self.ip_rejected += 1
+                    return
             before = {k: len(v) for k, v in self.srv.outputs.items()}
             self.srv.feed(t, data)
             for k, v in self.srv.outputs.items():
@@ -459,7 +563,7 @@ class Live:
             rn = [s.nodes.get((P.NODE_REF, r["id"])) for r in self._cfg_refs()]
             robots = []
             dummy = self._dummy_by_name(now) if self._dummy_active(now) else None
-            for tc in self.cfg["tags"]:
+            for tc in self._tags_on():
                 tid = tc["id"]
                 ns = s.nodes.get((P.NODE_TAG, tid))
                 last = tot["tag_last"].get(tid)
@@ -515,7 +619,7 @@ class Live:
             # Tag
             tags = []
             dummy = self._dummy_by_name(now) if self._dummy_active(now) else None
-            for tc in self.cfg["tags"]:
+            for tc in self._tags_on():
                 tid = tc["id"]
                 ns = s.nodes.get((P.NODE_TAG, tid))
                 last = tot["tag_last"].get(tid)
@@ -576,6 +680,7 @@ class Live:
             return dict(
                 api_version=1,
                 mode="DUMMY" if dummy is not None else self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
+                ip_filter=self.ip_filter, ip_rejected=self.ip_rejected,      # IP フィルタ（予定の IP から来た Tag の報告だけを使う）の設定と、使わなかった報告の数
                 dummy=self._dummy_state(now),                                # ダミー（動くロボットの偽の位置）の状態。何も接続されていないときだけ入れられる
                 league=self.league_info(),                                   # いまのリーグ（CoRE-1 / CoRE-2）
                 leagues=[dict(id=i, label=LG.label(self.leagues, i)) for i in LG.ids(self.leagues)],   # 切り替えの候補
@@ -608,8 +713,14 @@ class Live:
                         t["ip"] = v["ip"]
                     else:
                         t.pop("ip", None)
+                if "enabled" in v:                 # 使わない Tag だけ enabled: false を持つ（使うなら書かない）
+                    if v["enabled"] is False:
+                        t["enabled"] = False
+                    else:
+                        t.pop("enabled", None)
                 return
-        self.cfg["tags"].append(dict(id=tid, robot=v["robot"], antenna_z=v["antenna_z"], **({"ip": v["ip"]} if v.get("ip") else {})))
+        self.cfg["tags"].append(dict(id=tid, robot=v["robot"], antenna_z=v["antenna_z"], **({"ip": v["ip"]} if v.get("ip") else {}),
+                                     **({"enabled": False} if v.get("enabled") is False else {})))
         self.cfg["tags"].sort(key=lambda t: t["id"])
 
     def tags_state(self) -> dict:
@@ -655,8 +766,9 @@ class Live:
                            expected_ip=(tc or {}).get("ip"),          # 取得元 IP の予定（事前に登録した値。なければ None）
                            ip_config=ip0.get(tid),                   # 設定ファイルの予定
                            ip_status=ip_status((tc or {}).get("ip"), self.registry.info((P.NODE_TAG, tid), now)),
+                           enabled=(tc or {}).get("enabled", True),    # false = 登録は残すが、実際には使わない（測位・画面・配信から外す）
                            x=None, y=None, sigma=None)
-                d = dummy.get(str(row["robot"]).upper()) if dummy is not None and tc is not None else None
+                d = dummy.get(str(row["robot"]).upper()) if dummy is not None and tc is not None and row["enabled"] else None
                 if d is not None:        # ダミーの Tag: 偽の取得元・報告・位置。IP は予定の IP（なければ既定 10.42.1.<id>）、高さは設定の高さ
                     ip = tc.get("ip") or f"10.42.1.{tid}"
                     row.update(ip=ip, port=40000 + tid, first_seen=self.dummy_since[1], age=0.05, reports=n_dummy,
@@ -667,6 +779,10 @@ class Live:
                     continue
                 if tc is None:
                     row["status"] = "UNREGISTERED"         # 高さが分からないので、位置は出さない
+                elif not row["enabled"]:
+                    row["status"] = "DISABLED"             # 使わない設定
+                elif self.ip_filter and row["reports"] and row["ip"] and row["ip"] != tc.get("ip"):
+                    row["status"] = "IP BLOCKED"           # 予定の IP からではない報告は使わない設定（IP の予定がなければ、追跡しない）
                 else:
                     last = tot["tag_last"].get(tid)
                     row["status"] = "NO DATA"
@@ -691,6 +807,7 @@ class Live:
                                multi_source=False, report_hz=20.0, udp_loss=0.0, online=True, ip_status="match" if cfg_refs[rid] else "none")
                 refs.append(row)
             return dict(mode="DUMMY" if dummy is not None else self.mode, t=round(now, 2), league=self.league_info(), tags=tags, refs=refs,
+                        ip_filter=self.ip_filter, ip_rejected=self.ip_rejected,
                         dummy=dummy is not None,       # ダミーの間は、Tag の取得元・報告・位置が偽（IP・高さの予定は本物の設定）
                         bad_sources=self.registry.bad_sources(), persistent=bool(self.store.path and not self.store.readonly),
                         z_max=C.TAG_Z_MAX)
@@ -704,6 +821,7 @@ class Live:
         new = C.clean_tags(values)
         keep_name = {int(v["id"]) for v in values if "robot" not in v}
         keep_ip = {int(v["id"]) for v in values if "ip" not in v}
+        keep_en = {int(v["id"]) for v in values if "enabled" not in v}
         with self.lock:
             cur = {t["id"]: t for t in self.cfg["tags"]}
             for tid, v in new.items():
@@ -711,6 +829,8 @@ class Live:
                     v["robot"] = cur[tid].get("robot", "") if tid in cur else ""
                 if tid in keep_ip:
                     v["ip"] = cur[tid].get("ip") if tid in cur else None
+                if tid in keep_en:
+                    v["enabled"] = cur[tid].get("enabled", True) if tid in cur else True
             # 別の Tag と同じ IP は不可（今ある Tag の予定の IP と突き合わせる。何も変える前に調べる）
             ips = {t["id"]: t.get("ip") for t in self.cfg["tags"]}
             ips.update({tid: v.get("ip") for tid, v in new.items()})
@@ -721,14 +841,31 @@ class Live:
                         raise ValueError(f"Tag {seen_ip[ip]} と Tag {tid} が同じ IP（{ip}）です。1 台の RPi は 1 つの Tag です")  # ja: 校正ページに出すエラー文
                     seen_ip[ip] = tid
             for tid, v in new.items():
-                self.store.tags[tid] = {k: x for k, x in v.items() if not (k == "ip" and not x)}      # 保存には、IP の予定があるときだけ入れる
+                self.store.tags[tid] = {k: x for k, x in v.items() if not (k == "ip" and not x) and not (k == "enabled" and x)}   # 保存には、IP の予定があるときと、使わないときだけ入れる
                 self._put_cfg_tag(tid, v)
-                self.srv.set_tag(tid, v["antenna_z"])
+                self.srv.set_tag(tid, v["antenna_z"] if v.get("enabled", True) else None)       # 使わない Tag は推定器を持たない
+                if not v.get("enabled", True):
+                    self.trails.pop(tid, None)
+                    self.out_count.pop(tid, None)
+                    self.heading_est.pop(tid, None)
+                    self.heading_now.pop(tid, None)
             self.store.save()
         self.note("Tag の高さ・取得元 IP の予定を入力しました: " + ", ".join(  # ja: 校正ページのデバッグ欄に出す文
-            f"Tag {i} = {v['antenna_z']:.3f} m" + (f"（{v['robot']}）" if v["robot"] else "") + (f"、IP {v['ip']}" if v.get("ip") else "")
+            f"Tag {i} = {v['antenna_z']:.3f} m" + (f"（{v['robot']}）" if v["robot"] else "") + (f"、IP {v['ip']}" if v.get("ip") else "") + ("、使わない" if v.get("enabled") is False else "")  # ja: 校正ページのデバッグ欄に出す文
             for i, v in sorted(new.items())))
-        return {str(i): dict(self.store.tags[i], ip=self.store.tags[i].get("ip")) for i in sorted(new)}
+        return {str(i): dict(self.store.tags[i], ip=self.store.tags[i].get("ip"), enabled=self.store.tags[i].get("enabled", True)) for i in sorted(new)}
+
+    def set_ip_filter(self, on) -> bool:
+        """true なら、予定の IP から来た Tag の報告だけを使う（予定の IP がない Tag は追跡しない。基準点は対象外）。
+        取得元がない（ログの再生）ときは何もしない。calibration.json に保存して次の起動でも使う（リーグごと）"""
+        if not isinstance(on, bool):
+            raise ValueError("on は true か false にしてください")  # ja: 校正ページに出すエラー文
+        with self.lock:
+            self.ip_filter = on
+            self.store.ip_filter = on
+            self.store.save()
+        self.note("IP フィルタを " + ("ON" if on else "OFF") + " にしました（" + ("予定の IP から来た Tag の報告だけを使います" if on else "どの IP からの報告も使います") + "）")  # ja: 校正ページのデバッグ欄に出す文
+        return on
 
     def adopt_ips(self, kind="tag", ids=None) -> dict:
         """いま報告が来ている取得元の IP を、予定の IP として保存する（事前登録の近道。RPi をつないだあとに「いまの取得元を予定にする」）。
@@ -767,8 +904,9 @@ class Live:
             for tid in targets:
                 del self.store.tags[tid]
                 if tid in orig:
-                    self._put_cfg_tag(tid, dict(robot=orig[tid].get("robot", ""), antenna_z=orig[tid]["antenna_z"], ip=orig[tid].get("ip")))
-                    self.srv.set_tag(tid, orig[tid]["antenna_z"])
+                    on = orig[tid].get("enabled", True)
+                    self._put_cfg_tag(tid, dict(robot=orig[tid].get("robot", ""), antenna_z=orig[tid]["antenna_z"], ip=orig[tid].get("ip"), enabled=on))
+                    self.srv.set_tag(tid, orig[tid]["antenna_z"] if on else None)
                 else:
                     self.cfg["tags"] = [t for t in self.cfg["tags"] if t["id"] != tid]
                     self.srv.set_tag(tid, None)
@@ -890,7 +1028,7 @@ class Live:
                              override=self.store.references is not None, bias=bias)
             static = self.static.status(now)
             points = list(self.store.points)
-            tags = [dict(id=t["id"], robot=t.get("robot", ""), z=t.get("antenna_z", 0.0)) for t in self.cfg["tags"]]
+            tags = [dict(id=t["id"], robot=t.get("robot", ""), z=t.get("antenna_z", 0.0), enabled=t.get("enabled", True)) for t in self.cfg["tags"]]
             anchors = [dict(id=a["id"], pos=list(a["pos"])) for a in self.cfg["anchors"]]
             override = dict(active=self.store.anchors is not None, saved_at=self.store.saved_at,
                             persistent=bool(self.store.path and not self.store.readonly))
@@ -909,7 +1047,7 @@ class Live:
                     antenna=C.solve_antenna(rows, anc, cur, n_ant),
                     positions=C.solve_positions(rows, anc, n_pos, ps, ds),
                     override=override, reference=reference, static=static, points=points, output_lag_s=lag,
-                    autocal=autocal, setup=setup)
+                    autocal=autocal, setup=setup, venue=dict(self.venue.state(), league=self.league))
 
     def debug_state(self) -> dict:
         """デバッグ画面用の内部状態"""
@@ -1388,6 +1526,14 @@ def calib_action(live: Live, name: str, body: dict) -> dict:
         return dict(field=live.calib_set_field(body.get("w"), body.get("h")))
     if name == "revert_field":
         return dict(field=live.calib_revert_field())
+    if name == "settings_import":
+        return dict(applied=live.settings_import(body.get("data")))
+    if name == "preset_save":
+        return live.preset_save(body.get("name"))
+    if name == "preset_load":
+        return live.preset_load(body.get("name"))
+    if name == "preset_delete":
+        return live.preset_delete(body.get("name"))
     if name == "autocal_run":
         return dict(result=live.autocal_run(bool(body.get("use_rough", True))))
     if name == "autocal_apply":
@@ -1419,6 +1565,8 @@ def calib_action(live: Live, name: str, body: dict) -> dict:
     if name == "tags_revert":
         live.tags_revert(body.get("ids"))
         return {}
+    if name == "ip_filter":
+        return dict(ip_filter=live.set_ip_filter(body.get("on")))
     if name == "adopt_ips":
         return dict(adopted=live.adopt_ips(body.get("kind", "tag"), body.get("ids")))
     if name == "static_start":
@@ -1444,7 +1592,7 @@ def make_handler(live: Live):
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 raise ValueError("Content-Type must be application/json")
             n = int(self.headers.get("Content-Length") or 0)
-            if n > 65536:
+            if n > 1048576:
                 raise ValueError("request body is too large")
             obj = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(obj, dict):
@@ -1458,6 +1606,15 @@ def make_handler(live: Live):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+
+        def _venue(self, method: str):
+            """/api/venue/*（会場シミュレータとの連携）。POST は application/json だけ（校正 API と同じ）"""
+            try:
+                body = self._json_body() if method == "POST" else None
+            except (ValueError, TypeError) as e:
+                return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+            code, out = VL.handle(live, method, self.path.split("?")[0], body, self.client_address[0], self.server.server_address[1])
+            return self._send(code, json.dumps(out).encode(), "application/json")
 
         def do_GET(self):
             if self.path in ("/", "/index.html"):
@@ -1479,6 +1636,21 @@ def make_handler(live: Live):
                     return self._send(200, f.read(), "image/png")
             if self.path == "/api/calib":
                 return self._send(200, json.dumps(live.calib_state()).encode(), "application/json")
+            if self.path == "/api/presets":      # 名前をつけた設定の保存の一覧
+                return self._send(200, json.dumps(live.presets_state()).encode(), "application/json")
+            if self.path == "/api/settings/export":    # 設定ページの設定を 1 つのファイルにして渡す（ブラウザが保存する）
+                body = json.dumps(live.settings_export(), indent=1, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Disposition",
+                                 f'attachment; filename="uwb-settings_{live.league}_{time.strftime("%Y%m%d-%H%M%S")}.json"')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path.startswith("/api/venue/"):    # 会場シミュレータとの連携（docs/VENUE_LINK.md）
+                return self._venue("GET")
             if self.path == "/api/debug":
                 return self._send(200, json.dumps(live.debug_state()).encode(), "application/json")
             if self.path == "/api/tags":         # Tag・基準点ノードの台帳（取得元の IP・高さ・状態）
@@ -1521,6 +1693,8 @@ def make_handler(live: Live):
                 except (ValueError, TypeError, AttributeError, OSError) as e:
                     return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
                 return self._send(200, json.dumps(dict(ok=True, **out)).encode(), "application/json")
+            if self.path.startswith("/api/venue/"):
+                return self._venue("POST")
             if self.path == "/api/league":        # {"league": "core-1"}。リーグ（CoRE-1 / CoRE-2）を切り替える
                 try:
                     name = live.switch_league(self._json_body().get("league"))

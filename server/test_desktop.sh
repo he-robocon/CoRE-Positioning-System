@@ -71,8 +71,38 @@ grep -q "^Terminal=false" "$f" || fail "端末つきになっている"
 grep -q "^Exec=$(pwd)/desktop_app.py\$" "$f" || fail "Exec がデスクトップアプリでない"
 grep -q "desk_server.yaml" "$f" || fail "机の上の試験の起動項目がない"
 if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$f" || fail "起動アイコンの形式が正しくない"; fi
+# Exec・Path・机の上の試験の設定ファイルが、すべて実在する絶対パスを指す
+exec_path=$(sed -n 's/^Exec=//p' "$f" | head -1 | cut -d' ' -f1)
+[ "${exec_path#/}" != "$exec_path" ] && [ -x "$exec_path" ] || fail "Exec が実在する絶対パスでない: $exec_path"
+path_dir=$(sed -n 's/^Path=//p' "$f")
+[ "${path_dir#/}" != "$path_dir" ] && [ -d "$path_dir" ] || fail "Path が実在する絶対パスでない: $path_dir"
+icon=$(sed -n 's/^Icon=//p' "$f")
+[ "${icon#/}" != "$icon" ] && [ -f "$icon" ] || fail "Icon が実在する絶対パスの画像でない: $icon"
+python3 - "$icon" <<'EOF' || fail "Icon が正方形の PNG（256px 以上）でない: $icon"
+import struct, sys
+d = open(sys.argv[1], "rb").read(32)
+assert d[:8] == b"\x89PNG\r\n\x1a\n"
+w, h = struct.unpack(">II", d[16:24])
+assert w == h >= 256, (w, h)
+EOF
+desk_yaml=$(sed -n 's/^Exec=.* -c //p' "$f")
+[ -f "$desk_yaml" ] || fail "机の上の試験の設定ファイルが実在しない: $desk_yaml"
+case "$desk_yaml" in *..*) fail "パスに .. が残っている: $desk_yaml" ;; esac
+# --check: 正しい項目は通り、指す先が消えた項目（フォルダを移した・消したあと）は見つけて直し方を出す
+APPS_DIR=$apps ./install-launcher.sh --check >/dev/null || fail "--check が正しい項目を通さない"
+sed -i 's#^Exec=/[^ ]*#Exec=/nonexistent/desktop_app.py#' "$f"
+if APPS_DIR=$apps ./install-launcher.sh --check >"$tmp/chk" 2>&1; then fail "--check が壊れた項目を見逃す"; fi
+grep -q "install-launcher.sh" "$tmp/chk" || fail "--check が直し方（再実行）を出さない"
+APPS_DIR=$apps ./install-launcher.sh >/dev/null || fail "壊れた項目を入れ直せない"
+APPS_DIR=$apps ./install-launcher.sh --check >/dev/null || fail "入れ直したあとの --check が通らない"
 APPS_DIR=$apps ./install-launcher.sh --remove >/dev/null
 [ ! -e "$f" ] || fail "取り除けない"
+# 空白を含むフォルダでも入れられる（シンボリックリンク経由で、実体のパスが書かれる）
+mkdir -p "$tmp/with space"; ln -s "$(pwd)" "$tmp/with space/server"
+APPS_DIR=$apps "$tmp/with space/server/install-launcher.sh" >/dev/null || fail "シンボリックリンク経由で入れられない"
+grep -q "with space" "$f" && fail "シンボリックリンクのパスが書かれている（実体のパスにする）"
+APPS_DIR=$apps ./install-launcher.sh --check >/dev/null || fail "シンボリックリンク経由の項目が壊れている"
+APPS_DIR=$apps ./install-launcher.sh --remove >/dev/null
 
 # 8. 実際のウィンドウ（画面と WebKitGTK があるときだけ）: 表示・confirm()・CSV の保存
 if { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } \

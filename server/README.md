@@ -9,7 +9,7 @@ Tag・基準点（`rpi-tagd/` の uwb-tagd）から UDP で届く生データを
 **初回だけ**（依存は numpy と PyYAML）:
 ```bash
 pip install numpy pyyaml
-./install-launcher.sh        # アプリメニューに「CoRE 測位（設定ページ版）」を入れる（任意。このユーザーだけ・root 不要）。Aggregator の「CoRE 測位」とは別の項目
+./install-launcher.sh        # アプリメニューに「CoRE 測位（設定ページ版）」を入れる（任意。このユーザーだけ・root 不要）。Aggregator の「CoRE 測位」とは別の項目。フォルダを移したあとは、メニューの項目が壊れる（`./install-launcher.sh --check` で見つかる）ので、もう一度実行する。アイコンは `web/app-icon.png`（CoRE のリング＋位置のバッジ。`python3 make_icon.py` で作り直せる）
 ```
 
 **起動** — デスクトップアプリ（端末もブラウザも使わず、専用のウィンドウで開く）:
@@ -23,6 +23,9 @@ pip install numpy pyyaml
 - キー操作: F5 / Ctrl+R 再読み込み、Alt+←/→ 戻る・進む（ダッシュボード ⇔ 設定ページ）、Ctrl+プラス/マイナス/0 拡大縮小、F11 全画面、
   Ctrl+Q 終了。CSV などの保存は「ダウンロード」フォルダに入り、ウィンドウのタイトルに保存先が出る
 - 端末がないので、サーバの出力は `logs/desktop_server.log` に残る。起動できないときは、理由がダイアログに出る
+- **会場シミュレータとの連携**（隣のフォルダ `CoRE-Venue-Sim`）: 設定ページの Anchor の画面の「会場シミュレータを開く」（ダッシュボードの **VENUE SIM**）で、いまの設定が読み込まれた状態で起動する。
+  3D で置き方を考えて「案としてサーバに送る」と、設定ページの Anchor の画面に案が出る。**案は測位に使われない**。「Anchor を編集欄に読み込む」→ 差を確かめて「適用」を押したとき、はじめて変わる。
+  フォルダが別の場所なら、サーバを起動する前に環境変数 `CORE_VENUE_SIM` で指定する。形は `../docs/VENUE_LINK.md`
 - `./desktop_app.py --check` は、ウィンドウを出さずに「起動して答えるか」だけ確かめて終わる（試験用）
 
 **端末で動かす（従来のやり方）**: `./start-server.sh`（`-c 設定ファイル`、`-r ログ`（再生）、`-n`（ブラウザを開かない）、`-p`/`-u`（ポート））。
@@ -124,6 +127,9 @@ API の形は `../docs/SETUP_API.md`（内部向け。予告なく変えてよ�
 - **Tag・基準点の取得元 IP の予定**（2026-12-02）: 設定ページの Tag の表の「予定の IP」に、RPi の IP を報告が来る前に登録して保存しておける（`calibration.json`、リーグごと。「Tag を追加」でも入れられる）。
   報告が来ると、実際の取得元と照らして「一致」「予定と違う」を出し、違う IP から来たときはデバッグのイベントとライブ画面の WARNING にも出る。測位には使わない（違う IP の報告も、そのまま使う）。
   RPi をつないだあとは「いまの取得元をすべて予定にする」（`POST /api/calib/adopt_ips`）でまとめて保存できる。基準点ノードも同じ。試験: `python3 test_ip_presets.py ../simulator/out/raw.log`
+- **Tag を使う／使わない**: 設定ページの Tag の表の「使う」のチェックで、登録（高さ・IP の予定）は残したまま、その Tag を測位・ダッシュボード・配信から外せる（状態は「使わない」）。台数を増やしておいて、その日使う分だけ選ぶ使い方。
+  **IP フィルタ**（表の上のスイッチ。既定は OFF）: ON にすると、IP の予定を登録した Tag のうち、その IP から来た報告だけを追跡する（予定のない Tag・違う IP の報告は使わず、台帳に残して「IP で除外」と出す。基準点は対象外）。
+  RPi の取り違え・別の機器の紛れ込みを防ぐ。予定を入れていない Tag は位置が出なくなるので注意。試験: `python3 test_tag_enable.py ../simulator/out/raw.log`
 - **ダミー**（動くロボットの偽の位置）: Aggregator にあったものを、2026-12-02 にこちらへ移した。ダッシュボードのフッタの `DUMMY`。試験: `python3 test_dummy.py ../simulator/out/raw.log`
 - Anchor の台数を減らしても、減らした Anchor の電波は届き続ける（電源を切らなければ）。サーバは設定にない Anchor を測位にも、ダッシュボードの Anchor・ペアにも使わない
 - ダッシュボードの `ANCHORS n/N` の N は、設定の Anchor の台数。配信の `min_anchors`（degraded の判定）は、台数より多く指定されていても台数でおさえる（4 台で `min_anchors` が 5 でも、4 台とも届いていれば `ok`）
@@ -159,6 +165,22 @@ API の形は `../docs/SETUP_API.md`（内部向け。予告なく変えてよ�
 Anchor パケットから Anchor 同士の DS-TWR 距離を常に計算し、ペアごとに「起動後に最初の 200 回の中央値」を基準にします。
 直近 200 回（約 10 秒）の中央値が基準から `calibration.move_alert_m`（既定 5cm）以上ずれ、
 それが同じ Anchor を含む 2 ペア以上で起きたら、その Anchor を `MOVED` と表示します。
+
+## 審判システムへ位置を送る（操縦者画面に出す）
+`aref_bridge.py` は、配信の UDP（`--pub-udp`）を受けて、審判システムの MQTT（`position/raw`）へ**一方的に送る**だけの別プロセス。
+測位サーバとは独立していて、審判システムが止まっていても測位は変わらない。使い方・送る内容・決まりごとは `docs/API.md` の「審判システムへの橋渡し」。
+```bash
+python3 server/live_server.py --pub-udp 127.0.0.1:47101
+python3 server/aref_bridge.py --udp 47101 --mqtt <審判 PC の IP> --live-only
+```
+- 送り先は、操縦者画面が読む `position/red`・`position/blue`・`position/all`（retain 付き）。**審判システムには何も足さなくてよい**（`--publish raw` なら `position/raw` へ）。
+- **審判システムで出撃したロボットの位置だけ**を送る（審判システムの `game/playerView` を読むだけ。審判システムは変えない）。
+  Tag のロボット名（校正ページの Tag タブ）を、出撃登録のチームコード（例 `TKG`。CoRE-1 で同じチームが複数台なら `TKG/Attacker`）に合わせておく。
+  出撃の情報が来ないあいだは何も送らない
+- デスクトップアプリ・`start-server.sh` で起動しているときは、サーバへ `-- --pub-udp 127.0.0.1:47101` を渡す（`desktop_app.py -- --pub-udp 127.0.0.1:47101`）
+- 実機なしの全体の試験: `./scripts/run_system.py demo --aref-mqtt <ブローカー>`（サーバと橋渡しを一緒に起動する。疑似の Tag は `RED 1` などの名前なので、枠の名前で対応づける。全部送るなら `--aref-all`）
+- 動くロボットの偽の位置（本番では使わない）: 橋渡しの `--dummy`、またはダッシュボードの DUMMY ボタン（`--live-only` の橋渡しはダミーを送らない。
+  DUMMY ボタンの偽の位置を審判システムの操縦者画面まで通して試すときは、`--live-only` の代わりに `--with-dummy`。Tag の名前がチームコードでも、ダミーは出撃の枠に対応づく）
 
 ## テスト
 ```bash
