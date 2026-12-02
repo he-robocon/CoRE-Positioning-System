@@ -75,6 +75,6 @@ radio_t *radio_fake_open(const cfg_t *cfg)
         free(f);
         return NULL;
     }
-    log_notice("fake radio: 127.0.0.1:%d で疑似フレームを待ちます", cfg->fake_listen_port);
+    log_notice("fake radio: waiting for fake frames on 127.0.0.1:%d", cfg->fake_listen_port);
     return &f->base;
 }

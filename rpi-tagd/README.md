@@ -50,6 +50,61 @@ make clean && make                                              # PC 向けに�
 外部ライブラリは不要です。ドライバは自作の `uwbdrv/`（DW3000 / QM33 のレジスタを直接操作。DEV_ID で切り替え）を使います。
 GPIOはカーネルのuAPI v2を直接使うので、libgpiod のバージョンにも依存しません。
 
+## 0. セットアップ（OS を入れた直後に、1本のスクリプトで）
+RPi に OS（Raspberry Pi OS Bookworm 以降 / Ubuntu 24.04、64bit）を入れて、リポジトリを clone（または scp）したら、次の1行で
+「RPi を起動すると `uwb-tagd` が自動で動く」状態になります。OS を入れ直したあとの復旧にも同じ手順を使えます:
+```bash
+cd rpi-tagd/setup
+sudo ./setup.sh --node-type tag --node-id 3 --server 192.168.10.2      # Tag 3 として（--server は測位サーバ PC のアドレス）
+sudo ./setup.sh --node-type ref --node-id 100 --server 192.168.10.2    # 基準点として
+./setup.sh --dry-run                                                    # 何も変えず、やることだけ見る（root 不要）
+```
+`setup.sh` がやること（上から順。UWB ボード・SPI・systemd がなくても、該当の手順を飛ばして最後まで進む。何度実行しても同じ結果）:
+| 手順 | 内容 |
+|---|---|
+| 1. 依存 | gcc・make がなければ `apt` で `build-essential` だけ入れる |
+| 2. SPI | 有効でなければ `raspi-config nonint do_spi 0`（なければ `config.txt` に `dtparam=spi=on`）。IRQ が GPIO7（既定）なら `dtoverlay=spi0-1cs` も。`config.txt` は変える前に `.bak-setup-日時` に残す。変えたら最後に再起動を知らせる |
+| 3. ビルド | `make`（`sudo` で動かしたときは、ビルドだけ元のユーザーで行う） |
+| 4. 設定 | `/etc/uwb-tagd.conf` がなければ `uwb-tagd.conf.example` から作る（`--node-type` `--node-id` `--server` `--port` `--gpio-chip` を反映）。**あれば上書きしない**。指定が現在の設定と違うときは差分だけ見せる |
+| 5. インストール | `make install`（systemd が動いていない環境では、同じ実行ファイルとユニットを直接入れる）→ `uwb-tagd -t` で設定を検査 |
+| 6. systemd | `enable`、続けて `restart`。`--no-start` なら有効化だけ（次の起動から動く）。設定の検査に通らなかったときは起動しない |
+| 7. 状態 | SPI デバイスの有無、`uwb-probe id` の結果（失敗しても止めない）、サービスの状態 |
+
+- GPIO のチップは、`gpiodetect` があればそれで、なければ Pi 5 かつ `/dev/gpiochip4` があるときだけ `/dev/gpiochip4` と判定する。
+  わからなければ例の値（`/dev/gpiochip0`）のままで、手順 5 の検査が教える。決まっているなら `--gpio-chip` で指定する
+- `--server` を付けなかったときは、例の `192.168.10.2` のまま作って警告する。あとで直せる（下の `set-role.sh`）
+
+**Tag と基準点の切り替え**（RPi は 1 台を兼用）: 設定を書き換えて、サービスを再起動する。変わらないときは何もしない。
+変えるときは古い設定を `/etc/uwb-tagd.conf.bak-日時` に残す:
+```bash
+sudo ./set-role.sh tag 1
+sudo ./set-role.sh ref 100
+sudo ./set-role.sh tag 3 --server 192.168.10.2 --port 47100    # 送り先も一緒に変える
+sudo ./set-role.sh tag 3 --no-restart                          # 書き換えるだけ
+```
+
+**`setup.sh` と `install-rpi.sh` の使い分け**:
+| | `setup/setup.sh` | `install-rpi.sh` |
+|---|---|---|
+| 向いている場面 | RPi にリポジトリがあって、RPi で gcc が使える（通常はこちら） | RPi に gcc がない。PC で作った実行ファイルを送って入れる |
+| ビルド | RPi で行う | しない（PC で作ったものを使う） |
+| SPI・`config.txt` | 設定する | 触らない |
+| 設定ファイル | なければ作る。あれば上書きしない | `-c` で渡したものを入れる（違えば古い方を `.bak-日時` に残して置き換える） |
+
+**Wi-Fi はスクリプトで設定しません**（パスワードを扱わないため）。RPi の Wi-Fi は NetworkManager（`nmcli`）で、パスワードを端末で聞かれる形で設定します:
+```bash
+nmcli device wifi list                                          # 見えているアクセスポイント
+sudo nmcli device wifi connect "<SSID>" --ask                   # パスワードは画面で聞かれる（コマンドに書かない）
+nmcli connection modify "<SSID>" connection.autoconnect yes     # 起動時に自動でつなぐ
+nmcli -g IP4.ADDRESS device show wlan0                          # RPi のアドレス。サーバから ping で確かめる
+```
+6GHz 帯を使えるかは、アクセスポイントと OS の対応で決まります（このスクリプトでは何も設定しません）。
+
+**実機なしの試験**: `./setup/test_setup.sh`（`scripts/test_all.sh` からも呼ばれる）。`--dry-run` が何も変えないこと、設定の生成（変わるのは指定した行だけ）、
+2回目の実行で何も変わらないこと、既存の設定を上書きしないこと、`config.txt` への追記（重複しない）、誤った値を断ること、`set-role.sh` を確かめる。
+Docker の `debian:bookworm`（SPI も systemd もない）で `setup.sh` を最後まで通すことも確認済み（2026-12-02）。
+**RPi の実機では未確認**: `raspi-config` と `config.txt` の書き換え、GPIO チップの判定、再起動後に自動で動くこと。
+
 ## 1. 立ち上げ: uwb-probe
 順番に確認していきます（`-c` で設定ファイルを渡せます）。
 ```bash
@@ -59,7 +114,7 @@ GPIOはカーネルのuAPI v2を直接使うので、libgpiod のバージョン
 ./uwb-probe check 30 4  # ⑤ 自己診断: ①〜③と IRQ・スロット・クロック・受信電力を調べて PASS/WARN/FAIL を出す
 ./uwb-probe tx 20       # ④ 送信: 仮のAnchor（マスター）として20Hzで送る（Tab5のファーム開発用）
 ```
-- `id` が NG のとき: `0x00000000` → MISO未接続か電源なし、`0xffffffff` → MISOが浮いている・CSが違う、
+- `id` が `ERROR:` のとき: `0x00000000` → MISO未接続か電源なし、`0xffffffff` → MISOが浮いている・CSが違う、
   short と full が違う → SPIのクロックが速すぎる・配線が長い
 - `init` で「PLLがロックしない」「受信機の校正に失敗」と出たら、電源（リップル）を疑う
 - `check` の判定部分は `make test` でシミュレータの受信データを使って試せる（実機不要）。当日の流れは `../fieldtest/BRINGUP_CHECKLIST.md`
@@ -74,7 +129,12 @@ cp uwb-tagd.conf.example my.conf   # node_type / node_id / server_host を書き
 設定の誤り（数字でない値・範囲外・ピンの重複・SPI や HAT の他の信号と同じピン・同じキー2回・宛先の書き間違い・
 spidev や GPIO が無い／他が使用中）は、ハードに触る前に「ファイル:行: キー: 内容」で全部出して、
 終了コード 78 で止まります。systemd はこの終了コードでは再起動しません（`RestartPreventExitStatus=78`）。
-`uwb-probe` も同じ確認をしてから動きます。
+`uwb-probe` も同じ確認をしてから動きます。画面の出力は英語です（状態は `OK` / `ERROR: ...`、直し方は `-> check ...`）。出力例（実機のない PC で `-t` を実行したとき）:
+```
+config: spi_dev = /dev/spidev0.0: not found -> check that SPI is enabled (raspi-config) and the device number
+config: gpio_chip = /dev/gpiochip0: cannot open: No such file or directory -> the chip number of the 40-pin header depends on the OS (Pi 5 + Ubuntu 24.04: /dev/gpiochip4)
+config: 2 error(s); not touching the hardware
+```
 5秒ごとに統計を表示します（受信数、Anchorパケット数、送った報告数、送信エラー）。
 
 常駐させる:

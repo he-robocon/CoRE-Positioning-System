@@ -99,6 +99,18 @@ python3 server/live_server.py --config server.yaml
 | [ ] 6GHz Wi-Fi で iperf3 を流しながら | 受信レート・UDP LOSS が変わらない |
 | [ ] `sudo make install && sudo systemctl enable --now uwb-tagd` | 再起動後も自動で送信が始まる |
 
+### 6b. CoRE-1 のフィールド（27.6 × 18.3 m）で使うとき（実機で未確認）
+ダッシュボードのリーグを `CORE-1` にする（`simulator/config/leagues.yaml`）。Anchor は 4 台のまま、四隅は全体（27.6 × 18.4 m）の外側 0.3 m（対角 約 33 m）。
+これまでの確認は 12 × 8 m（対角 14.4 m）までなので、広くなって届くか・精度が保てるかを確かめる。
+| 確認 | 合格の目安 |
+|---|---|
+| [ ] 対角（A0 ↔ A2、約 33 m）で Anchor 同士が受信できる | `check` で hears が揃い、rate ≥ 18 Hz、エラーが増えない |
+| [ ] 四隅の Anchor から一番遠い Tag の位置（フィールドの反対側の隅）で受信できる | 4 台すべてが届く（届かなければ 6 台構成にするか Anchor を中へ寄せる） |
+| [ ] Anchor 間 DS-TWR の距離の誤差 | 12 × 8 m のときと同程度（数 cm） |
+| [ ] 静止点の精度（校正ページの「静止点」） | RMS が 12 × 8 m のときと同程度。広いので、遠い点ほど悪くならないか見る |
+| [ ] フィールドの寸法と構造物の位置（`field_core1.yaml` は実行委員会の CAD の値） | 実物と合う。スタートゾーン（3m × 4m）の位置は CAD になく仮定なので、実物で確かめる |
+| [ ] Tag のアンテナ高さ（`leagues.yaml` の `antenna_z` は仮の値） | 巻尺で測った値を、校正ページの Tag タブで入れる（server.yaml を直さなくてよい）。同じタブで、各 Tag の取得元の IP が想定どおりか・同じ node_id が重複していないかも見る |
+
 ここまでできたら、`fieldtest/PROCEDURE.md` の精度試験（アンテナ遅延の校正 → 静止点）に進む。
 
 ---

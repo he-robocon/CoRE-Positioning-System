@@ -151,6 +151,17 @@ class Report:
         return bytes(out)
 
     @classmethod
+    def peek_node(cls, b: bytes):
+        """報告の送り元のノード (node_type, node_id) を、ヘッダだけ読んで返す（中身は読まない）。
+        報告として読めなければ None"""
+        if len(b) < cls.HDR.size:
+            return None
+        magic, ver, ntype, nid = struct.unpack_from("<2sBBB", b, 0)
+        if magic != REPORT_MAGIC or ver != REPORT_VER:
+            return None
+        return ntype, nid
+
+    @classmethod
     def decode(cls, b: bytes) -> "Report":
         magic, ver, ntype, nid, useq, hms, n = cls.HDR.unpack_from(b, 0)
         if magic != REPORT_MAGIC or ver != REPORT_VER:
@@ -162,6 +173,9 @@ class Report:
             recs.append(RxRecord(int.from_bytes(ts5, "little"), fp / 100, rp / 100, q, fl, bytes(b[off:off + ln])))
             off += ln
         return cls(ntype, nid, useq, hms, recs)
+
+
+peek_node = Report.peek_node
 
 
 # ---- 生データログ（サーバが受信したUDPをそのまま保存） --------------------

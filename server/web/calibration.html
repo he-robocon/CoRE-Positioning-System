@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="/core-logo.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UWB 校正</title>
 <style>
@@ -18,7 +19,7 @@ a { color: inherit; text-decoration: none; }
 
 /* header */
 header { display: flex; align-items: center; padding: 16px 28px; gap: 18px; min-height: 84px; flex-wrap: wrap; }
-.bar { width: 6px; height: 40px; border-radius: 3px; background: var(--orange); }
+.logo { height: 52px; width: auto; display: block; }
 .title { font-size: 30px; font-weight: 700; letter-spacing: .1em; }
 .mode { font-size: 30px; font-weight: 700; color: var(--orange); letter-spacing: .06em; }
 .chips { margin-left: auto; display: flex; gap: 12px; }
@@ -29,12 +30,13 @@ header { display: flex; align-items: center; padding: 16px 28px; gap: 18px; min-
 .chip.err { background: var(--red); border-color: var(--red); }
 .chip.link { border-color: var(--orange); color: var(--orange); background: transparent; cursor: pointer; }
 .chip.link:hover { background: #3A2606; }
+.chip.accent { background: #3A2606; border-color: var(--orange); color: var(--orange); }
 #glow { background: var(--green-l); box-shadow: 0 0 18px var(--green-l); transition: background .3s, box-shadow .3s; }
 
 @media (max-width: 1000px) {
   header { padding: 10px 16px; gap: 10px; }
   .title, .mode { font-size: 20px; }
-  .bar { height: 28px; }
+  .logo { height: 34px; }
   .chip { height: 38px; padding: 0 12px; font-size: 13px; }
   .chips { gap: 8px; flex-wrap: wrap; }
   #tabs { padding: 0 12px; overflow-x: auto; }
@@ -126,11 +128,12 @@ canvas { width: 100%; display: block; }
 <body>
 <div id="app">
   <header>
-    <div class="bar"></div>
+    <a href="/" title="ダッシュボードへ"><img class="logo" src="/core-logo.png" alt="CoRE"></a>
     <div class="title">UWB 校正</div>
     <div class="mode" id="mode">LIVE</div>
     <div class="chips">
       <a class="chip link" href="/">ダッシュボード</a>
+      <a class="chip accent" href="/" id="cLeague" title="リーグ（CoRE-1 / CoRE-2）はダッシュボードで切り替えます">リーグ --</a>
       <div class="chip" id="cAnchors">Anchor --</div>
       <div class="chip" id="cRef">基準点 --</div>
     </div>
@@ -139,6 +142,7 @@ canvas { width: 100%; display: block; }
   <nav id="tabs">
     <button data-tab="anchors">Anchor</button>
     <button data-tab="reference">基準点</button>
+    <button data-tab="tags">Tag</button>
     <button data-tab="static">静止点</button>
     <button data-tab="debug">デバッグ</button>
   </nav>
@@ -150,7 +154,7 @@ canvas { width: 100%; display: block; }
         <h2>Anchor の位置を指定 <small>地図でドラッグ、または数値で入力</small><span class="right" id="anEditState"></span></h2>
         <div class="note">Anchor を置いた場所（メジャーなどで測った座標）を入れます。<b>地図の緑の点をドラッグ</b>するか、表に数値（単位 m）を入れて、「位置を適用」を押します
           （ドラッグは 1 cm 刻み。高さ z は表で入れます）。適用するまでは測位に使われません（点線は今の位置）。
-          適用すると<b>測位の状態をやり直し、基準点バイアスを消します</b>（学習し直し）。server.yaml は書き換えず、<b>calibration.json</b> に保存して次の起動でも使います。</div>
+          適用すると<b>測位の状態をやり直し、基準点バイアスを消します</b>（学習し直し）。設定ファイルは書き換えず、<b>calibration.json</b> に保存して次の起動でも使います（リーグごとに別のファイル。CoRE-1 は calibration.core-1.json）。</div>
         <canvas id="anMap"></canvas>
         <div id="anEdit"></div>
         <div class="row">
@@ -262,6 +266,34 @@ canvas { width: 100%; display: block; }
       </div>
     </section>
 
+    <!-- ============ TAGS ============ -->
+    <section class="tab" id="tab-tags">
+      <div class="panel">
+        <h2>Tag <small>取得元と高さ</small><span class="right" id="tgSaved"></span></h2>
+        <div class="note">Tag（RPi）が報告を送ってくると、ここに<b>取得元の IP・ポート</b>・初めて見た時刻・報告の数などが集まります。
+          <b>高さ</b>は、床から Tag のアンテナまでの高さ [m]（巻尺で測った値）です。UWB の測位は高さを推定できないので、正しい高さを入れないと位置がずれます。
+          設定ファイルにない Tag は「未登録」で出ます。高さを入れて「登録」を押すと、その場で測位が始まります。
+          入れた高さは <b>calibration.json</b> に保存して次の起動でも使います（リーグごと）。server.yaml は書き換えません。</div>
+        <div class="stat" id="tgStat"></div>
+        <div id="tgList"></div>
+        <div class="note" id="tgNote"></div>
+        <form id="tgAddForm" class="row">
+          <label class="f">ID<input class="num" id="tgAddId" type="number" step="1" min="0" max="255" required style="width:70px"></label>
+          <label class="f">ロボット名<input class="txt" id="tgAddName" maxlength="32" placeholder="RED 1" style="text-transform:none;width:130px"></label>
+          <label class="f">高さ [m]<input class="num" id="tgAddZ" type="number" step="0.001" min="0" max="3" required></label>
+          <button class="btn" type="submit" style="align-self:flex-end">Tag を追加</button>
+          <button class="btn danger" type="button" id="tgRevertAll" style="display:none;align-self:flex-end">入力した高さをすべて戻す</button>
+        </form>
+        <div class="note">まだ報告が来ていない Tag を先に登録するときに使います。ID は Tag の設定（uwb-tagd.conf の node_id）と同じにします。
+          ロボット名に「赤」「red」または「青」「blue」が入っていると、ダッシュボードで赤・青の色になります。</div>
+      </div>
+      <div class="panel">
+        <h2>基準点ノード <small>取得元</small></h2>
+        <div id="tgRefs"></div>
+        <div class="note" id="tgBad"></div>
+      </div>
+    </section>
+
     <!-- ============ STATIC ============ -->
     <section class="tab" id="tab-static">
       <div class="cols">
@@ -335,7 +367,7 @@ const A = (i) => "A" + i;
 const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const COL = { green: cssv("--green-l"), amber: cssv("--amber"), red: cssv("--red-l"), orange: cssv("--orange"), field: cssv("--field"), muted: cssv("--muted"), border: cssv("--border"), blue: "#5B9CFF" };
 
-let calib = null, live = null, debug = null, tab = "anchors", selectedResult = null;
+let calib = null, live = null, debug = null, tagsData = null, tab = "anchors", selectedResult = null;
 const dirtyCur = {};      // 打ちかけの「今の設定値」（保存するまで、サーバの値で上書きしない）
 
 /* ---------- helpers ---------- */
@@ -453,7 +485,7 @@ function renderAnchors() {
     `<div class="empty">${esc(pos.reason || "データを待っています")}</div>`;
   $("applyPos").disabled = !pos.ok;
   $("revertPos").style.display = c.override.active ? "" : "none";
-  $("ovState").innerHTML = c.override.active ? `<span class="pill warn">校正した座標を使用中</span>` : `<span class="pill">server.yaml の座標を使用中</span>`;
+  $("ovState").innerHTML = c.override.active ? `<span class="pill warn">校正した座標を使用中</span>` : `<span class="pill">設定ファイルの座標を使用中</span>`;
 }
 $("resetSamples").addEventListener("click", () => { if (confirm("ここまでに集めた DS-TWR の標本を捨てますか？")) api("reset_samples").then((r) => r && toast("標本を捨てました")); });
 $("antenna").addEventListener("input", (e) => { if (e.target.classList.contains("cur")) dirtyCur[e.target.dataset.id] = e.target.value; });
@@ -530,7 +562,7 @@ function renderAnchorEdit() {
   const n = Object.keys(dirtyAn).length;
   $("anApply").disabled = !n; $("anDiscard").disabled = !n;
   $("anMsg").textContent = n ? `${n} 台の位置が変わっています（まだ適用していません）` : "";
-  $("anEditState").innerHTML = c.override.active ? `<span class="pill warn">指定・校正した座標を使用中</span>` : `<span class="pill">server.yaml の座標を使用中</span>`;
+  $("anEditState").innerHTML = c.override.active ? `<span class="pill warn">指定・校正した座標を使用中</span>` : `<span class="pill">設定ファイルの座標を使用中</span>`;
   $("revertPos2").style.display = c.override.active ? "" : "none";
   const el = $("anEdit");
   if (!busy(el)) el.innerHTML = `<table><tr><th>Anchor</th><th>X [m]</th><th>Y [m]</th><th>Z [m]</th><th>今の位置からの移動 [cm]</th></tr>` +
@@ -594,7 +626,7 @@ function renderReference() {
   const r = calib.reference, refs = r.refs, ready = r.bias.filter((b) => b.ready).length;
   $("minBias").textContent = r.min_samples;
   $("refSaved").textContent = r.persistent ? (r.saved_at ? "保存: " + r.saved_at : "まだ保存していません") : "保存しません（再生中、またはログの保存先なし）";
-  $("refOverride").innerHTML = r.override ? `<span class="pill warn">校正ページで決めた基準点を使用中</span>` : `<span class="pill">server.yaml の基準点を使用中</span>`;
+  $("refOverride").innerHTML = r.override ? `<span class="pill warn">校正ページで決めた基準点を使用中</span>` : `<span class="pill">設定ファイルの基準点を使用中</span>`;
   $("refRevert").style.display = r.override ? "" : "none";
   const list = $("refList");
   if (!busy(list)) list.innerHTML = `<table><tr><th>ID</th><th>X [m]</th><th>Y [m]</th><th>Z [m]</th><th>状態</th><th>学習済みのペア</th><th></th></tr>` +
@@ -666,6 +698,87 @@ $("refRevert").addEventListener("click", () => {
 $("corrBtn").addEventListener("click", () => api("reference_correction", { on: !calib.reference.correction }));
 $("saveBias").addEventListener("click", () => api("save_bias").then((r) => r && toast(r.saved ? "バイアスを保存しました" : "保存できませんでした（保存先なし、または再生中）", !r.saved)));
 $("resetBias").addEventListener("click", () => { if (confirm("すべての基準点のバイアスを消しますか？\n\n基準点ノードが報告して、学習し直しになります。")) api("reset_bias").then((r) => r && toast("バイアスを消しました")); });
+
+/* ---------- TAGS ---------- */
+const dirtyTag = {};      // 打ちかけの名前・高さ（適用するまで、サーバの値で上書きしない）
+const tagVal = (t, f) => (dirtyTag[t.id + ":" + f] !== undefined ? dirtyTag[t.id + ":" + f] : f === "z" ? (t.z === null ? "" : t.z) : t.robot);
+const STATUS_PILL = { TRACKING: ["ok", "測位中"], STALE: ["warn", "途切れた"], ACQUIRING: ["warn", "測位の準備中"], "NO DATA": ["", "報告なし"], UNREGISTERED: ["err", "未登録"] };
+const srcCell = (t) => t.ip ? `${esc(t.ip)}<small class="dim">:${t.port}</small>` + (t.multi_source ? ` <span class="pill err" title="同じ id が別の IP からも同時に来ています。2 台が同じ node_id になっていないか確認してください">重複</span>` : "") : `<span class="dim">-</span>`;
+function renderTags() {
+  const d = tagsData, tags = d.tags;
+  const reg = tags.filter((t) => t.registered), unreg = tags.filter((t) => !t.registered), seen = tags.filter((t) => t.reports > 0);
+  const live_ = tags.filter((t) => t.age !== null && t.age < 2);
+  $("tgSaved").textContent = d.persistent ? `${d.league.label} の設定に保存` : "保存しません（再生中、またはログの保存先なし）";
+  $("tgStat").innerHTML = [
+    ["登録済みの Tag", `${reg.length} 台`],
+    ["報告が来ている", `${live_.length} 台（これまでに ${seen.length} 台）`],
+    ["未登録", unreg.length ? `<span class="bad">${unreg.length} 台（Tag ${unreg.map((t) => t.id).join(", ")}）</span>` : "0 台"],
+    ["IP の重複", tags.some((t) => t.multi_source) ? `<span class="bad">あり</span>` : "なし"],
+  ].map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join("");
+  const list = $("tgList");
+  if (!busy(list)) list.innerHTML = tags.length ? `<table><tr><th>ID</th><th>ロボット名</th><th>高さ [m]</th><th>設定ファイルの高さ</th><th>取得元</th><th>初めて見た</th><th>最後の報告</th><th>報告 [Hz]</th><th>UDP 損失</th><th>NLOS</th><th>状態</th><th></th></tr>` +
+    tags.map((t) => {
+      const [cls, label] = STATUS_PILL[t.status] || ["", t.status];
+      const changed = ["z", "robot"].some((f) => dirtyTag[t.id + ":" + f] !== undefined);
+      const entered = t.z_source === "entered";
+      return `<tr data-id="${t.id}" data-reg="${t.registered ? 1 : 0}"><td>#${t.id}</td>` +
+        `<td><input class="txt tn" data-f="robot" maxlength="32" value="${esc(tagVal(t, "robot"))}" placeholder="RED 1" style="text-transform:none;width:120px"></td>` +
+        `<td><input class="num tz" data-f="z" type="number" step="0.001" min="0" max="${d.z_max}" value="${esc(tagVal(t, "z"))}" placeholder="${t.registered ? "" : "必須"}"></td>` +
+        `<td class="${t.z_config === null || t.z_config === undefined ? "dim" : entered && t.z !== t.z_config ? "warnc" : ""}">${t.z_config === null || t.z_config === undefined ? "-" : t.z_config.toFixed(3)}</td>` +
+        `<td>${srcCell(t)}</td><td class="${t.first_seen ? "" : "dim"}">${t.first_seen || "-"}</td>` +
+        `<td class="${t.age === null ? "dim" : t.age < 2 ? "good" : "warnc"}">${t.age === null ? "-" : t.age < 2 ? "いま" : num(t.age, 0) + " 秒前"}</td>` +
+        `<td>${t.reports ? num(t.report_hz, 1) : "-"}</td><td class="${t.udp_loss > 2 ? "warnc" : ""}">${t.reports ? num(t.udp_loss, 1) + " %" : "-"}</td>` +
+        `<td class="${t.nlos > 30 ? "warnc" : ""}">${t.reports ? num(t.nlos, 0) + " %" : "-"}</td>` +
+        `<td><span class="pill ${cls}">${label}</span></td>` +
+        `<td><button class="btn small tgapply">${t.registered ? "適用" : "登録"}</button> ` +
+        `<button class="btn small ghost tgrevert" ${entered ? "" : "disabled"} title="${t.z_config === null || t.z_config === undefined ? "登録を消す" : "設定ファイルの値に戻す"}">戻す</button>${changed ? ` <span class="warnc" title="まだ適用していません">●</span>` : ""}</td></tr>`;
+    }).join("") + `</table>` : `<div class="empty">Tag からの報告も、設定にある Tag もありません</div>`;
+  const multi = tags.filter((t) => t.multi_source);
+  $("tgNote").innerHTML = (unreg.length ? `<div class="warnc">未登録の Tag は、高さが分かるまで測位をしません。高さを入れて「登録」を押してください。</div>` : "") +
+    multi.map((t) => `<div class="bad">Tag ${t.id}: ${t.sources.filter((x) => x.age <= 10).map((x) => esc(x.ip)).join(" と ")} の両方から、同じ id で報告が来ています。RPi の node_id を確認してください。</div>`).join("") +
+    `<div>高さは「適用」を押すまで反映されません。高さを変えた Tag は、測位をやり直します（位置が出るまで 1 秒ほどかかります）。</div>`;
+  $("tgRevertAll").style.display = tags.some((t) => t.z_source === "entered") ? "" : "none";
+  const idIn = $("tgAddId"); if (!idIn.value && document.activeElement !== idIn) idIn.value = Math.min(255, Math.max(0, ...tags.map((t) => t.id)) + 1);
+  $("tgRefs").innerHTML = d.refs.length ? `<table><tr><th>ID</th><th>設定</th><th>取得元</th><th>初めて見た</th><th>最後の報告</th><th>報告 [Hz]</th><th>UDP 損失</th><th>状態</th></tr>` +
+    d.refs.map((r) => `<tr><td>#${r.id}</td><td>${r.registered ? "基準点" : `<span class="warnc">設定にない</span>`}</td><td>${srcCell(r)}</td>` +
+      `<td class="${r.first_seen ? "" : "dim"}">${r.first_seen || "-"}</td><td class="${r.age === null ? "dim" : r.age < 2 ? "good" : "warnc"}">${r.age === null ? "-" : r.age < 2 ? "いま" : num(r.age, 0) + " 秒前"}</td>` +
+      `<td>${r.reports ? num(r.report_hz, 1) : "-"}</td><td>${r.reports ? num(r.udp_loss, 1) + " %" : "-"}</td>` +
+      `<td>${r.online ? `<span class="pill ok">オンライン</span>` : `<span class="pill warn">オフライン</span>`}</td></tr>`).join("") + `</table>` : `<div class="empty">基準点ノードがありません</div>`;
+  $("tgBad").innerHTML = d.bad_sources.length ? `<span class="warnc">報告として読めないパケットを受けました: ` + d.bad_sources.map((b) => `${esc(b.ip)}（${b.count} 個）`).join("、") + `。ポート 47100 に別のものが送っていませんか？</span>` : "";
+}
+$("tgList").addEventListener("input", (e) => {
+  const tr = e.target.closest("tr[data-id]"); if (!tr || !e.target.dataset.f) return;
+  dirtyTag[tr.dataset.id + ":" + e.target.dataset.f] = e.target.value;
+});
+$("tgList").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-id]"); if (!tr) return;
+  const id = Number(tr.dataset.id), t = tagsData.tags.find((x) => x.id === id);
+  if (e.target.classList.contains("tgapply")) {
+    const z = tr.querySelector("input.tz").value, robot = tr.querySelector("input.tn").value;
+    if (z === "" || !isFinite(Number(z))) return toast(`Tag ${id} の高さを入れてください`, true);
+    if (Number(z) < 0 || Number(z) > tagsData.z_max) return toast(`高さは 0〜${tagsData.z_max} m にしてください`, true);
+    if (t && t.registered && Math.abs(Number(z) - t.z) < 0.0005 && robot === t.robot) { ["z", "robot"].forEach((f) => delete dirtyTag[id + ":" + f]); return toast("変わっていません"); }
+    if (t && t.registered && Math.abs(Number(z) - t.z) >= 0.0005 && !confirm(`Tag ${id} の高さを ${t.z.toFixed(3)} m から ${Number(z).toFixed(3)} m に変えますか？\n\nこの Tag の測位をやり直します。`)) return;
+    api("tags", { values: [{ id, antenna_z: Number(z), robot }] }).then((j) => {
+      if (j) { ["z", "robot"].forEach((f) => delete dirtyTag[id + ":" + f]); document.activeElement.blur(); toast(t && t.registered ? `Tag ${id} を変えました` : `Tag ${id} を登録しました。測位を始めます`); }
+    });
+  } else if (e.target.classList.contains("tgrevert")) {
+    const hasCfg = t && t.z_config !== null && t.z_config !== undefined;
+    if (!confirm(hasCfg ? `Tag ${id} を設定ファイルの値（${t.z_config.toFixed(3)} m）に戻しますか？` : `Tag ${id} の登録を消しますか？\n\n報告が来ていれば、また未登録として出ます。`)) return;
+    api("tags_revert", { ids: [id] }).then((j) => { if (j) { ["z", "robot"].forEach((f) => delete dirtyTag[id + ":" + f]); toast(hasCfg ? `Tag ${id} を戻しました` : `Tag ${id} の登録を消しました`); } });
+  }
+});
+$("tgAddForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const id = Number($("tgAddId").value);
+  if (tagsData.tags.some((t) => t.registered && t.id === id)) return toast(`Tag ${id} はすでにあります（高さを変えるなら、上の表で）`, true);
+  api("tags", { values: [{ id, antenna_z: Number($("tgAddZ").value), robot: $("tgAddName").value }] }).then((j) => {
+    if (j) { toast(`Tag ${id} を登録しました`); $("tgAddId").value = ""; $("tgAddZ").value = ""; $("tgAddName").value = ""; }
+  });
+});
+$("tgRevertAll").addEventListener("click", () => {
+  if (confirm("入力した Tag の高さをすべて戻しますか？\n\n設定ファイルにある Tag は設定の値に、設定にない Tag は登録が消えます。")) api("tags_revert", {}).then((j) => j && toast("戻しました"));
+});
 
 /* ---------- STATIC POINTS ---------- */
 function mapGeom(cv) {
@@ -864,6 +977,7 @@ function renderDebug() {
 function renderHeader() {
   if (!live) return;
   $("mode").textContent = live.mode;
+  if (live.league) $("cLeague").textContent = `リーグ ${live.league.label}`;
   const aSeen = live.anchors.filter((a) => a.rate >= 5).length, aTot = live.anchors.filter((a) => a.seen || a.id < 4).length;
   const anyMoved = live.anchors.some((a) => a.moved);
   const ch = $("cAnchors"); ch.textContent = `Anchor ${aSeen}/${aTot}`; ch.className = "chip " + (anyMoved ? "err" : aSeen === 0 ? "err" : aSeen < aTot ? "warn" : "ok");
@@ -874,6 +988,7 @@ function renderHeader() {
 }
 function renderTab() {
   if (tab === "debug") return renderDebug();
+  if (tab === "tags") return tagsData && renderTags();
   if (!calib) return;
   if (tab === "anchors") renderAnchors(); else if (tab === "reference") renderReference(); else if (tab === "static") renderStatic();
 }
@@ -882,6 +997,7 @@ async function refreshNow() {
   if (busyFetch) return; busyFetch = true;
   try {
     if (tab === "debug") debug = await fetch("/api/debug", { cache: "no-store" }).then((r) => r.json());
+    else if (tab === "tags") tagsData = await fetch("/api/tags", { cache: "no-store" }).then((r) => r.json());
     else calib = await fetch("/api/calib", { cache: "no-store" }).then((r) => r.json());
     $("offline").style.display = "none"; renderTab();
   } catch (e) { $("offline").style.display = "grid"; }
@@ -893,7 +1009,7 @@ function connect() {      // ライブの Tag・Anchor の状態（ダッシュ�
   es.onerror = () => { es.close(); setTimeout(connect, 2000); };
 }
 window.addEventListener("resize", () => { if (tab === "static" && calib) { drawMap(); drawScatter(); } if (tab === "anchors" && calib) drawAnchorMap(); });
-const TABS = ["anchors", "reference", "static", "debug"];
+const TABS = ["anchors", "reference", "tags", "static", "debug"];
 window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (TABS.includes(h) && h !== tab) showTab(h); });
 const first = location.hash.slice(1); showTab(TABS.includes(first) ? first : "anchors");
 setInterval(refreshNow, 1000);

@@ -5,14 +5,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ok() { printf '\n\033[32m== %s: OK\033[0m\n' "$1"; }
 
+echo "== terminal output is English (no Japanese in string literals; calibration page strings are marked '# ja:')"; python3 scripts/check_english.py >/tmp/t_english.log 2>&1 || { tail -40 /tmp/t_english.log; exit 1; }
+ok "English output"
+
 echo "== uwbdrv + rpi-tagd (driver mock test, uwb-probe check)"; make -s -C rpi-tagd all test >/tmp/t_rpi.log 2>&1 || { tail -40 /tmp/t_rpi.log; exit 1; }
 grep -q "OK: 0 failed" /tmp/t_rpi.log && ok rpi-tagd
+
+echo "== rpi setup scripts (setup.sh / set-role.sh; no root, board or systemd needed)"; bash rpi-tagd/setup/test_setup.sh >/tmp/t_setup.log 2>&1 || { tail -40 /tmp/t_setup.log; exit 1; }
+ok "rpi setup scripts"
 
 echo "== tab5-anchor (4 anchors on host)"; make -s -C tab5-anchor/test run >/tmp/t_tab5.log 2>&1 || { tail -40 /tmp/t_tab5.log; exit 1; }
 ok tab5-anchor
 
 echo "== simulator (60 s run)"; (cd simulator && python3 run_sim.py >/tmp/t_sim.log 2>&1) || { tail -40 /tmp/t_sim.log; exit 1; }
 ok simulator
+
+echo "== solver accuracy over 5 seeds (4 anchors RMS < 10 cm, 6 anchors <= 7.7 cm)"; python3 simulator/tune.py --seeds 1,2,3,4,5 --check >/tmp/t_tune.log 2>&1 || { tail -40 /tmp/t_tune.log; exit 1; }
+ok "solver accuracy"
 
 echo "== simulator EKF init"; python3 simulator/test_ekf_init.py >/tmp/t_ekf.log 2>&1 || { tail -40 /tmp/t_ekf.log; exit 1; }
 ok "EKF init"
@@ -42,6 +51,12 @@ echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.
 python3 server/test_bias.py simulator/out/raw.log >/tmp/t_bias.log 2>&1 || { tail -40 /tmp/t_bias.log; exit 1; }
 ok server
 
+echo "== load test (11 nodes x 20 Hz, 3x real time, latency p99 <= 50 ms)"; python3 server/bench.py --quick --speeds 3 >/tmp/t_bench.log 2>&1 || { tail -40 /tmp/t_bench.log; exit 1; }
+ok "load test"
+
+echo "== whole system (simulated radio -> 11 uwb-tagd -> server -> API; accuracy against the truth)"; python3 server/test_system.py simulator/out/raw.log >/tmp/t_system.log 2>&1 || { tail -40 /tmp/t_system.log; exit 1; }
+ok "whole system"
+
 echo "== server launcher (start-server.sh)"; bash server/test_start.sh simulator/out/raw.log >/tmp/t_start.log 2>&1 || { tail -40 /tmp/t_start.log; exit 1; }
 ok "server launcher"
 
@@ -51,6 +66,9 @@ ok "desktop app"
 echo "== calibration page (admin screen)"; python3 server/test_calib.py >/tmp/t_calib.log 2>&1 || { tail -40 /tmp/t_calib.log; exit 1; }
 ok "calibration page"
 
+echo "== tag registry (source IPs) and tag height input"; python3 server/test_tags.py simulator/out/raw.log >/tmp/t_tags.log 2>&1 || { tail -40 /tmp/t_tags.log; exit 1; }
+ok "tag registry"
+
 echo "== multiple reference nodes"; python3 server/test_refs.py simulator/out/raw.log >/tmp/t_refs.log 2>&1 || { tail -40 /tmp/t_refs.log; exit 1; }
 ok "multiple references"
 
@@ -59,6 +77,9 @@ ok "server self-calibration"
 
 echo "== distribution API (UDP / WebSocket / HTTP)"; python3 server/test_publish.py simulator/out/raw.log >/tmp/t_pub.log 2>&1 || { tail -40 /tmp/t_pub.log; exit 1; }
 ok "distribution API"
+
+echo "== league switch (CoRE-1 / CoRE-2): config, field shape, server, per-league calibration files, logo"; python3 simulator/test_league.py >/tmp/t_lg1.log 2>&1 && python3 server/test_league.py simulator/out/raw.log >/tmp/t_lg2.log 2>&1 || { tail -40 /tmp/t_lg1.log /tmp/t_lg2.log; exit 1; }
+ok "league switch"
 
 echo "== fieldtest"; python3 fieldtest/test_fieldtest.py >/tmp/t_ft.log 2>&1 || { tail -40 /tmp/t_ft.log; exit 1; }
 ok fieldtest

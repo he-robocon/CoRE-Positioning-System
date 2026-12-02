@@ -32,7 +32,7 @@ ANTENNA_SAMPLES = 200              # アンテナ遅延の校正に勧めるペ�
 def _finite(v) -> float:
     v = float(v)
     if not math.isfinite(v):
-        raise ValueError("数値ではありません")
+        raise ValueError("数値ではありません")  # ja: 校正ページに出す文
     return v
 
 
@@ -72,8 +72,8 @@ def solve_antenna(rows, anc: dict, current: dict, min_samples=ANTENNA_SAMPLES, p
     ids, ok = _solvable(dists, anc)
     out = dict(ok=False, reason="", min_samples=min_samples, anchors=[], residual_rms_mm=None, pairs=[])
     if not ok:
-        out["reason"] = (f"3 台以上の Anchor で、ペアごとに {min_samples} 回以上の DS-TWR が必要です"
-                         f"（いま {len(dists)} ペア、Anchor {ids}）")
+        out["reason"] = (f"3 台以上の Anchor で、ペアごとに {min_samples} 回以上の DS-TWR が必要です"  # ja: 校正ページに出す文
+                         f"（いま {len(dists)} ペア、Anchor {ids}）")  # ja: 校正ページに出す文
         return out
     sub = {i: anc[i] for i in ids}
     dists = {k: v for k, v in dists.items() if k[0] in sub and k[1] in sub}
@@ -100,8 +100,8 @@ def solve_positions(rows, anc: dict, min_samples=ANTENNA_SAMPLES, prior_pos_sigm
     ids, ok = _solvable(dists, anc)
     out = dict(ok=False, reason="", min_samples=min_samples, anchors=[], residual_rms_mm=None)
     if not ok:
-        out["reason"] = (f"3 台以上の Anchor で、ペアごとに {min_samples} 回以上の DS-TWR が必要です"
-                         f"（いま {len(dists)} ペア、Anchor {ids}）")
+        out["reason"] = (f"3 台以上の Anchor で、ペアごとに {min_samples} 回以上の DS-TWR が必要です"  # ja: 校正ページに出す文
+                         f"（いま {len(dists)} ペア、Anchor {ids}）")  # ja: 校正ページに出す文
         return out
     sub = {i: anc[i] for i in ids}
     dists = {k: v for k, v in dists.items() if k[0] in sub and k[1] in sub}
@@ -123,17 +123,17 @@ def solve_positions(rows, anc: dict, min_samples=ANTENNA_SAMPLES, prior_pos_sigm
 def clean_positions(values, known_ids) -> dict:
     """{id: [x, y, z]} を検査して整える。知らない Anchor・おかしな値は ValueError"""
     if not isinstance(values, dict) or not values:
-        raise ValueError("positions は {id: [x, y, z]} の形にしてください")
+        raise ValueError("positions は {id: [x, y, z]} の形にしてください")  # ja: 校正ページに出す文
     out = {}
     for k, v in values.items():
         i = int(k)
         if i not in known_ids:
-            raise ValueError(f"知らない Anchor です: {i}")
+            raise ValueError(f"知らない Anchor です: {i}")  # ja: 校正ページに出す文
         if not isinstance(v, (list, tuple)) or len(v) != 3:
-            raise ValueError("座標は [x, y, z] の形にしてください")
+            raise ValueError("座標は [x, y, z] の形にしてください")  # ja: 校正ページに出す文
         p = [round(_finite(c), 4) for c in v]
         if any(abs(c) > 1000 for c in p):
-            raise ValueError("座標が範囲外です")
+            raise ValueError("座標が範囲外です")  # ja: 校正ページに出す文
         out[i] = p
     return out
 
@@ -141,38 +141,71 @@ def clean_positions(values, known_ids) -> dict:
 def clean_antenna(values) -> dict:
     """{id: tick} を検査して整える。アンテナ遅延は 16 bit の整数"""
     if not isinstance(values, dict):
-        raise ValueError("antenna_current は {id: tick} の形にしてください")
+        raise ValueError("antenna_current は {id: tick} の形にしてください")  # ja: 校正ページに出す文
     out = {}
     for k, v in values.items():
         t = int(_finite(v))
         if not 0 <= t <= 65535:
-            raise ValueError("アンテナ遅延は 0〜65535 にしてください")
+            raise ValueError("アンテナ遅延は 0〜65535 にしてください")  # ja: 校正ページに出す文
         out[int(k)] = t
+    return out
+
+
+TAG_Z_MAX = 3.0          # Tag のアンテナ高さの上限 [m]。ロボットは高さ 1.0m 以下だが、台の上に置いた試験なども許す
+
+
+def clean_tags(values) -> dict:
+    """Tag の設定 [{id, antenna_z, robot?}] を検査して整える → {id: {robot, antenna_z}}。
+    id は 0〜255（報告の node_id は 1 バイト）で重複なし、高さは 0〜3 m（0.1mm に丸める）、ロボット名は印字できる文字で 32 文字まで。
+    おかしければ ValueError"""
+    if not isinstance(values, list) or not values:
+        raise ValueError("Tag は {id, antenna_z} の配列にしてください（1 つ以上）")  # ja: 校正ページに出す文
+    out = {}
+    for v in values:
+        if not isinstance(v, dict):
+            raise ValueError("Tag は {id, antenna_z} の形にしてください")  # ja: 校正ページに出す文
+        try:
+            raw_id = _finite(v.get("id"))
+        except (TypeError, ValueError):
+            raise ValueError("Tag の id は数値にしてください") from None  # ja: 校正ページに出す文
+        tid = int(raw_id)
+        if tid != raw_id or not 0 <= tid <= 255:
+            raise ValueError("Tag の id は 0〜255 の整数にしてください（報告の node_id は 1 バイト）")  # ja: 校正ページに出す文
+        if tid in out:
+            raise ValueError(f"Tag の id {tid} が重複しています")  # ja: 校正ページに出す文
+        try:
+            z = _finite(v.get("antenna_z"))
+        except (TypeError, ValueError):
+            raise ValueError(f"Tag {tid} の高さ（antenna_z）は数値にしてください") from None  # ja: 校正ページに出す文
+        if not 0.0 <= z <= TAG_Z_MAX:
+            raise ValueError(f"Tag {tid} の高さは 0〜{TAG_Z_MAX:g} m にしてください（床からアンテナまで）")  # ja: 校正ページに出す文
+        robot = " ".join("".join(c if c.isprintable() else " " for c in str(v.get("robot") or "")).split())[:32]
+        out[tid] = dict(robot=robot, antenna_z=round(z, 4))
     return out
 
 
 def clean_references(values, max_refs=8) -> list[dict]:
     """基準点の一覧 [{id, pos: [x, y, z]}] を検査して整える（id は 1〜255 で重複なし、1〜max_refs 個）"""
     if not isinstance(values, list) or not values:
-        raise ValueError("基準点は {id, pos: [x, y, z]} の配列にしてください（1 つ以上）")
+        raise ValueError("基準点は {id, pos: [x, y, z]} の配列にしてください（1 つ以上）")  # ja: 校正ページに出す文
     if len(values) > max_refs:
-        raise ValueError(f"基準点は {max_refs} 個までです")
+        raise ValueError(f"基準点は {max_refs} 個までです")  # ja: 校正ページに出す文
     out, seen = [], set()
     for v in values:
         if not isinstance(v, dict):
-            raise ValueError("基準点は {id, pos: [x, y, z]} の形にしてください")
+            raise ValueError("基準点は {id, pos: [x, y, z]} の形にしてください")  # ja: 校正ページに出す文
         rid = int(_finite(v.get("id")))
         if not 1 <= rid <= 255:
-            raise ValueError("基準点の id は 1〜255 にしてください（報告の node_id は 1 バイト）")
+            raise ValueError("基準点の id は 1〜255 にしてください（報告の node_id は 1 バイト）")  # ja: 校正ページに出す文
         if rid in seen:
-            raise ValueError(f"基準点の id {rid} が重複しています")
+            raise ValueError(f"基準点の id {rid} が重複しています")  # ja: 校正ページに出す文
         seen.add(rid)
         pos = v.get("pos")
         if not isinstance(pos, (list, tuple)) or len(pos) != 3:
-            raise ValueError("基準点の位置は [x, y, z] の形にしてください")
+            raise ValueError("基準点の位置は [x, y, z] の形にしてください")  # ja: 校正ページに出す文
         p = [round(_finite(c), 4) for c in pos]
         if any(abs(c) > 1000 for c in p):
-            raise ValueError("基準点の位置が範囲外です")
+            raise ValueError("基準点の位置が範囲外です")  # ja: 校正ページに出す文
         out.append(dict(id=rid, pos=p))
     return out
 
@@ -185,14 +218,14 @@ def clean_label(label, default="P") -> str:
 def clean_points(values) -> list[dict]:
     """測定点の一覧 [{label, x, y}] を検査して整える（ラベルは大文字、重複は後のものを残す、最大 50 点）"""
     if not isinstance(values, list):
-        raise ValueError("points は配列にしてください")
+        raise ValueError("points は配列にしてください")  # ja: 校正ページに出す文
     seen = {}
     for p in values[:50]:
         if not isinstance(p, dict):
-            raise ValueError("点は {label, x, y} の形にしてください")
+            raise ValueError("点は {label, x, y} の形にしてください")  # ja: 校正ページに出す文
         label = clean_label(p.get("label"), "")
         if not label:
-            raise ValueError("点にはラベルが必要です")
+            raise ValueError("点にはラベルが必要です")  # ja: 校正ページに出す文
         seen[label] = dict(label=label, x=round(_finite(p.get("x")), 4), y=round(_finite(p.get("y")), 4))
     return list(seen.values())
 
@@ -244,9 +277,9 @@ class StaticCheck:
     def start(self, now, tag_id, label, x, y, duration_s=30.0, settle_s=3.0, meta=None):
         duration_s, settle_s = _finite(duration_s), _finite(settle_s)
         if not 1.0 <= duration_s <= 600.0:
-            raise ValueError("測定時間は 1〜600 秒にしてください")
+            raise ValueError("測定時間は 1〜600 秒にしてください")  # ja: 校正ページに出す文
         if not 0.0 <= settle_s <= 60.0:
-            raise ValueError("待ち時間は 0〜60 秒にしてください")
+            raise ValueError("待ち時間は 0〜60 秒にしてください")  # ja: 校正ページに出す文
         self.active = dict(tag=int(tag_id), label=clean_label(label), x=_finite(x), y=_finite(y), t0=now,
                            settle=settle_s, duration=duration_s, est=[], meta=dict(meta or {}))
         return self.active["label"]
@@ -282,7 +315,7 @@ class StaticCheck:
             r["scatter"] = [[round((e[0] - a["x"]) * 1000, 1), round((e[1] - a["y"]) * 1000, 1)]
                             for e in a["est"][::step]]
         if not r["ok"]:
-            r["reason"] = f"位置が {st['n'] if st else 0} 回しか出ませんでした（{self.MIN_FIXES} 回以上必要）。Tag は追跡できていますか？"
+            r["reason"] = f"位置が {st['n'] if st else 0} 回しか出ませんでした（{self.MIN_FIXES} 回以上必要）。Tag は追跡できていますか？"  # ja: 校正ページに出す文
         self.results.append(r)
         del self.results[:-self.max_results]
         return r
@@ -309,6 +342,7 @@ class CalibStore:
       offsets          自己校正で求めた Anchor ごとの距離のオフセット [m]（null なら使わない）
       references       校正ページで決めた基準点の一覧（同上）
       points           静止点の測定点
+      tags             校正ページで入力した Tag の高さ・ロボット名 {id: {robot, antenna_z}}（設定ファイルの値の上書き。設定にない Tag の追加も）
     path が空か readonly なら、メモリの上だけで保存しない（再生のとき）"""
 
     def __init__(self, path: str | None = None, readonly: bool = False):
@@ -319,6 +353,7 @@ class CalibStore:
         self.offsets: dict[int, float] | None = None      # 自己校正で求めた Anchor ごとの距離のオフセット [m]（null なら使わない）
         self.points: list[dict] = []
         self.references: list[dict] | None = None      # 校正ページで決めた基準点（設定ファイルの値の上書き）
+        self.tags: dict[int, dict] = {}                # 校正ページで入力した Tag の高さ・ロボット名（設定ファイルの値の上書き）
         self.saved_at: str | None = None
         self.note: str | None = None          # 読み込めなかった理由
 
@@ -335,9 +370,10 @@ class CalibStore:
             o = d.get("offsets")
             self.offsets = None if not o else {int(k): _finite(v) for k, v in o.items()}
             self.references = clean_references(d["references"]) if d.get("references") else None
+            self.tags = clean_tags([dict(id=k, **v) for k, v in d["tags"].items()]) if d.get("tags") else {}
             self.saved_at = d.get("saved_at")
         except (OSError, ValueError, TypeError, AttributeError) as e:
-            self.note = f"{self.path} を読めません: {e}"
+            self.note = f"{self.path} を読めません: {e}"  # ja: 校正ページに出す文
 
     def save(self) -> bool:
         """書きかけのファイルを残さないよう、一時ファイル → 名前の変更"""
@@ -348,7 +384,8 @@ class CalibStore:
                  antenna_current={str(k): v for k, v in sorted(self.antenna_current.items())},
                  anchors=None if self.anchors is None else {str(k): v for k, v in sorted(self.anchors.items())},
                  offsets=None if self.offsets is None else {str(k): v for k, v in sorted(self.offsets.items())},
-                 references=self.references, points=self.points)
+                 references=self.references, points=self.points,
+                 tags={str(k): v for k, v in sorted(self.tags.items())})
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:

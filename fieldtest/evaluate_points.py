@@ -191,12 +191,12 @@ def plot(rows, cfg, path):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("log")
-    ap.add_argument("--points", required=True)
-    ap.add_argument("--markers")
-    ap.add_argument("--config", default=F.DEFAULT_CFG)
-    ap.add_argument("--out", default="eval_out")
+    ap = argparse.ArgumentParser(description="Evaluate the accuracy at known static points (bias, spread, RMS) from a raw log")
+    ap.add_argument("log", help="raw log recorded by the positioning server")
+    ap.add_argument("--points", required=True, help="point definition (see points.example.yaml)")
+    ap.add_argument("--markers", help="marker file (default: <log>.markers.jsonl)")
+    ap.add_argument("--config", default=F.DEFAULT_CFG, help="server config (Anchor positions, reference node)")
+    ap.add_argument("--out", default="eval_out", help="output directory for report.md and points.png")
     a = ap.parse_args(argv)
 
     cfg = F.load_yaml(a.config)
@@ -207,7 +207,7 @@ def main(argv=None):
     need = {str(pts["reference"].get("label", "REF")).upper()} | {str(p["label"]).upper() for p in pts["points"]}
     miss = sorted(need - labels)
     if miss:
-        print(f"WARNING: マーカーにないラベル: {miss}")
+        print(f"WARNING: labels not found in the markers: {miss} -> check the marker file")
 
     rows, info, cfg2 = run(cfg, pts, log, markers)
     os.makedirs(a.out, exist_ok=True)
@@ -218,7 +218,7 @@ def main(argv=None):
     print(md)
     print(f"-> {a.out}/report.md, {a.out}/points.png")
     if info["bias_ready"] == 0:
-        print("WARNING: 基準点のバイアスが1ペアもできていません（REF 区間が短いか、REF のマーカーがない）")
+        print("WARNING: no reference bias pair was learned -> check that the REF marker exists and the REF interval is long enough")
     return 0
 
 

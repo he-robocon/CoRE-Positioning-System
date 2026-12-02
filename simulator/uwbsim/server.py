@@ -241,7 +241,8 @@ class Server:
         self.occluder = None
         if self.map_scale > 0:
             from . import field as _field
-            self.occluder = _field.Occluder.from_field()
+            # リーグ（CoRE-1 / CoRE-2）で違うフィールドの形。設定に field_file がなければ config/field.yaml
+            self.occluder = _field.Occluder.from_field(_field.load(cfg.get("field_file")))
         self.bias_by_ref: dict[int, dict] = {rid: {} for rid in self.refs}    # 基準点ごとの (i, j) -> [推定値, 標本数]
         self.tag_z = {t["id"]: t["antenna_z"] for t in cfg["tags"]}
         self.nodes: dict[tuple, NodeState] = {}
@@ -349,6 +350,26 @@ class Server:
         elif int(ref_id) in self.bias_by_ref:
             self.bias_by_ref[int(ref_id)] = {}
         self._combine_all()
+
+    # ---- Tag の高さ（ライブで入力する）--------------------------------------
+    def set_tag(self, tag_id: int, z: float | None):
+        """Tag の高さ z [m] を入れる（z = None でその Tag の登録を消す）。すでに報告してきている Tag は、
+        高さが変わったときだけ推定器（TagEKF）を作り直す（高さが違えば幾何が違うので、以前の推定は使えない。
+        同じ高さなら何もしない）。まだ登録のなかった Tag（報告は来ていた）には、推定器を作って測位を始める"""
+        tag_id = int(tag_id)
+        ns = self.nodes.get((P.NODE_TAG, tag_id))
+        if z is None:
+            self.tag_z.pop(tag_id, None)
+            if ns is not None:
+                ns.ekf = None
+            self.outputs.pop(tag_id, None)
+            return
+        z = float(z)
+        changed = self.tag_z.get(tag_id) != z
+        self.tag_z[tag_id] = z
+        if ns is not None and (ns.ekf is None or changed):
+            ns.ekf = TagEKF(z, self.s, self.anc)
+            ns.next_out = None
 
     # ---- 入力 -------------------------------------------------------------
     def feed(self, server_t: float, data: bytes):

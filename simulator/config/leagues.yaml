@@ -1,0 +1,53 @@
+# リーグ（CoRE-1 / CoRE-2）ごとの違い。測位サーバのダッシュボードの切り替えボタンと、`live_server.py --league` が読む。
+#
+# 基本の設定は server.yaml（いまは CoRE-2 の 12 × 8 m 用）。リーグごとに変えるものだけを override に書く
+# （anchors・reference・references・tags など、server.yaml の最上位のキーをそのまま置き換える）。
+# 校正した Anchor 座標（calibration.json）と基準点バイアス（bias.json）は、リーグごとに別のファイルに保存する
+# （既定のリーグ以外は <名前>.<リーグ>.json。例 calibration.core-1.json）。リーグを切り替えても、別のリーグの校正が混ざらない。
+#
+# 起動時のリーグは --league、なければ server.yaml の league、なければここの default。
+
+default: core-2
+
+leagues:
+  core-2:
+    label: "CoRE-2"
+    field_file: field.yaml            # 12 × 8 m（ルールブック V27.2.3 図3-1 と実行委員会の CAD）
+    field3d: field3d.json             # 3D 表示の部品（CAD から作る。server/web/ にある）
+    override: {}                      # server.yaml のまま
+
+  core-1:
+    label: "CoRE-1"
+    field_file: field_core1.yaml      # 27.6 × 18.4 m（実行委員会の CAD、ルールブック V27.1.2。本文は 18.3 m）
+    field3d: field3d_core1.json       # 3D 表示の部品（CAD から作る。simulator/tools/step_boxes.py --league core-1）
+    override:
+      # Anchor は CoRE-2 と同じ考え方で、四隅（フィールド全体の少し外側）・高さ 2.5m（人の頭より上）。ids 4・5 は長辺の中央（6 台構成のとき）。
+      # フィールドが 27.6 × 18.4 m と広く、対角は約 33m。Anchor の間隔・Tag までの距離がこれまでの 12 × 8 m（対角 14.4m）の倍以上になるので、
+      # 受信できる距離・精度は実機で確かめる（fieldtest/BRINGUP_CHECKLIST.md）。Anchor の台数は 4 台のまま。
+      anchors:
+        - {id: 0, pos: [-0.30, -0.30, 2.50]}
+        - {id: 1, pos: [27.90, -0.30, 2.50]}
+        - {id: 2, pos: [27.90, 18.70, 2.50]}
+        - {id: 3, pos: [-0.30, 18.70, 2.50]}
+        - {id: 4, pos: [13.80, -0.30, 2.50]}
+        - {id: 5, pos: [13.80, 18.70, 2.50]}
+      reference:
+        id: 100
+        pos: [-0.30, 9.20, 1.00]       # 赤サイドの端の中央（CoRE-2 と同じ位置関係）
+      # 同盟 1 つにつき最大 7 台（アタッカー・ビルダー 4〜5 台＋オートアタッカー 最大 1 台＋ストライダー 最大 1 台。ルールブック 9 章）。
+      # 7 vs 7 なので Tag は赤 7・青 7。antenna_z は仮の値（ロボットのサイズ上限は高さ 1.0m。実際の取り付け高さを巻尺で測って入れる）
+      tags:
+        - {id: 1,  robot: "RED 1",  antenna_z: 0.60}
+        - {id: 2,  robot: "RED 2",  antenna_z: 0.45}
+        - {id: 3,  robot: "RED 3",  antenna_z: 0.80}
+        - {id: 4,  robot: "RED 4",  antenna_z: 0.35}
+        - {id: 5,  robot: "RED 5",  antenna_z: 1.00}
+        - {id: 6,  robot: "RED 6",  antenna_z: 0.50}
+        - {id: 7,  robot: "RED 7",  antenna_z: 0.70}
+        - {id: 8,  robot: "BLUE 1", antenna_z: 0.60}
+        - {id: 9,  robot: "BLUE 2", antenna_z: 0.50}
+        - {id: 10, robot: "BLUE 3", antenna_z: 0.75}
+        - {id: 11, robot: "BLUE 4", antenna_z: 0.40}
+        - {id: 12, robot: "BLUE 5", antenna_z: 0.90}
+        - {id: 13, robot: "BLUE 6", antenna_z: 0.55}
+        - {id: 14, robot: "BLUE 7", antenna_z: 0.65}

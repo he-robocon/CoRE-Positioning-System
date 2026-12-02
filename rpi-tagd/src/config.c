@@ -85,27 +85,27 @@ typedef struct {
 
 #define F(name) offsetof(cfg_t, name)
 static const key_t_ KEYS[] = {
-    { "node_type", K_NODE_TYPE, F(node_type), 0, 0, 0, "tag か ref" },
-    { "node_id", K_INT, F(node_id), 0, 0, 255, "0〜255（Tag は 1〜10、基準点は 100）" },
+    { "node_type", K_NODE_TYPE, F(node_type), 0, 0, 0, "tag or ref" },
+    { "node_id", K_INT, F(node_id), 0, 0, 255, "0-255 (tags: 1-10, reference: 100)" },
     { "server_host", K_STR, F(server_host), sizeof(((cfg_t *)0)->server_host), 0, 0, NULL },
-    { "server_port", K_INT, F(server_port), 0, 1, 65535, "1〜65535" },
-    { "radio", K_RADIO, F(radio), 0, 0, 0, "dw3k か fake" },
-    { "fake_listen_port", K_INT, F(fake_listen_port), 0, 1, 65535, "1〜65535" },
+    { "server_port", K_INT, F(server_port), 0, 1, 65535, "1-65535" },
+    { "radio", K_RADIO, F(radio), 0, 0, 0, "dw3k or fake" },
+    { "fake_listen_port", K_INT, F(fake_listen_port), 0, 1, 65535, "1-65535" },
     { "spi_dev", K_STR, F(spi_dev), sizeof(((cfg_t *)0)->spi_dev), 0, 0, NULL },
-    { "spi_slow_hz", K_U32, F(spi_slow_hz), 0, 100000, 7000000, "100000〜7000000（PLLロック前は 7MHz 以下）" },
-    { "spi_fast_hz", K_U32, F(spi_fast_hz), 0, 100000, 38000000, "100000〜38000000（チップの上限 38MHz）" },
+    { "spi_slow_hz", K_U32, F(spi_slow_hz), 0, 100000, 7000000, "100000-7000000 (7 MHz or less before the PLL locks)" },
+    { "spi_fast_hz", K_U32, F(spi_fast_hz), 0, 100000, 38000000, "100000-38000000 (chip limit: 38 MHz)" },
     { "gpio_chip", K_STR, F(gpio_chip), sizeof(((cfg_t *)0)->gpio_chip), 0, 0, NULL },
-    { "pin_irq", K_INT, F(pin_irq), 0, 0, CFG_GPIO_MAX, "BCM 番号 0〜27" },
-    { "pin_rst", K_INT, F(pin_rst), 0, 0, CFG_GPIO_MAX, "BCM 番号 0〜27" },
-    { "pin_wakeup", K_INT, F(pin_wakeup), 0, 0, CFG_GPIO_MAX, "BCM 番号 0〜27" },
-    { "reserved_pins", K_PINLIST, F(reserved_pins), 0, 0, CFG_GPIO_MAX, "BCM 番号 0〜27 を空白かカンマで区切る（16個まで）" },
-    { "channel", K_INT, F(channel), 0, 5, 9, "5 か 9" },
-    { "preamble_code", K_INT, F(preamble_code), 0, 9, 12, "9〜12（64MHz PRF のコード）" },
-    { "rx_ant_delay", K_U16, F(rx_ant_delay), 0, 0, 65535, "0〜65535 [tick]" },
-    { "tx_ant_delay", K_U16, F(tx_ant_delay), 0, 0, 65535, "0〜65535 [tick]" },
-    { "flush_timeout_ms", K_INT, F(flush_timeout_ms), 0, 5, 1000, "5〜1000 [ms]" },
-    { "stats_interval_s", K_INT, F(stats_interval_s), 0, 0, 3600, "0〜3600 [s]（0で無効）" },
-    { "verbose", K_INT, F(verbose), 0, 0, 3, "0〜3" },
+    { "pin_irq", K_INT, F(pin_irq), 0, 0, CFG_GPIO_MAX, "BCM number 0-27" },
+    { "pin_rst", K_INT, F(pin_rst), 0, 0, CFG_GPIO_MAX, "BCM number 0-27" },
+    { "pin_wakeup", K_INT, F(pin_wakeup), 0, 0, CFG_GPIO_MAX, "BCM number 0-27" },
+    { "reserved_pins", K_PINLIST, F(reserved_pins), 0, 0, CFG_GPIO_MAX, "BCM numbers 0-27 separated by spaces or commas (up to 16)" },
+    { "channel", K_INT, F(channel), 0, 5, 9, "5 or 9" },
+    { "preamble_code", K_INT, F(preamble_code), 0, 9, 12, "9-12 (64 MHz PRF codes)" },
+    { "rx_ant_delay", K_U16, F(rx_ant_delay), 0, 0, 65535, "0-65535 [tick]" },
+    { "tx_ant_delay", K_U16, F(tx_ant_delay), 0, 0, 65535, "0-65535 [tick]" },
+    { "flush_timeout_ms", K_INT, F(flush_timeout_ms), 0, 5, 1000, "5-1000 [ms]" },
+    { "stats_interval_s", K_INT, F(stats_interval_s), 0, 0, 3600, "0-3600 [s] (0 disables)" },
+    { "verbose", K_INT, F(verbose), 0, 0, 3, "0-3" },
 };
 #undef F
 #define NKEYS ((int)(sizeof KEYS / sizeof KEYS[0]))
@@ -126,8 +126,8 @@ static int set_key(cfg_t *c, const key_t_ *k, const char *v, const char **why)
         else return -1;
         return 0;
     case K_STR:
-        if (!*v) { *why = "空です"; return -1; }
-        if (strlen(v) >= k->size) { *why = "長すぎます"; return -1; }
+        if (!*v) { *why = "empty"; return -1; }
+        if (strlen(v) >= k->size) { *why = "too long"; return -1; }
         memcpy(p, v, strlen(v) + 1);
         return 0;
     case K_PINLIST: {
@@ -144,8 +144,8 @@ static int set_key(cfg_t *c, const key_t_ *k, const char *v, const char **why)
         return 0;
     }
     default:
-        if (parse_long(v, &x) < 0) { *why = "整数として読めません"; return -1; }
-        if (x < k->min || x > k->max) { *why = "範囲外です"; return -1; }
+        if (parse_long(v, &x) < 0) { *why = "not an integer"; return -1; }
+        if (x < k->min || x > k->max) { *why = "out of range"; return -1; }
         if (k->type == K_INT) *(int *)p = (int)x;
         else if (k->type == K_U16) *(uint16_t *)p = (uint16_t)x;
         else *(uint32_t *)p = (uint32_t)x;
@@ -157,7 +157,7 @@ int cfg_load(cfg_t *c, const char *path, FILE *err)
 {
     FILE *f = fopen(path, "r");
     if (!f) {
-        fprintf(err, "%s: 開けません: %s\n", path, strerror(errno));
+        fprintf(err, "%s: cannot open: %s\n", path, strerror(errno));
         return 1;
     }
     char line[256];
@@ -174,7 +174,7 @@ int cfg_load(cfg_t *c, const char *path, FILE *err)
                 ;
             if (*trim(line) == '#')
                 continue;   /* 長いコメントは問題なし */
-            ERR("行が長すぎます（%zu 文字まで）", sizeof line - 2);
+            ERR("line too long (max %zu characters)", sizeof line - 2);
             continue;
         }
         char *h = strchr(line, '#');
@@ -183,7 +183,7 @@ int cfg_load(cfg_t *c, const char *path, FILE *err)
         char *eq = strchr(line, '=');
         if (!eq) {
             if (*trim(line))
-                ERR("'=' がありません（書式は key = value）");
+                ERR("missing '=' (format: key = value)");
             continue;
         }
         *eq = 0;
@@ -192,18 +192,18 @@ int cfg_load(cfg_t *c, const char *path, FILE *err)
         for (i = 0; i < NKEYS && strcmp(KEYS[i].name, k); i++)
             ;
         if (i == NKEYS) {
-            ERR("不明なキー '%s'", k);
+            ERR("unknown key '%s'", k);
             continue;
         }
         if (seen_at[i]) {
-            ERR("%s: %d 行目にもあります（同じキーは1回だけ）", k, seen_at[i]);
+            ERR("%s: also on line %d (each key only once)", k, seen_at[i]);
             continue;
         }
         seen_at[i] = ln;
-        const char *why = "不正な値です";
+        const char *why = "invalid value";
         if (set_key(c, &KEYS[i], v, &why) < 0)
-            ERR("%s = '%s': %s%s%s%s", k, v, why, KEYS[i].hint ? "（" : "", KEYS[i].hint ? KEYS[i].hint : "",
-                KEYS[i].hint ? "）" : "");
+            ERR("%s = '%s': %s%s%s%s", k, v, why, KEYS[i].hint ? " (" : "", KEYS[i].hint ? KEYS[i].hint : "",
+                KEYS[i].hint ? ")" : "");
     }
 #undef ERR
     fclose(f);
@@ -220,20 +220,20 @@ static const char *host_problem(const char *s)
     if (inet_pton(AF_INET, s, a) == 1 || inet_pton(AF_INET6, s, a) == 1)
         return NULL;
     if (strspn(s, "0123456789.") == strlen(s))
-        return "IPv4 アドレスとして正しくありません";
+        return "not a valid IPv4 address";
     if (strchr(s, ':'))
-        return "IPv6 アドレスとして正しくありません";
+        return "not a valid IPv6 address";
     size_t n = strlen(s);
     if (n == 0 || n > 253)
-        return "長さが 1〜253 文字ではありません";
+        return "length must be 1-253 characters";
     for (const char *p = s; *p;) {
         const char *e = strchr(p, '.');
         size_t L = e ? (size_t)(e - p) : strlen(p);
         if (L == 0 || L > 63 || p[0] == '-' || p[L - 1] == '-')
-            return "ホスト名として正しくありません（区切りの長さ・先頭末尾の '-'）";
+            return "not a valid host name (label length, or '-' at the start or end of a label)";
         for (size_t i = 0; i < L; i++)
             if (!isalnum((unsigned char)p[i]) && p[i] != '-')
-                return "ホスト名に使えない文字があります（英数字・'-'・'.' のみ）";
+                return "host name has a character that is not allowed (letters, digits, '-' and '.' only)";
         p += L + (e ? 1 : 0);
         if (e && !*p)
             break;   /* 末尾の '.'（FQDN）は許す */
@@ -267,15 +267,15 @@ int cfg_validate(const cfg_t *c, FILE *err)
     if (hp)
         ERR("server_host = '%s': %s", c->server_host, hp);
     if (c->channel != 5 && c->channel != 9)
-        ERR("channel = %d: 5 か 9", c->channel);
+        ERR("channel = %d: 5 or 9", c->channel);
 
     if (c->radio == RADIO_DW3K) {
         if (strncmp(c->spi_dev, "/dev/", 5))
-            ERR("spi_dev = '%s': /dev/spidevB.C の形で書く", c->spi_dev);
+            ERR("spi_dev = '%s': write it as /dev/spidevB.C", c->spi_dev);
         if (strncmp(c->gpio_chip, "/dev/", 5))
-            ERR("gpio_chip = '%s': /dev/gpiochipN の形で書く", c->gpio_chip);
+            ERR("gpio_chip = '%s': write it as /dev/gpiochipN", c->gpio_chip);
         if (c->spi_slow_hz > c->spi_fast_hz)
-            ERR("spi_slow_hz（%u）が spi_fast_hz（%u）より大きい", c->spi_slow_hz, c->spi_fast_hz);
+            ERR("spi_slow_hz (%u) is larger than spi_fast_hz (%u)", c->spi_slow_hz, c->spi_fast_hz);
 
         const struct { const char *name; int pin; } P[3] = {
             { "pin_irq", c->pin_irq }, { "pin_rst", c->pin_rst }, { "pin_wakeup", c->pin_wakeup } };
@@ -284,13 +284,13 @@ int cfg_validate(const cfg_t *c, FILE *err)
         for (int i = 0; i < 3; i++) {
             for (int j = i + 1; j < 3; j++)
                 if (P[i].pin == P[j].pin)
-                    ERR("%s と %s が同じ GPIO%d", P[i].name, P[j].name, P[i].pin);
+                    ERR("%s and %s are the same GPIO%d", P[i].name, P[j].name, P[i].pin);
             for (int j = 0; j < nsp; j++)
                 if (P[i].pin == sp[j])
-                    ERR("%s = %d: %s の %s と同じピン", P[i].name, P[i].pin, c->spi_dev, spi_name[j]);
+                    ERR("%s = %d: same pin as %s of %s", P[i].name, P[i].pin, spi_name[j], c->spi_dev);
             for (int j = 0; j < c->n_reserved; j++)
                 if (P[i].pin == c->reserved_pins[j])
-                    ERR("%s = %d: HAT で他の用途に使っているピン（reserved_pins）。配線の表を確認", P[i].name,
+                    ERR("%s = %d: pin used by the HAT for something else (reserved_pins) -> check the wiring table", P[i].name,
                         P[i].pin);
         }
     }

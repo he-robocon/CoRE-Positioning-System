@@ -209,7 +209,7 @@ def parse_target(s: str) -> tuple[str, int]:
     """"host:port" → (host, port)"""
     host, _, port = s.rpartition(":")
     if not host or not port.isdigit() or not 0 < int(port) < 65536:
-        raise ValueError(f"配信先は host:port の形にしてください: {s}")
+        raise ValueError(f"publish target must be host:port: {s}")
     return host, int(port)
 
 
@@ -279,7 +279,7 @@ class Publisher:
             except Exception as e:             # 配信の失敗で測位を止めない
                 self.errors += 1
                 if self.errors in (1, 10, 100):
-                    print(f"配信でエラー（{self.errors} 回目）: {e!r}", flush=True)
+                    print(f"ERROR: publish failed (#{self.errors}): {e!r}", flush=True)
             nxt += period
             time.sleep(max(nxt - time.monotonic(), 0.0))
             if nxt < time.monotonic() - 1.0:   # 大きく遅れたときは、取り戻そうとせず今から数え直す

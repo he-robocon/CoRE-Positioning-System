@@ -1,0 +1,36 @@
+# 実機なしのテスト（simulator・server・fieldtest・uwbdrv・rpi-tagd・Tab5 のホスト試験）を、
+# push と pull request のたびに全部回す。手元と同じ `./scripts/test_all.sh`（約 3 分）。
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: simulator/requirements.txt
+
+      - name: Install Python dependencies
+        run: pip install -r simulator/requirements.txt
+
+      # C は gcc と make だけ（ubuntu-latest に入っている）。外部ライブラリは使わない
+      - name: Run all offline tests
+        run: ./scripts/test_all.sh
+
+      # 失敗したときに、どの試験がなぜ落ちたか読めるように、各試験のログを残す（test_all.sh は /tmp/t_*.log に書く）
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: /tmp/t_*.log
+          if-no-files-found: ignore

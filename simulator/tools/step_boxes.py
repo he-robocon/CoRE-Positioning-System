@@ -2,6 +2,7 @@
 """STEP（AP214）のフィールド CAD を、部品ごとの「向きのついた箱」にする（ダッシュボードの 3D 表示用）。
 
     python3 simulator/tools/step_boxes.py  CoRE-2-2027-field.STEP  [--out server/web/field3d.json]
+    python3 simulator/tools/step_boxes.py  CoRE-1-2027-field.STEP  --league core-1  [--out server/web/field3d_core1.json]
 
 実行委員会の CAD（CoRE 2部リーグ フィールドCAD、ルールブック V27.2.3）は約 28MB で、アルミフレームのねじ穴まで入っている。
 そのまま表示するのは重く、測位にも要らないので、部品（組み立ての 1 個ずつ）の外形を箱にする。
@@ -41,12 +42,12 @@ class Step:
 
     KEEP = {"CARTESIAN_POINT", "DIRECTION", "AXIS2_PLACEMENT_3D", "VERTEX_POINT", "EDGE_CURVE", "ORIENTED_EDGE", "EDGE_LOOP",
             "FACE_BOUND", "FACE_OUTER_BOUND", "ADVANCED_FACE", "CLOSED_SHELL", "MANIFOLD_SOLID_BREP", "CIRCLE", "SURFACE_CURVE",
-            "B_SPLINE_CURVE_WITH_KNOTS", "PRODUCT", "PRODUCT_DEFINITION_FORMATION", "PRODUCT_DEFINITION",
+            "B_SPLINE_CURVE_WITH_KNOTS", "PRODUCT", "PRODUCT_DEFINITION_FORMATION", "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE", "PRODUCT_DEFINITION",
             "PRODUCT_DEFINITION_SHAPE", "SHAPE_DEFINITION_REPRESENTATION", "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
             "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", "ITEM_DEFINED_TRANSFORMATION", "STYLED_ITEM", "OVER_RIDING_STYLED_ITEM",
             "PRESENTATION_STYLE_ASSIGNMENT", "SURFACE_STYLE_USAGE", "SURFACE_SIDE_STYLE", "SURFACE_STYLE_FILL_AREA",
             "FILL_AREA_STYLE", "FILL_AREA_STYLE_COLOUR", "COLOUR_RGB", "SHAPE_REPRESENTATION",
-            "ADVANCED_BREP_SHAPE_REPRESENTATION", "MANIFOLD_SURFACE_SHAPE_REPRESENTATION"}
+            "ADVANCED_BREP_SHAPE_REPRESENTATION", "MANIFOLD_SURFACE_SHAPE_REPRESENTATION", "SHAPE_REPRESENTATION_RELATIONSHIP"}
 
     def __init__(self, text: str):
         i = text.find("DATA;")
@@ -55,6 +56,15 @@ class Step:
         for m in ENT.finditer(text):
             if m.group(2) in self.KEEP:
                 self.e[int(m.group(1))] = (m.group(2), m.group(3))
+        # 形どうしの単純な関係（SHAPE_REPRESENTATION_RELATIONSHIP(#形 1, #形 2)）。部品の形（SHAPE_REPRESENTATION）の立体が
+        # 別の形（ADVANCED_BREP_SHAPE_REPRESENTATION）に入っている CAD（CoRE-1）で、立体をたどるのに使う。向きはどちらでもよい
+        self.linked: dict[int, list[int]] = collections.defaultdict(list)
+        for n, (t, a) in self.e.items():
+            if t == "SHAPE_REPRESENTATION_RELATIONSHIP":
+                r = REF.findall(a)
+                if len(r) >= 2:
+                    self.linked[int(r[0])].append(int(r[1]))
+                    self.linked[int(r[1])].append(int(r[0]))
         self.rel: dict[int, tuple[int, int, int]] = {int(m.group(1)): (int(m.group(2)), int(m.group(3)), int(m.group(4)))
                                                      for m in CPLX.finditer(text)}      # 変換つきの関係: (子の形, 親の形, 変換)
 
@@ -102,6 +112,8 @@ def solid_points(st: Step, solid: int, cache: dict) -> np.ndarray:
                     continue
                 seen_edges.add(ec)
                 v1, v2, curve = st.refs(ec)[:3]
+                if st.e.get(v1, ("",))[0] != "VERTEX_POINT" or st.e.get(v2, ("",))[0] != "VERTEX_POINT":
+                    continue          # 端点が頂点でない辺（CoRE-1 の CAD に少しある書き出しの癖）。ほかの辺の頂点で外形は足りる
                 same = ".T." in st.e[ec][1].rsplit(",", 1)[-1]
                 p1, p2 = st.point(st.refs(v1)[0]), st.point(st.refs(v2)[0])
                 pts += [p1, p2]
@@ -183,7 +195,12 @@ def build(st: Step):
                 pd_rep[pds_pd[pds]] = rep
     # 形（SHAPE_REPRESENTATION 系）の中の立体と、原点の位置
     def rep_items(rep):
-        return st.refs(rep)[:-1] if rep in st.e else []
+        """形の中身（最後の参照は座標の文脈）。形どうしの関係でつながった形（立体を持つほう）の中身も含める"""
+        out = st.refs(rep)[:-1] if rep in st.e else []
+        for other in st.linked.get(rep, []):
+            if other in st.e and st.e[other][0] != "SHAPE_REPRESENTATION":
+                out = out + st.refs(other)[:-1]
+        return out
     # 組み立て: 親 PD → [(子 PD, 変換 子→親)]
     nauo = {n: tuple(st.refs(n)[:2]) for n, (t, _) in st.e.items() if t == "NEXT_ASSEMBLY_USAGE_OCCURRENCE"}      # n → (親 PD, 子 PD)
     children = collections.defaultdict(list)
@@ -194,10 +211,14 @@ def build(st: Step):
         na = pds_pd.get(pds)
         if na not in nauo or rr not in st.rel:
             continue
-        _child_rep, _parent_rep, itd = st.rel[rr]
+        rep1, _rep2, itd = st.rel[rr]
         a_id, b_id = st.refs(itd)[:2]
-        m = st.frame(b_id) @ np.linalg.inv(st.frame(a_id))           # 子の座標 → 親の座標
+        m = st.frame(b_id) @ np.linalg.inv(st.frame(a_id))           # 1 つめの形の座標 → 2 つめの形の座標
         parent, child = nauo[na]
+        # 関係は普通（子の形, 親の形）の順で、m は子 → 親（CoRE-2 の CAD）。CoRE-1 の CAD は（親の形, 子の形）の順で、m は親 → 子なので逆にする
+        r1 = {rep1} | set(st.linked.get(rep1, []))
+        if pd_rep.get(parent) in r1 and pd_rep.get(child) not in r1:
+            m = np.linalg.inv(m)
         children[parent].append((child, m))
     all_children = {c for v in children.values() for c, _ in v}
     roots = [p for p in pd_prod if p not in all_children and p in children]
@@ -269,12 +290,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--league", default="core-2", choices=["core-1", "core-2"],
+                    help="CAD のリーグ（座標の変換が違う。既定 core-2）。core-1 は、箱にすると意味のない枠の形のフェンスを除く")
     ap.add_argument("--raw", action="store_true", help="座標の変換をせず（CAD の軸のまま、mm → m だけ）、箱を出す（調べる用）")
     ap.add_argument("--min-size", type=float, default=0.03, help="最長の辺がこれ（m）未満の部品は出さない（既定 0.03）")
     a = ap.parse_args(argv)
     st = Step(Path(a.step).read_text(errors="replace"))
-    boxes = [b for b in build(st) if b["name"] != "floor"]
-    to_field = np.diag([0.001, 0.001, 0.001, 1.0]) if a.raw else step_to_field()
+    skip = {"floor"} | ({"fence"} if a.league == "core-1" else set())      # fence: 外周の枠の形で、全体を 1 つの箱にすると床一面の板になる
+    boxes = [b for b in build(st) if b["name"] not in skip]
+    to_field = np.diag([0.001, 0.001, 0.001, 1.0]) if a.raw else step_to_field(a.league)
     parts = [to_world(b, to_field) for b in boxes]
     n_all = len(parts)
     parts = [p for p in parts if 2 * max(p["half"]) >= a.min_size]
@@ -294,12 +318,28 @@ def main(argv=None) -> int:
 CAD_X0_MM, CAD_Z1_MM, CAD_FLOOR_Y_MM = -7109.0, 16000.0, 1027.0
 
 
-def step_to_field() -> np.ndarray:
-    """CAD の世界（mm、Y が上）→ フィールドの座標（m、z が上）の 4x4"""
-    return np.array([[0.001, 0, 0, (-CAD_X0_MM) * 0.001],
-                     [0, 0, -0.001, CAD_Z1_MM * 0.001],
-                     [0, 0.001, 0, -CAD_FLOOR_Y_MM * 0.001],
-                     [0, 0, 0, 1.0]])
+# CoRE-1 の CAD（CoRE-1-2027-field.STEP、ルールブック V27.1.2）: X = 長辺（−17951〜9649。全体 27600）、Y = 上（床の上面 2142）、
+# Z = 短辺（14800〜33200。全体 18400。ストライダーエリア 1500 + フェンス 200 + 戦闘エリア 15000 + 200 + 1500）。
+# 赤の補給ゾーンが X の大きい側（9649）にあるので、赤が x の小さい側（原点側）になるよう 180° 回す（鏡にはしない）:
+# x = 9649 − X、y = Z − 14800、z = Y − 2142（mm → m）。
+# 確かめ方: 戦闘エリアの床は X −16151〜7849、Z 16500〜31500 → x 1.8〜25.8、y 1.7〜16.7（24 × 15 m）。
+# 赤の補給ゾーンは X 7849〜9649 → x 0〜1.8。
+CORE1_X1_MM, CORE1_Z0_MM, CORE1_FLOOR_Y_MM = 9649.0, 14800.0, 2142.0
+
+
+def step_to_field(league: str = "core-2") -> np.ndarray:
+    """CAD の世界（mm、Y が上）→ フィールドの座標（m、z が上）の 4x4。league は CAD のリーグ（core-2 か core-1。CAD ごとに原点・向きが違う）"""
+    if league == "core-2":
+        return np.array([[0.001, 0, 0, (-CAD_X0_MM) * 0.001],
+                         [0, 0, -0.001, CAD_Z1_MM * 0.001],
+                         [0, 0.001, 0, -CAD_FLOOR_Y_MM * 0.001],
+                         [0, 0, 0, 1.0]])
+    if league == "core-1":
+        return np.array([[-0.001, 0, 0, CORE1_X1_MM * 0.001],
+                         [0, 0, 0.001, -CORE1_Z0_MM * 0.001],
+                         [0, 0.001, 0, -CORE1_FLOOR_Y_MM * 0.001],
+                         [0, 0, 0, 1.0]])
+    raise ValueError(f"知らないリーグです: {league}（core-1 か core-2）")
 
 
 if __name__ == "__main__":

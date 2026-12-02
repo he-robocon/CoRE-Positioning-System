@@ -1,0 +1,79 @@
+# Tab5 の Anchor ファーム（tab5-anchor/）が ESP-IDF v5.4.4 でビルドできることを、push と pull request のたびに確かめる。
+# 画面あり（既定。部品レジストリから BSP・LVGL を取得する）と画面なし（anchor_ui を除外）の 2 通り。
+# 注意: v5.4.2 では画面ありが通らない（tab5-anchor/README.md）。IDF の版を変えるときは、そちらも読む。
+name: tab5-build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    name: build (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: espressif/idf:v5.4.4
+    strategy:
+      fail-fast: false # 片方が落ちても、もう片方の結果を見る
+      matrix:
+        include:
+          - variant: with-screen
+            build_dir: build
+          - variant: no-screen
+            build_dir: build_noui
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # コンテナの中では、チェックアウトしたフォルダの所有者が違うと git が拒否する（ビルドの版情報に git を使う）
+      - name: Trust the workspace for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build (with screen)
+        if: matrix.variant == 'with-screen'
+        working-directory: tab5-anchor
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py set-target esp32p4
+          idf.py build
+
+      # 画面なしは、画面ありと sdkconfig が混ざらないよう別のフォルダでビルドする（tab5-anchor/README.md と同じ手順）
+      - name: Build (no screen)
+        if: matrix.variant == 'no-screen'
+        working-directory: tab5-anchor
+        run: |
+          . "$IDF_PATH/export.sh"
+          mkdir -p build_noui
+          IDF_COMPONENT_MANAGER=0 idf.py -B build_noui -DSDKCONFIG=build_noui/sdkconfig -DANCHOR_NO_UI=1 build
+
+      # 書き込みに使う .bin。書き込み方は flasher_args.json（idf.py flash が読むのと同じもの）に書いてある
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: tab5-anchor-${{ matrix.variant }}
+          path: |
+            tab5-anchor/${{ matrix.build_dir }}/tab5_anchor.bin
+            tab5-anchor/${{ matrix.build_dir }}/bootloader/bootloader.bin
+            tab5-anchor/${{ matrix.build_dir }}/partition_table/partition-table.bin
+            tab5-anchor/${{ matrix.build_dir }}/flasher_args.json
+          if-no-files-found: error
+
+      # 任意: 実際の LVGL 9 で画面を描いて PNG にする（画面の見た目の確認用）。落ちてもビルドの結果には影響させない
+      - name: Render screen images (optional)
+        if: matrix.variant == 'with-screen'
+        continue-on-error: true
+        working-directory: tab5-anchor
+        run: |
+          . "$IDF_PATH/export.sh"
+          pip install pillow
+          make -C test ui LVGL_DIR="$PWD/managed_components/lvgl__lvgl"
+
+      - name: Upload screen images
+        if: matrix.variant == 'with-screen'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tab5-anchor-screens
+          path: tab5-anchor/test/out/ui_*.png
+          if-no-files-found: ignore

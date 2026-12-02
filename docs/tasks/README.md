@@ -20,4 +20,17 @@ docs/tasks/T01-rpi-setup.md を読んで実装して。終わったら ./scripts
 | T07 | [外部ツール向け API 仕様書とサンプル](T07-api-doc.md) | 不要 | 小 | ★ |
 | T08 | [実機の確認結果をドライバ・ファームに反映](T08-hw-feedback.md) | **必要** | 不明 | 実機のあと |
 
+## 状況（2026-12-02）
+| # | 状況 |
+|---|---|
+| T01 | **できた**: `rpi-tagd/setup/{setup.sh,set-role.sh}`（`test_setup.sh`）。実機の RPi での確認は未 |
+| T02 | **できた**: `server/bench.py`。高速化は不要だった（実時間の 12 倍速。UDP 10 倍速で p99 4 ms）。`server/README.md` |
+| T03 | **目標を満たしている**: `simulator/tune.py`（5 seed、`test_all.sh` で確認）。測位の計算は変えていない。`simulator/README.md` |
+| T04 | **できた**: `fieldtest/evaluate_path.py` |
+| T05 | **できた**: `scripts/check_english.py`（`test_all.sh` で確認）。校正ページに出す文は日本語のまま（`# ja:` の印） |
+| T06 | **ファイルはできた**: `.github/workflows/`。GitHub に push して緑になるかは未確認 |
+| T07 | **できた**（形は違う）: `docs/API.md`、`server/examples/robots_client.py`、`server/robots_frame.schema.json`。仕様書の `server/API.md` ではなく `docs/API.md` |
+| T08 | **未**（実機が必要） |
+| 全体 | **実機なしで全体が動く**: `scripts/run_system.py demo`、`server/test_system.py`。`docs/OPERATION.md` |
+
 おすすめの順番: T01 → T02 → T05 → T06 → T03 → T04 → T07。T08 は実機の確認（`fieldtest/BRINGUP_CHECKLIST.md`）のあと。

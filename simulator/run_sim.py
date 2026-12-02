@@ -32,6 +32,7 @@ from uwbsim.sim import Simulator
 from uwbsim.calib import solve_anchor_positions
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+TS_WRAP_S = P.TS_WRAP * P.TICK_S      # 40bit タイムスタンプが一周する時間 [s]（約 17.207）
 
 
 def load_yaml(p):
@@ -60,6 +61,30 @@ def calibrate_cfg(server_cfg, srv, cal=None):
     return new, dists, delay, resid
 
 
+def align_wrap(out, tr):
+    """サーバが見る Tag の時刻を、真値の時刻（tr["local"]）に合わせるために足す、一周の回数 k を返す。
+
+    サーバが見る Tag の時刻は 40bit のタイムスタンプなので、約 17.2 秒（2^40 tick）で一周する。Tag の時計の初期値が一周の直前だと、
+    サーバの時刻は真値の時刻（一周ぶん進んだ値）より丸ごと 1 周期小さくなる。これをしないと、seed によっては Tag 1 台が
+    丸ごと 17 秒ずれて「測位が発散した」ように見える（2026-12-02）。
+    出力の先頭が残っているとは限らない（Live.feed は古い出力を捨てる）ので、先頭の時刻では決めず、
+    k = -3 … 3 を試して、真値との誤差の中央値がいちばん小さい k を選ぶ。真値の範囲に半分以上が入らない k は使わない
+    """
+    best_k, best = 0, np.inf
+    lo, hi = tr["local"][0], tr["local"][-1]
+    for k in range(-3, 4):
+        t_loc = out[:, 0] + k * TS_WRAP_S
+        ok = (t_loc >= lo) & (t_loc <= hi)
+        if ok.sum() < max(10, 0.5 * len(out)):
+            continue
+        tt = np.interp(t_loc[ok], tr["local"], tr["t"])
+        gt = np.c_[np.interp(tt, tr["t"], tr["xy"][:, 0]), np.interp(tt, tr["t"], tr["xy"][:, 1])]
+        med = float(np.median(np.linalg.norm(out[ok, 1:3] - gt, axis=1)))
+        if med < best:
+            best_k, best = k, med
+    return best_k
+
+
 def evaluate(srv, truth, duration, skip_s=3.0):
     """Tagごとに、出力（Tagローカル時刻）を真の時刻に直して誤差を計算する。"""
     per_tag, all_err = {}, []
@@ -68,6 +93,8 @@ def evaluate(srv, truth, duration, skip_s=3.0):
         if len(out) == 0:
             per_tag[tid] = dict(n=0, avail=0.0, rms=np.nan, p95=np.nan, max=np.nan, err=np.array([]), t=np.array([]))
             continue
+        out = out.copy()
+        out[:, 0] += align_wrap(out, tr) * TS_WRAP_S
         t_true = np.interp(out[:, 0], tr["local"], tr["t"])
         m = (t_true > skip_s) & (t_true < duration - 0.1)
         t_true, est = t_true[m], out[m, 1:3]
@@ -94,8 +121,8 @@ def run_scenario(scenario, server_cfg):
 
 
 def fmt_overall(name, o):
-    return (f"{name:<28} RMS {o['rms']*100:6.1f}cm  中央値 {o['median']*100:5.1f}cm  "
-            f"95% {o['p95']*100:6.1f}cm  最大 {o['max']*100:6.1f}cm  出力率 {o['avail']*100:5.1f}%")
+    return (f"{name:<28} RMS {o['rms']*100:6.1f} cm  median {o['median']*100:5.1f} cm  "
+            f"95% {o['p95']*100:6.1f} cm  max {o['max']*100:6.1f} cm  output {o['avail']*100:5.1f} %")
 
 
 # ---------------------------------------------------------------------------
@@ -148,13 +175,13 @@ def plot_err_time(per_tag, path):
 
 # ---------------------------------------------------------------------------
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--scenario", default=os.path.join(HERE, "config/scenario.yaml"))
-    ap.add_argument("--server", default=os.path.join(HERE, "config/server.yaml"))
-    ap.add_argument("--out", default=os.path.join(HERE, "out"))
-    ap.add_argument("--compare", action="store_true")
-    ap.add_argument("--replay", help="生データログを再生してサーバの出力だけを見る")
-    ap.add_argument("--calibrate", help="生データログからAnchor座標を校正する")
+    ap = argparse.ArgumentParser(description="Run the UWB TDoA simulation and evaluate the positioning accuracy")
+    ap.add_argument("--scenario", default=os.path.join(HERE, "config/scenario.yaml"), help="scenario file")
+    ap.add_argument("--server", default=os.path.join(HERE, "config/server.yaml"), help="server config file")
+    ap.add_argument("--out", default=os.path.join(HERE, "out"), help="output directory (raw.log, truth.npz, summary.txt, *.png)")
+    ap.add_argument("--compare", action="store_true", help="also compare 4/6 Anchors, with/without reference correction")
+    ap.add_argument("--replay", help="replay a raw log through the server and print only its outputs")
+    ap.add_argument("--calibrate", help="calibrate the Anchor positions from the DS-TWR in a raw log")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     sc, cfg = load_yaml(args.scenario), load_yaml(args.server)
@@ -169,13 +196,13 @@ def main():
     if args.calibrate:
         srv = replay(cfg, P.read_log(args.calibrate))
         new, dists, delay, resid = calibrate_cfg(cfg, srv)
-        print("Anchor間の距離（DS-TWR、中央値）:")
+        print("Distance between Anchors (DS-TWR, median):")
         for k, (m, sd, n) in sorted(dists.items()):
-            print(f"  {k}: {m:.4f} m  (std {sd*1000:.0f} mm, n={n}, 残差 {resid[k]*1000:+.1f} mm)")
-        print("Anchor座標の補正:")
+            print(f"  {k}: {m:.4f} m  (std {sd*1000:.0f} mm, n={n}, resid {resid[k]*1000:+.1f} mm)")
+        print("Anchor position correction:")
         for a0, a1 in zip(cfg["anchors"], new["anchors"]):
             d = np.array(a1["pos"]) - np.array(a0["pos"])
-            print(f"  A{a0['id']}: {a0['pos']} -> {a1['pos']}  (移動 {np.linalg.norm(d[:2])*100:.1f} cm, δ={delay.get(a0['id'],0)*100:+.1f} cm)")
+            print(f"  A{a0['id']}: {a0['pos']} -> {a1['pos']}  (moved {np.linalg.norm(d[:2])*100:.1f} cm, δ={delay.get(a0['id'],0)*100:+.1f} cm)")
         path = os.path.join(args.out, "server_calibrated.yaml")
         with open(path, "w", encoding="utf-8") as f:
             yaml.safe_dump(new, f, allow_unicode=True, sort_keys=False)
@@ -187,51 +214,51 @@ def main():
     P.write_log(os.path.join(args.out, "raw.log"), log)
     np.savez(os.path.join(args.out, "truth.npz"),
              **{f"tag{k}_{f}": v[f] for k, v in truth.items() for f in ("t", "local", "xy")})
-    lines.append(f"シナリオ: {sc['duration_s']}秒, Anchor {sc['num_anchors']}台, Tag {len(truth)}台, seed {sc['seed']}")
-    lines.append(f"UWB送信 {stats['uwb_tx']}, 受信 {stats['uwb_rx']}, NLOS {stats['nlos']} "
-                 f"({stats['nlos']/max(1,stats['uwb_rx'])*100:.1f}%), 取りこぼし {stats['lost']}, UDP欠落 {stats['udp_lost']}")
-    lines.append(f"UDPの通信量 {stats['udp_bytes_per_s']/1000:.1f} kB/s, UDPパケット {len(log)}")
+    lines.append(f"scenario: {sc['duration_s']} s, {sc['num_anchors']} anchors, {len(truth)} tags, seed {sc['seed']}")
+    lines.append(f"UWB tx {stats['uwb_tx']}, rx {stats['uwb_rx']}, NLOS {stats['nlos']} "
+                 f"({stats['nlos']/max(1,stats['uwb_rx'])*100:.1f} %), missed {stats['lost']}, UDP lost {stats['udp_lost']}")
+    lines.append(f"UDP traffic {stats['udp_bytes_per_s']/1000:.1f} kB/s, UDP packets {len(log)}")
 
     srv_on = replay(cfg, log, True)
     srv_off = replay(cfg, log, False)
     pt_on, o_on, e_on = evaluate(srv_on, truth, sc["duration_s"])
     pt_off, o_off, e_off = evaluate(srv_off, truth, sc["duration_s"])
     lines.append("")
-    lines.append(fmt_overall("Anchor6台・補正あり", o_on))
-    lines.append(fmt_overall("Anchor6台・補正なし", o_off))
+    lines.append(fmt_overall("6 anchors, ref ON", o_on))
+    lines.append(fmt_overall("6 anchors, ref OFF", o_off))
     lines.append("")
-    lines.append("Tagごと（補正あり）")
+    lines.append("Per tag (ref ON)")
     for tid, v in sorted(pt_on.items()):
-        lines.append(f"  Tag{tid:<3} z={truth[tid]['z']:.2f}m  RMS {v['rms']*100:5.1f}cm  95% {v['p95']*100:5.1f}cm  "
-                     f"最大 {v['max']*100:5.1f}cm  出力率 {v['avail']*100:5.1f}%")
+        lines.append(f"  Tag{tid:<3} z={truth[tid]['z']:.2f} m  RMS {v['rms']*100:5.1f} cm  95% {v['p95']*100:5.1f} cm  "
+                     f"max {v['max']*100:5.1f} cm  output {v['avail']*100:5.1f} %")
     lines.append("")
-    lines.append(f"サーバのカウンタ: {srv_on.counters}")
-    lines.append("基準点バイアス推定 [cm] (i,j): " +
+    lines.append(f"server counters: {srv_on.counters}")
+    lines.append("reference bias estimate [cm] (i,j): " +
                  ", ".join(f"{k}:{v[0]*100:+.1f}" for k, v in sorted(srv_on.bias.items())))
-    lines.append(f"Anchorの監視: {srv_on.anchor_status}")
+    lines.append(f"anchor monitor: {srv_on.anchor_status}")
 
     cdf = [("6 anchors, ref ON", e_on), ("6 anchors, ref OFF", e_off)]
     if args.compare:
         rows = []
         sc4 = copy.deepcopy(sc); sc4["num_anchors"] = 4
         _, log4, truth4, _ = run_scenario(sc4, cfg)
-        for label, name, rc in (("Anchor4台・補正あり", "4 anchors, ref ON", True),
-                                ("Anchor4台・補正なし", "4 anchors, ref OFF", False)):
+        for label, name, rc in (("4 anchors, ref ON", "4 anchors, ref ON", True),
+                                ("4 anchors, ref OFF", "4 anchors, ref OFF", False)):
             _, o, e = evaluate(replay(cfg, log4, rc), truth4, sc4["duration_s"])
             rows.append(fmt_overall(label, o)); cdf.append((name, e))
         scc = copy.deepcopy(sc); scc["nlos"]["obstacles"] = []; scc["nlos"]["robot_body_radius_m"] = 0.0
         _, logc, truthc, _ = run_scenario(scc, cfg)
         _, o, e = evaluate(replay(cfg, logc, True), truthc, scc["duration_s"])
-        rows.append(fmt_overall("6台・補正あり・NLOSなし", o)); cdf.append(("6 anchors, ref ON, no NLOS", e))
+        rows.append(fmt_overall("6 anchors, ref ON, no NLOS", o)); cdf.append(("6 anchors, ref ON, no NLOS", e))
         # Anchorの測量誤差が大きい場合（10cm）：校正なし / Anchor間DS-TWRで校正
         scs = copy.deepcopy(sc); scs["noise"]["anchor_survey_sigma_m"] = 0.10
         _, logs, truths, _ = run_scenario(scs, cfg)
         srv_s = replay(cfg, logs, True)
         _, o, e = evaluate(srv_s, truths, scs["duration_s"])
-        rows.append(fmt_overall("測量誤差10cm・校正なし", o)); cdf.append(("survey 10cm, no calib", e))
+        rows.append(fmt_overall("survey 10cm, no calib", o)); cdf.append(("survey 10cm, no calib", e))
         cal_cfg, _, _, _ = calibrate_cfg(cfg, srv_s)
         _, o, e = evaluate(replay(cal_cfg, logs, True), truths, scs["duration_s"])
-        rows.append(fmt_overall("測量誤差10cm・校正あり", o)); cdf.append(("survey 10cm, DS-TWR calib", e))
+        rows.append(fmt_overall("survey 10cm, DS-TWR calib", o)); cdf.append(("survey 10cm, DS-TWR calib", e))
         lines[6:6] = rows
 
     plot_field(sim, pt_on, cfg, os.path.join(args.out, "trajectories.png"))

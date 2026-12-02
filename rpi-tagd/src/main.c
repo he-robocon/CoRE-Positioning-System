@@ -180,10 +180,10 @@ int main(int argc, char **argv)
 
     /* systemd（Type=notify）への通知。systemd の外では何もしない */
     if (sdn_init() < 0)
-        log_warn("systemd: NOTIFY_SOCKET の形式に対応していないので、通知しません");
+        log_warn("systemd: unsupported NOTIFY_SOCKET format, notifications are off");
     const uint64_t wd_ms = sdn_watchdog_usec() / 1000;
     if (wd_ms)
-        log_info("systemd: watchdog %llu ms（%llu ms ごとに通知）", (unsigned long long)wd_ms,
+        log_info("systemd: watchdog %llu ms (notify every %llu ms)", (unsigned long long)wd_ms,
                  (unsigned long long)(wd_ms / 2));
 
     app_t app = { .cfg = &cfg };

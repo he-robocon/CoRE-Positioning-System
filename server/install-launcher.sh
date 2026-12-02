@@ -15,13 +15,13 @@ FILE=$APPS_DIR/core-positioning-server.desktop
 
 if [ "${1:-}" = "--remove" ]; then
     rm -f "$FILE"
-    echo "取り除きました: $FILE"
+    echo "Removed: $FILE"
     exit 0
 fi
 app="$HERE/desktop_app.py"
-[ -x "$app" ] || { echo "エラー: $app がないか、実行できません" >&2; exit 1; }
+[ -x "$app" ] || { echo "ERROR: $app is missing or not executable" >&2; exit 1; }
 # Exec 行は空白で区切られるので、空白や引用符などを含むパスは、ここでは扱わない
-case "$HERE" in *[\"\'\\\$\`\ ]*) echo "エラー: パスに空白や記号があります: $HERE" >&2; exit 1 ;; esac
+case "$HERE" in *[\"\'\\\$\`\ ]*) echo "ERROR: the path contains spaces or special characters: $HERE" >&2; exit 1 ;; esac
 
 mkdir -p "$APPS_DIR"
 cat > "$FILE" <<EOF
@@ -46,5 +46,5 @@ Exec=$app -c $HERE/../fieldtest/desk_server.yaml
 EOF
 chmod 644 "$FILE"
 command -v desktop-file-validate >/dev/null && desktop-file-validate "$FILE" || true
-echo "入れました: $FILE"
-echo "アプリメニュー（Super キー → 「CoRE」）に出ます。"
+echo "Installed: $FILE"
+echo "It now appears in the app menu (press the Super key, then type \"CoRE\")."

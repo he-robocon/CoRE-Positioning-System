@@ -71,10 +71,10 @@ static int cmd_id(const cfg_t *cfg)
         usleep(10000);
     }
     if (ok)
-        printf("OK: DW3000系のチップを検出しました\n");
+        printf("OK: DW3000-family chip detected\n");
     else
-        printf("NG: 0xDECAxxxx が読めません。配線（MOSI/MISO/CLK/CS）、電源、spi_dev、SPIの有効化を確認してください\n"
-               "    0x00000000 → MISO未接続 or 電源なし / 0xffffffff → MISOが浮いている or CS違い\n");
+        printf("ERROR: cannot read 0xDECAxxxx -> check the wiring (MOSI/MISO/CLK/CS), the power, spi_dev and that SPI is enabled\n"
+               "       0x00000000 = MISO not connected or no power / 0xffffffff = MISO floating or wrong CS\n");
     spi_close(&spi);
     gpio_close(&rst);
     gpio_close(&irq);
@@ -95,7 +95,7 @@ static int cmd_init(const cfg_t *cfg)
 {
     uwb_hw_t h = { 0 };
     if (open_configured(&h, cfg) < 0) {
-        printf("NG: 初期化に失敗しました\n");
+        printf("ERROR: initialization failed\n");
         return 1;
     }
     uwb_hw_print_info(&h);
@@ -106,8 +106,8 @@ static int cmd_init(const cfg_t *cfg)
     usleep(100000);
     uint32_t t1 = dw3k_sys_time_hi(&h.dw);
     double hz = (double)(uint32_t)(t1 - t0) * 256.0 / 0.1;
-    printf("システム時刻の進み: %.4g tick/s（期待値 6.39e10。PLLで動いていれば近い値になる）\n", hz);
-    printf("OK: 初期化と PHY 設定（ch%d, code %d）が完了しました\n", cfg->channel, cfg->preamble_code);
+    printf("system time rate: %.4g tick/s (expected 6.39e10 when the PLL is running)\n", hz);
+    printf("OK: initialized and PHY configured (ch%d, code %d)\n", cfg->channel, cfg->preamble_code);
     uwb_hw_close(&h);
     return 0;
 }
@@ -146,15 +146,15 @@ static int cmd_rx(const cfg_t *cfg, double dur)
                    (fl & 1) ? "(M)" : "   ", (unsigned long long)ts, dg.fp_pwr, dg.rx_pwr, n);
         } else {
             other++;
-            printf("%9.3f  その他のフレーム len=%d ts=%010llx fp=%.1f\n", now_s() - t0, n, (unsigned long long)ts,
+            printf("%9.3f  other frame len=%d ts=%010llx fp=%.1f dBm\n", now_s() - t0, n, (unsigned long long)ts,
                    dg.fp_pwr);
         }
     }
     double el = now_s() - t0;
-    printf("\n--- %.1f 秒間: 受信 %u（Anchor以外 %u）、受信エラー %u ---\n", el, total, other, errs);
+    printf("\n--- %.1f s: received %u (non-anchor %u), receive errors %u ---\n", el, total, other, errs);
     for (int i = 0; i < 256; i++)
         if (cnt[i])
-            printf("  Anchor %d: %u 回（%.1f Hz）、第1到来波の電力 平均 %.1f dBm\n", i, cnt[i], cnt[i] / el,
+            printf("  Anchor %d: %u frames (%.1f Hz), mean first-path power %.1f dBm\n", i, cnt[i], cnt[i] / el,
                    fp_sum[i] / cnt[i]);
     uwb_hw_close(&h);
     return 0;
@@ -337,7 +337,7 @@ static int cmd_tx(const cfg_t *cfg, double hz, long count, int anchor_id)
             usleep(50);
         sent++;
         if (sent <= 5 || sent % 100 == 0)
-            printf("送信 %ld: seq=%u tx_ts=%010llx（埋め込み値 %010llx）\n", sent, (unsigned)(uint8_t)k,
+            printf("sent %ld: seq=%u tx_ts=%010llx (embedded value %010llx)\n", sent, (unsigned)(uint8_t)k,
                    (unsigned long long)got, (unsigned long long)tx_ts);
         at += period;
         t_next += 1.0 / hz;
@@ -345,14 +345,14 @@ static int cmd_tx(const cfg_t *cfg, double hz, long count, int anchor_id)
         if (w > 0)
             usleep((useconds_t)(w * 1e6));
     }
-    printf("送信 %ld 回、間に合わなかった %ld 回\n", sent, late);
+    printf("sent %ld, late %ld\n", sent, late);
     uwb_hw_close(&h);
     return 0;
 }
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: uwb-probe [-c 設定ファイル] id | init | check [秒] [Anchor数] | rx [秒] | tx [Hz] [回数] [anchor_id]\n");
+    fprintf(stderr, "usage: uwb-probe [-c config-file] id | init | check [seconds] [anchors] | rx [seconds] | tx [Hz] [count] [anchor_id]\n");
 }
 
 int main(int argc, char **argv)

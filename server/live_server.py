@@ -22,16 +22,21 @@ API:
   POST /api/reset_baseline   Anchor 移動検知の基準を取り直す
   POST /api/reset_bias       基準点補正の値（ペアごとのバイアス）を消す。Anchor か基準点を置き直したあとに使う
   POST /api/field    {"w": 2.0, "h": 1.3}  ダッシュボードの図の大きさ [m] を変える（表示だけ。起動し直すと設定の field に戻る）
+  POST /api/league   {"league": "core-1"}  リーグ（CoRE-1 / CoRE-2）を切り替える（Content-Type: application/json が必要）。
+                     フィールドの形・Anchor・基準点・Tag の一覧・校正・基準点バイアスがそのリーグのものになり、測位の状態は作り直す。
+                     起動時のリーグは --league、なければ server.yaml の league、なければ simulator/config/leagues.yaml の default
+  GET  /api/tags     Tag・基準点ノードの台帳（取得元の IP・ポート・初めて見た時刻・報告の数・高さ・状態）。設定にない Tag（未登録）も出る
   POST /api/marker   {"label": "P1"}  試験の区切り（マーカー）を記録する。ログと同じ時刻で
                      <ログ名>.markers.jsonl に保存し、fieldtest/evaluate_points.py が区間分けに使う
 
 校正ページ（管理者画面）:
-  GET  /calibration  ページ（ANCHORS / REFERENCE / STATIC POINTS / DEBUG の 4 タブ）
+  GET  /calibration  ページ（ANCHORS / REFERENCE / TAGS / STATIC POINTS / DEBUG の 5 タブ）
   GET  /api/calib    校正の状態（Anchor 間の DS-TWR・アンテナ遅延・座標の解・基準点バイアス・静止点の結果）
   GET  /api/debug    デバッグ用の内部状態（カウンタ・ノード・EKF・リンク・設定・イベント）
   POST /api/calib/<操作>   JSON を送る（Content-Type: application/json が必要）。操作の一覧は calib_action()
 
-校正の設定（今のアンテナ遅延・校正した Anchor 座標・測定点）は --calib-file（既定 logs/calibration.json）に保存し、
+Tag の高さ（アンテナの床からの高さ）・ロボット名は校正ページの Tag タブから入れる（POST /api/calib/tags）。設定にない Tag も、ここで高さを入れると測位が始まる。
+校正の設定（今のアンテナ遅延・校正した Anchor 座標・測定点・Tag の高さ）は --calib-file（既定 logs/calibration.json）に保存し、
 起動時に読み込む。Anchor 座標は校正ページの地図・表で手で指定もできる（set_positions）。校正した・指定した座標が保存されていれば、設定ファイルの座標の代わりに使う。
 """
 from __future__ import annotations
@@ -59,9 +64,11 @@ from uwbsim.server import Server  # noqa: E402
 from uwbsim import observation as OBS  # noqa: E402
 from uwbsim import selfcal as SC  # noqa: E402
 from uwbsim import field as FIELD  # noqa: E402
+from uwbsim import league as LG  # noqa: E402
 from uwbsim.heading import HeadingEstimator  # noqa: E402
 import calibration as C  # noqa: E402
 import publish as PUB  # noqa: E402
+import registry as REG  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 SUPERFRAME_HZ = 20.0
@@ -69,46 +76,29 @@ SUPERFRAME_HZ = 20.0
 
 def team_of(name: str) -> str:
     n = (name or "").lower()
-    if "赤" in n or "red" in n:
+    if "赤" in n or "red" in n:  # ja: チームの色の判定に使うデータ
         return "red"
-    if "青" in n or "blue" in n:
+    if "青" in n or "blue" in n:  # ja: チームの色の判定に使うデータ
         return "blue"
     return "neutral"
 
 
 class Live:
     def __init__(self, cfg: dict, log_dir: str | None, mode: str, bias_file: str | None = None,
-                 bias_readonly: bool = False, calib_file: str | None = None, calib_readonly: bool = False):
+                 bias_readonly: bool = False, calib_file: str | None = None, calib_readonly: bool = False,
+                 league: str | None = None):
         self.pub = None                      # 配信（publish.Publisher）。main() が作る。なければ /ws・/api/robots は 503
-        self.cfg = copy.deepcopy(cfg)        # 校正で Anchor 座標を変えるので、呼び出し元の設定は触らない
-        self.cfg_anchors0 = copy.deepcopy(self.cfg["anchors"])      # 設定ファイルの座標（上書きを戻すときに使う）
-        self.cfg_refs0 = self._cfg_refs()                           # 設定ファイルの基準点（同上）
+        self.cfg_base = copy.deepcopy(cfg)   # server.yaml の設定（リーグの override を当てる前）。リーグを切り替えるたびにこれに当て直す
+        self.leagues = LG.load()             # リーグ（CoRE-1 / CoRE-2）ごとの違い（simulator/config/leagues.yaml）
         self.mode = mode
         self.lock = threading.Lock()
         self.events = collections.deque(maxlen=200)      # (時刻の文字列, 内容)。デバッグ画面に出す
-        # 校正ページの設定。校正した Anchor 座標が保存されていれば、設定ファイルの座標の代わりに使う
-        self.store = C.CalibStore(calib_file, calib_readonly)
-        self.store.load()
-        if self.store.anchors:
-            known = {a["id"] for a in self.cfg["anchors"]}
-            for a in self.cfg["anchors"]:
-                if a["id"] in self.store.anchors:
-                    a["pos"] = list(self.store.anchors[a["id"]])
-            self.note(f"校正した Anchor 座標を使います: {calib_file}（Anchor {sorted(set(self.store.anchors) & known)}）")
-        self.cfg_offsets0 = copy.deepcopy(self.cfg.get("range_offsets"))     # 設定ファイルの距離オフセット（戻すときに使う）
-        if self.store.offsets:
-            self.cfg["range_offsets"] = {int(k): float(v) for k, v in self.store.offsets.items()}
-            self.note(f"自己校正で求めた距離のオフセットを使います: {calib_file}")
-        if self.store.references:
-            self._set_cfg_refs(self.store.references)
-            self.note(f"校正ページで決めた基準点を使います: {calib_file}（基準点 {[r['id'] for r in self.store.references]}）")
-        if self.store.note:
-            self.note(self.store.note)
         self.static = C.StaticCheck()
         self.points_file = None
-        self.srv = Server(self.cfg)
+        self.registry = REG.NodeRegistry()            # 報告してきたノードの取得元（IP・ポート）。リーグを切り替えても、同じ RPi なので持ち続ける
+        self._conflict_noted: dict[tuple, float] = {}   # ノードごとの「別の IP からも来ている」を最後にイベントに出した時刻（出しすぎない）
+        self._wall = (0, "")
         self.collector = SC.EpochCollector()          # 自己校正の観測。Server を作り直しても持ち続ける（Anchor の座標に依存しない値のため）
-        self.srv.collector = self.collector
         self.autocal_result = None
         self.t0 = time.monotonic()
         self.bytes = 0
@@ -122,15 +112,6 @@ class Live:
         self.log = None
         self.log_name = ""
         self.markers = []                                # [(server_t, label)]
-        # 図の大きさ [m]。設定の field で始め、画面（POST /api/field）から変えられる。表示だけで、測位には使わない。
-        # 変えた値はサーバを起動し直すと設定の値に戻る
-        self.field = [float(v) for v in cfg.get("field", [12.0, 8.0])]
-        # フィールドの形（ゾーン・構造物。simulator/config/field.yaml）。ダッシュボードの図に使う（測位には使わない）
-        try:
-            self.field_map = FIELD.to_api(FIELD.load())
-        except Exception as e:     # 読めなくても測位は動かす（図が簡素になるだけ）
-            print(f"フィールドの形を読めません（図は簡素になります）: {e}", file=sys.stderr, flush=True)
-            self.field_map = None
         self.marker_file = None
         if log_dir:
             os.makedirs(log_dir, exist_ok=True)
@@ -138,15 +119,66 @@ class Live:
             self.log = open(os.path.join(log_dir, self.log_name), "wb")
             self.marker_file = open(os.path.join(log_dir, self.log_name + ".markers.jsonl"), "a", encoding="utf-8")
             self.points_file = open(os.path.join(log_dir, self.log_name + ".points.jsonl"), "a", encoding="utf-8")
+        # 校正・基準点補正の値の保存先（リーグごとに別のファイル。既定のリーグは今までと同じ名前: uwbsim/league.py の derived_path）
+        self.calib_base, self.calib_readonly = calib_file, calib_readonly
+        self.bias_base = bias_file
+        self.bias_readonly = bias_readonly   # 再生のときは読み込むだけで、保存しない
+        self._setup_league(LG.pick(self.leagues, league, self.cfg_base.get("league")))
+
+    # ---- リーグ（CoRE-1 / CoRE-2）----
+    def _setup_league(self, name: str):
+        """リーグ name の設定で、設定・校正の保存先・測位（Server）・フィールドの形・基準点バイアスを用意する。
+        起動時と switch_league から呼ぶ（switch_league では lock を持っている）"""
+        self.league = name
+        self.cfg = LG.apply(self.cfg_base, self.leagues, name)   # 校正で Anchor 座標を変えるので、元の設定は触らない
+        self.cfg_anchors0 = copy.deepcopy(self.cfg["anchors"])      # 設定ファイルの座標（上書きを戻すときに使う）
+        self.cfg_refs0 = self._cfg_refs()                           # 設定ファイルの基準点（同上）
+        # 校正ページの設定。校正した Anchor 座標が保存されていれば、設定ファイルの座標の代わりに使う
+        calib_file = LG.derived_path(self.calib_base, name, self.leagues)
+        self.store = C.CalibStore(calib_file, self.calib_readonly)
+        self.store.load()
+        if self.store.anchors:
+            known = {a["id"] for a in self.cfg["anchors"]}
+            for a in self.cfg["anchors"]:
+                if a["id"] in self.store.anchors:
+                    a["pos"] = list(self.store.anchors[a["id"]])
+            self.note(f"校正した Anchor 座標を使います: {calib_file}（Anchor {sorted(set(self.store.anchors) & known)}）")  # ja: 校正ページのデバッグ欄に出す文
+        self.cfg_offsets0 = copy.deepcopy(self.cfg.get("range_offsets"))     # 設定ファイルの距離オフセット（戻すときに使う）
+        if self.store.offsets:
+            self.cfg["range_offsets"] = {int(k): float(v) for k, v in self.store.offsets.items()}
+            self.note(f"自己校正で求めた距離のオフセットを使います: {calib_file}")  # ja: 校正ページのデバッグ欄に出す文
+        if self.store.references:
+            self._set_cfg_refs(self.store.references)
+            self.note(f"校正ページで決めた基準点を使います: {calib_file}（基準点 {[r['id'] for r in self.store.references]}）")  # ja: 校正ページのデバッグ欄に出す文
+        # 校正ページで入力した Tag の高さ・ロボット名（設定ファイルの値の上書き。設定にない Tag の追加も）
+        self.cfg_tags0 = copy.deepcopy(self.cfg["tags"])             # 設定ファイルの Tag（上書きを戻すときに使う）
+        if self.store.tags:
+            for tid, v in self.store.tags.items():
+                self._put_cfg_tag(tid, v)
+            self.note(f"校正ページで入力した Tag の高さを使います: {calib_file}（Tag {sorted(self.store.tags)}）")  # ja: 校正ページのデバッグ欄に出す文
+        if self.store.note:
+            self.note(self.store.note)
+        self.srv = Server(self.cfg)
+        self.srv.collector = self.collector
+        # フィールドの形（ゾーン・構造物。リーグごとの yaml）。ダッシュボードの図に使う（測位には使わない）。
+        # 図の大きさ [m] はその形の大きさで始め、画面（POST /api/field）から変えられる（表示だけ。リーグを切り替えると戻る）
+        try:
+            fm = FIELD.load(self.cfg["field_file"])
+            self.field_map = FIELD.to_api(fm)
+            self.field = [float(v) for v in fm["size"]]
+        except Exception as e:     # 読めなくても測位は動かす（図が簡素になるだけ）
+            print(f"WARNING: cannot read the field shape (the field map will be plain): {e}", file=sys.stderr, flush=True)
+            self.field_map = None
+            self.field = [float(v) for v in self.cfg.get("field", [12.0, 8.0])]
         cal = self.cfg.get("calibration", {})
         self.move_thr = cal.get("move_alert_m", 0.05)
         # 基準点補正の値の保存先
-        self.bias_file = bias_file
-        self.bias_readonly = bias_readonly   # 再生のときは読み込むだけで、保存しない
+        self.bias_file = LG.derived_path(self.bias_base, name, self.leagues)
         self.bias_loaded = None              # 読み込んだ値（再生をくり返すときに入れ直す）
         self.bias_saved_at = None        # 最後に保存（または読み込み）した時刻の文字列
         self.bias_note = None            # 読み込まなかった理由など
         self._bias_saved_n = None
+        bias_file = self.bias_file
         if bias_file and os.path.exists(bias_file):
             try:
                 with open(bias_file, encoding="utf-8") as f:
@@ -158,9 +190,41 @@ class Live:
                     self._bias_saved_n = self._bias_counts()
             except (OSError, ValueError, TypeError, KeyError) as e:
                 self.bias_note = f"cannot read {bias_file}: {e}"
-            msg = (f"基準点補正の値を読み込みました: {bias_file}（{len(self.srv.bias)} ペア、{self.bias_saved_at}）"
-                   if self.bias_note is None else f"基準点補正の値を読み込みません: {self.bias_note}")
+            msg = (f"Reference bias loaded: {bias_file} ({len(self.srv.bias)} pairs, saved {self.bias_saved_at})"
+                   if self.bias_note is None else f"Reference bias not loaded: {self.bias_note}")
             print(msg, flush=True)
+
+    def league_info(self) -> dict:
+        return dict(id=self.league, label=LG.label(self.leagues, self.league))
+
+    def switch_league(self, name: str) -> str:
+        """リーグ（CoRE-1 / CoRE-2）を切り替える。フィールドの形・Anchor・基準点・Tag の一覧・校正・基準点バイアスが
+        そのリーグのものになり、測位の状態は作り直す（Anchor の座標が変わるので、学習した値は使えない）。
+        校正・基準点バイアスはリーグごとのファイルで、切り替える前のリーグの分は先に保存する。
+        知らないリーグは ValueError（状態は変えない）。いまと同じリーグなら何もしない"""
+        LG.entry(self.leagues, name)
+        if name == self.league:
+            return name
+        try:
+            self.save_bias()                 # いまのリーグの補正値を、いまのリーグのファイルに
+        except OSError as e:
+            self.note(f"基準点補正の値を保存できません: {e}")  # ja: 校正ページのデバッグ欄に出す文
+        with self.lock:
+            old = self.league
+            self._setup_league(name)
+            self.hist.clear()
+            self.hist.append((self.now(), self._totals()))       # snapshot() が空の履歴を見ないように
+            self.trails.clear()
+            self.out_count.clear()
+            self.heading_est.clear()
+            self.heading_now.clear()
+            self.static.cancel()
+            self.collector.clear()           # 集めた観測は別のリーグの Anchor のもの
+            self.autocal_result = None
+        self.note(f"リーグを {LG.label(self.leagues, old)} から {LG.label(self.leagues, name)} に切り替えました"  # ja: 校正ページのデバッグ欄に出す文
+                  f"（フィールド {self.field[0]:g} × {self.field[1]:g} m、Anchor {len(self.cfg['anchors'])}、Tag {len(self.cfg['tags'])}。"  # ja: 校正ページのデバッグ欄に出す文
+                  "測位の状態は作り直し）")
+        return name
 
     def now(self) -> float:
         return time.monotonic() - self.t0
@@ -175,9 +239,38 @@ class Live:
         self.cfg["references"] = [dict(id=int(r["id"]), pos=[float(v) for v in r["pos"]]) for r in refs]
         self.cfg["reference"] = dict(self.cfg["references"][0])        # 互換: 最初の基準点
 
-    def feed(self, data: bytes, server_t: float | None = None):
+    def _wall_clock(self) -> str:
+        sec = int(time.time())
+        if self._wall[0] != sec:
+            self._wall = (sec, time.strftime("%H:%M:%S"))
+        return self._wall[1]
+
+    def _track_source(self, data: bytes, t: float, addr):
+        """報告の送り元ノードと取得元（IP）を台帳に記録する。新しいノード・取得元の変化はイベントに出す（lock を持っているときに呼ぶ）"""
+        key = P.peek_node(data)
+        if key is None:
+            self.registry.bad(addr)
+            return
+        r = self.registry.seen(key, addr, t, self._wall_clock())
+        name = f"{'基準点ノード' if key[0] == P.NODE_REF else 'Tag'} {key[1]}"  # ja: 校正ページのデバッグ欄に出す文
+        ip = f"{addr[0]}:{addr[1]}" if addr else "取得元なし（再生）"  # ja: 校正ページのデバッグ欄に出す文
+        if r == "new":
+            known = (key[0] == P.NODE_REF and key[1] in self.srv.refs) or (key[0] == P.NODE_TAG and key[1] in self.srv.tag_z)
+            self.note(f"{name} が最初の報告を送ってきました（{ip}）" + ("" if known else  # ja: 校正ページのデバッグ欄に出す文
+                      "。設定にないノードです" + ("（校正ページの Tag タブで高さを入れると測位が始まります）" if key[0] == P.NODE_TAG else "")))  # ja: 校正ページのデバッグ欄に出す文
+        elif r is not None:
+            kind, old, new = r
+            if kind == "moved":
+                self.note(f"{name} の取得元が {old} から {new} に変わりました")  # ja: 校正ページのデバッグ欄に出す文
+            elif t - self._conflict_noted.get(key, -1e9) > 60.0:
+                self._conflict_noted[key] = t
+                self.note(f"{name} が {old} と {new} の両方から報告されています（同じ id を 2 台が使っていませんか？）")  # ja: 校正ページのデバッグ欄に出す文
+
+    def feed(self, data: bytes, server_t: float | None = None, addr=None):
+        """UDP の報告を 1 つ入れる。addr = 送り元の (ip, port)（再生など、なければ None）"""
         t = self.now() if server_t is None else server_t
         with self.lock:
+            self._track_source(data, t, addr)
             before = {k: len(v) for k, v in self.srv.outputs.items()}
             self.srv.feed(t, data)
             for k, v in self.srv.outputs.items():
@@ -230,6 +323,8 @@ class Live:
     def _rates(self, now):
         """(今の集計, 約2秒前の集計, レートを出す関数 rate(今, 前))。lock を持っているときに呼ぶ"""
         tot = self._totals()
+        if not self.hist:                # sample() がまだ呼ばれていない（起動直後）
+            self.hist.append((now, tot))
         ref_t, ref = self.hist[0]
         for t, h in self.hist:
             if now - t >= 2.0:
@@ -333,8 +428,10 @@ class Live:
             for k, ns in sorted(s.nodes.items()):
                 old = ref["nodes"].get(k, (0, 0))
                 total = ns.reports + ns.udp_lost
+                src = self.registry.info(k, now)
                 nodes.append(dict(
                     type="ref" if k[0] == P.NODE_REF else "tag", id=k[1],
+                    ip=src["ip"] if src else None,         # 報告の取得元（UDP の送り元）。再生のときは None
                     report_hz=round(rate(ns.reports, old[0]), 1),
                     records_hz=round(rate(ns.records, old[1]), 1),
                     udp_loss=round(100.0 * ns.udp_lost / total, 2) if total else 0.0,
@@ -351,6 +448,8 @@ class Live:
             return dict(
                 api_version=1,
                 mode=self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
+                league=self.league_info(),                                   # いまのリーグ（CoRE-1 / CoRE-2）
+                leagues=[dict(id=i, label=LG.label(self.leagues, i)) for i in LG.ids(self.leagues)],   # 切り替えの候補
                 field=list(self.field),                                      # 図の大きさ [m]
                 field_map=self.field_map,                                    # ゾーン・構造物（図用）
                 anchors=anchors, tags=tags, nodes=nodes, pairs=pairs,
@@ -368,6 +467,123 @@ class Live:
                 log=self.log_name,
                 markers=[dict(t=round(t, 1), label=l, ago=round(now - t, 1)) for t, l in self.markers[-5:]],
             )
+
+    # ---- Tag の台帳と高さ ----
+    def _put_cfg_tag(self, tid: int, v: dict):
+        """設定の Tag の一覧に、id = tid の Tag の robot・antenna_z を入れる（なければ追加）"""
+        for t in self.cfg["tags"]:
+            if t["id"] == tid:
+                t["robot"], t["antenna_z"] = v["robot"], v["antenna_z"]
+                return
+        self.cfg["tags"].append(dict(id=tid, robot=v["robot"], antenna_z=v["antenna_z"]))
+        self.cfg["tags"].sort(key=lambda t: t["id"])
+
+    def tags_state(self) -> dict:
+        """Tag・基準点ノードの台帳（校正ページの Tag タブ）。設定にある Tag と、報告してきた Tag（設定になければ未登録）の両方を出す"""
+        with self.lock:
+            now = self.now()
+            tot, ref, rate = self._rates(now)
+            s = self.srv
+            cfg_tags = {t["id"]: t for t in self.cfg["tags"]}
+            z0 = {t["id"]: t["antenna_z"] for t in self.cfg_tags0}
+            seen_tags = {k[1] for k in self.registry.nodes if k[0] == P.NODE_TAG}
+
+            def node_row(key):
+                ns = s.nodes.get(key)
+                info = self.registry.info(key, now)
+                row = dict(ip=None, port=None, first_seen=None, age=None, reports=0, sources=[], multi_source=False,
+                           report_hz=0.0, udp_loss=0.0, nlos=0.0)
+                if info:
+                    row.update({k: info[k] for k in ("ip", "port", "first_seen", "reports", "sources", "multi_source")})
+                    row["age"] = round(info["age"], 2)
+                if ns is not None:
+                    old = ref["nodes"].get(key, (0, 0))
+                    total = ns.reports + ns.udp_lost
+                    row.update(report_hz=round(rate(ns.reports, old[0]), 1),
+                               udp_loss=round(100.0 * ns.udp_lost / total, 2) if total else 0.0,
+                               nlos=round(100.0 * ns.nlos_records / ns.records, 1) if ns.records else 0.0)
+                    if not info:                 # 台帳より前から報告が来ているノード（通常はない）
+                        row["age"] = round(now - ns.last_server_t, 2)
+                return row, ns
+
+            tags = []
+            for tid in sorted(set(cfg_tags) | seen_tags):
+                row, ns = node_row((P.NODE_TAG, tid))
+                tc = cfg_tags.get(tid)
+                row.update(id=tid, registered=tc is not None, robot=(tc or {}).get("robot", ""),
+                           team=team_of((tc or {}).get("robot", "")) if tc else "neutral",
+                           z=float(tc["antenna_z"]) if tc else None,
+                           z_config=z0.get(tid),                     # 設定ファイル（server.yaml・リーグ）の高さ。なければ None
+                           z_source="none" if tc is None else "entered" if tid in self.store.tags else "config",
+                           x=None, y=None, sigma=None)
+                if tc is None:
+                    row["status"] = "UNREGISTERED"         # 高さが分からないので、位置は出さない
+                else:
+                    last = tot["tag_last"].get(tid)
+                    row["status"] = "NO DATA"
+                    if last is not None:
+                        row.update(x=round(last[1], 3), y=round(last[2], 3))
+                        row["status"] = "TRACKING" if now - last[3] < 1.0 else "STALE"
+                        ekf = ns.ekf if ns else None
+                        if ekf is not None and ekf.P is not None:
+                            row["sigma"] = round(math.sqrt(max(ekf.P[0, 0] + ekf.P[1, 1], 0.0)), 3)
+                    elif ns is not None:
+                        row["status"] = "ACQUIRING"
+                tags.append(row)
+            refs = []
+            cfg_refs = {r["id"] for r in self._cfg_refs()}
+            for rid in sorted(cfg_refs | {k[1] for k in self.registry.nodes if k[0] == P.NODE_REF}):
+                row, ns = node_row((P.NODE_REF, rid))
+                row.update(id=rid, registered=rid in cfg_refs, online=bool(ns and now - ns.last_server_t < 1.0))
+                refs.append(row)
+            return dict(mode=self.mode, t=round(now, 2), league=self.league_info(), tags=tags, refs=refs,
+                        bad_sources=self.registry.bad_sources(), persistent=bool(self.store.path and not self.store.readonly),
+                        z_max=C.TAG_Z_MAX)
+
+    def set_tags(self, values: list) -> dict:
+        """Tag の高さ（antenna_z [m]）・ロボット名を入れる（校正ページの Tag タブから）。[{id, antenna_z, robot?}]。
+        設定にない Tag（報告は来ている）も、これで登録すれば測位が始まる。robot を書かなければ、いまの名前のまま。
+        高さが変わった Tag は推定器を作り直す（追従が一瞬途切れる）。calibration.json に保存して、次の起動でも使う（リーグごと）。
+        おかしな値は ValueError（何も変えない）"""
+        new = C.clean_tags(values)
+        keep_name = {int(v["id"]) for v in values if "robot" not in v}
+        with self.lock:
+            cur = {t["id"]: t for t in self.cfg["tags"]}
+            for tid, v in new.items():
+                if tid in keep_name:
+                    v["robot"] = cur[tid].get("robot", "") if tid in cur else ""
+                self.store.tags[tid] = dict(v)
+                self._put_cfg_tag(tid, v)
+                self.srv.set_tag(tid, v["antenna_z"])
+            self.store.save()
+        self.note("Tag の高さを入力しました: " + ", ".join(f"Tag {i} = {v['antenna_z']:.3f} m" + (f"（{v['robot']}）" if v["robot"] else "")  # ja: 校正ページのデバッグ欄に出す文
+                                                   for i, v in sorted(new.items())))
+        return {str(i): dict(self.store.tags[i]) for i in sorted(new)}
+
+    def tags_revert(self, ids=None):
+        """入力した Tag の高さを戻す。ids = 戻す Tag の id（None ならすべて）。設定ファイルにある Tag は設定の高さ・名前に、
+        設定になかった Tag は登録が消える（報告が来ていれば、また未登録として台帳に出る）"""
+        if ids is not None and (not isinstance(ids, list) or any(isinstance(i, bool) or not isinstance(i, int) for i in ids)):
+            raise ValueError("ids は Tag の id の配列にしてください")  # ja: 校正ページに出すエラー文
+        with self.lock:
+            targets = [i for i in (sorted(self.store.tags) if ids is None else ids) if i in self.store.tags]
+            orig = {t["id"]: t for t in self.cfg_tags0}
+            for tid in targets:
+                del self.store.tags[tid]
+                if tid in orig:
+                    self._put_cfg_tag(tid, dict(robot=orig[tid].get("robot", ""), antenna_z=orig[tid]["antenna_z"]))
+                    self.srv.set_tag(tid, orig[tid]["antenna_z"])
+                else:
+                    self.cfg["tags"] = [t for t in self.cfg["tags"] if t["id"] != tid]
+                    self.srv.set_tag(tid, None)
+                    self.trails.pop(tid, None)
+                    self.out_count.pop(tid, None)
+                    self.heading_est.pop(tid, None)
+                    self.heading_now.pop(tid, None)
+            if targets:
+                self.store.save()
+        if targets:
+            self.note("入力した Tag の高さを戻しました: " + ", ".join(f"Tag {i}" for i in targets))  # ja: 校正ページのデバッグ欄に出す文
 
     def add_marker(self, label: str):
         with self.lock:
@@ -428,7 +644,7 @@ class Live:
         """基準点バイアスを消す。ref_id を指定すれば、その基準点の分だけ"""
         with self.lock:
             if ref_id is not None and int(ref_id) not in self.srv.refs:
-                raise ValueError(f"基準点 {ref_id} は設定にありません")
+                raise ValueError(f"基準点 {ref_id} は設定にありません")  # ja: 校正ページに出すエラー文
             self.srv.reset_bias(ref_id)
             self._bias_saved_n = None
             self.bias_saved_at = None
@@ -436,7 +652,7 @@ class Live:
             empty = not self.srv.bias
         if self.bias_file and not self.bias_readonly and os.path.exists(self.bias_file):
             os.remove(self.bias_file)              # 残りがあれば、次の保存（5 秒以内）で書き直される
-        self.note("基準点バイアスを消しました" if ref_id is None else f"基準点 {int(ref_id)} のバイアスを消しました")
+        self.note("基準点バイアスを消しました" if ref_id is None else f"基準点 {int(ref_id)} のバイアスを消しました")  # ja: 校正ページのデバッグ欄に出す文
         if not empty:
             self.save_bias(force=True)
 
@@ -526,7 +742,7 @@ class Live:
             for (i, j), (med, n) in sorted(s.twr._median.items()):
                 D = float(np.linalg.norm(s.anc[i] - s.anc[j])) if i in s.anc and j in s.anc else None
                 links.append(dict(i=i, j=j, median=med, n=n, design=D, excess=None if D is None else med - D))
-            conf = dict(cfg_ver=self.cfg["cfg_ver"], anchors=copy.deepcopy(self.cfg["anchors"]),
+            conf = dict(cfg_ver=self.cfg["cfg_ver"], league=self.league, anchors=copy.deepcopy(self.cfg["anchors"]),
                         reference=copy.deepcopy(self.cfg["reference"]), references=self._cfg_refs(), solver=copy.deepcopy(self.cfg["solver"]),
                         calibration=copy.deepcopy(self.cfg.get("calibration", {})), tags=copy.deepcopy(self.cfg["tags"]))
             return dict(mode=self.mode, t=round(now, 1), clock=time.strftime("%H:%M:%S"), counters=dict(s.counters),
@@ -561,7 +777,7 @@ class Live:
         """アンテナ遅延・座標の校正に使う DS-TWR の測定値を捨てて、数え直す（測位に使う直近の値は残す）"""
         with self.lock:
             self.srv.twr.samples.clear()
-        self.note("校正用の DS-TWR の標本を捨てました")
+        self.note("校正用の DS-TWR の標本を捨てました")  # ja: 校正ページのデバッグ欄に出す文
 
     def calib_apply_positions(self) -> dict:
         """いまの DS-TWR から求めた Anchor 座標を使い始める。設定ファイルは書き換えず、calibration.json に保存して
@@ -574,7 +790,7 @@ class Live:
             raise ValueError(sol["reason"])
         new = C.clean_positions({a["id"]: a["solved"] for a in sol["anchors"] if a["solved"]}, set(anc))
         self._use_anchor_positions(new)
-        self.note("校正した Anchor 座標を使い始めました（測位の状態と基準点バイアスは作り直し）: " +
+        self.note("校正した Anchor 座標を使い始めました（測位の状態と基準点バイアスは作り直し）: " +  # ja: 校正ページのデバッグ欄に出す文
                   ", ".join(f"A{i} ({p[0]:.3f}, {p[1]:.3f})" for i, p in sorted(new.items())))
         return {str(i): p for i, p in new.items()}
 
@@ -591,9 +807,9 @@ class Live:
             for j in ids[k + 1:]:
                 d = math.dist(merged[i], merged[j])
                 if d < 0.05:
-                    raise ValueError(f"A{i} と A{j} が近すぎます（{d * 100:.1f} cm）。同じ場所には置けません")
+                    raise ValueError(f"A{i} と A{j} が近すぎます（{d * 100:.1f} cm）。同じ場所には置けません")  # ja: 校正ページに出すエラー文
         self._use_anchor_positions(new)
-        self.note("Anchor 座標を指定しました（測位の状態と基準点バイアスは作り直し）: " +
+        self.note("Anchor 座標を指定しました（測位の状態と基準点バイアスは作り直し）: " +  # ja: 校正ページのデバッグ欄に出す文
                   ", ".join(f"A{i} ({p[0]:.3f}, {p[1]:.3f}, {p[2]:.3f})" for i, p in sorted(new.items())))
         return {str(i): p for i, p in sorted(merged.items())}
 
@@ -621,7 +837,7 @@ class Live:
             self.store.offsets = None
             self.store.save()
         self._after_rebuild()
-        self.note("Anchor 座標（と自己校正の距離オフセット）を設定ファイルの値に戻しました（測位の状態と基準点バイアスは作り直し）")
+        self.note("Anchor 座標（と自己校正の距離オフセット）を設定ファイルの値に戻しました（測位の状態と基準点バイアスは作り直し）")  # ja: 校正ページのデバッグ欄に出す文
 
     # ---- 自動校正（測量なし。simulator/uwbsim/selfcal.py）----
     AUTOCAL_MIN_EPOCHS = 150
@@ -642,7 +858,7 @@ class Live:
         res = SC.calibrate(twr, epochs, z, rough=rough, margin_m=margin, sigma_tdoa=float(sol.get("meas_sigma_m", 0.08)))
         out = dict(ok=bool(res["ok"]), reason=res.get("reason", ""), stage=res.get("stage", ""), use_rough=bool(use_rough),
                    at=time.strftime("%H:%M:%S"), n_epochs=len(epochs), n_twr_pairs=len(twr), anchors=[])
-        q = res.get("quality") or dict(verdict="poor", reasons=[res.get("reason") or "計算できませんでした"])
+        q = res.get("quality") or dict(verdict="poor", reasons=[res.get("reason") or "計算できませんでした"])  # ja: 校正ページに出すエラー文
         out.update(verdict=q["verdict"], reasons=q["reasons"], coverage=q.get("coverage"),
                    rms_tdoa_mm=None if q.get("rms_tdoa") is None else q["rms_tdoa"] * 1000,
                    consistency_mm=None if res.get("consistency_m") is None else res["consistency_m"] * 1000,
@@ -658,7 +874,7 @@ class Live:
                     offset_mm=res["offsets"].get(a["id"], 0.0) * 1000))
         with self.lock:
             self.autocal_result = out
-        self.note(f"自動校正を計算しました: {out['stage']}、判定 {out['verdict']}、エポック {len(epochs)} 個、Anchor 間距離 {len(twr)} ペア")
+        self.note(f"自動校正を計算しました: {out['stage']}、判定 {out['verdict']}、エポック {len(epochs)} 個、Anchor 間距離 {len(twr)} ペア")  # ja: 校正ページのデバッグ欄に出す文
         return out
 
     def autocal_apply(self, force: bool = False) -> dict:
@@ -667,11 +883,11 @@ class Live:
         with self.lock:
             r = self.autocal_result
         if r is None or not r["ok"]:
-            raise ValueError("先に「計算する」を実行してください")
+            raise ValueError("先に「計算する」を実行してください")  # ja: 校正ページに出すエラー文
         if r.get("applied"):
-            raise ValueError("この結果はすでに使っています")
+            raise ValueError("この結果はすでに使っています")  # ja: 校正ページに出すエラー文
         if r["verdict"] == "poor" and not force:
-            raise ValueError("判定が poor です（" + " / ".join(r["reasons"]) + "）。それでも使うときは force を指定してください")
+            raise ValueError("判定が poor です（" + " / ".join(r["reasons"]) + "）。それでも使うときは force を指定してください")  # ja: 校正ページに出すエラー文
         new = C.clean_positions({a["id"]: a["solved"] for a in r["anchors"] if a["solved"]}, {a["id"] for a in self.cfg["anchors"]})
         offs = {a["id"]: round(a["offset_mm"] / 1000, 5) for a in r["anchors"] if a["solved"]}
         with self.lock:
@@ -685,9 +901,9 @@ class Live:
             self.store.save()
             self.autocal_result = dict(r, applied=True)
         self._after_rebuild()
-        self.note("自動校正の結果を使い始めました（測位の状態と基準点バイアスは作り直し）: " +
+        self.note("自動校正の結果を使い始めました（測位の状態と基準点バイアスは作り直し）: " +  # ja: 校正ページのデバッグ欄に出す文
                   ", ".join(f"A{i} ({p[0]:.3f}, {p[1]:.3f})" for i, p in sorted(new.items())) +
-                  "。距離のオフセット [mm]: " + ", ".join(f"A{i} {v * 1000:+.0f}" for i, v in sorted(offs.items())))
+                  "。距離のオフセット [mm]: " + ", ".join(f"A{i} {v * 1000:+.0f}" for i, v in sorted(offs.items())))  # ja: 校正ページのデバッグ欄に出す文
         return dict(positions={str(i): p for i, p in new.items()}, offsets={str(i): v for i, v in offs.items()})
 
     def autocal_clear(self):
@@ -695,7 +911,7 @@ class Live:
         with self.lock:
             self.collector.clear()
             self.autocal_result = None
-        self.note("自動校正用の観測を捨てました")
+        self.note("自動校正用の観測を捨てました")  # ja: 校正ページのデバッグ欄に出す文
 
     def calib_set_references(self, values) -> list:
         """基準点の一覧（[{id, pos}]）を入れ替える。位置が変わった（または新しい）基準点の学習済みバイアスは捨て、
@@ -711,7 +927,7 @@ class Live:
             empty = not self.srv.bias
         if empty and self.bias_file and not self.bias_readonly and os.path.exists(self.bias_file):
             os.remove(self.bias_file)
-        self.note("基準点を変更しました: " + ", ".join(f"{r['id']} ({r['pos'][0]:.3f}, {r['pos'][1]:.3f}, {r['pos'][2]:.3f})" for r in new))
+        self.note("基準点を変更しました: " + ", ".join(f"{r['id']} ({r['pos'][0]:.3f}, {r['pos'][1]:.3f}, {r['pos'][2]:.3f})" for r in new))  # ja: 校正ページのデバッグ欄に出す文
         return new
 
     def calib_revert_references(self):
@@ -722,7 +938,7 @@ class Live:
             self.store.references = None
             self.store.save()
             self._bias_saved_n = None
-        self.note("基準点を設定ファイルの値に戻しました")
+        self.note("基準点を設定ファイルの値に戻しました")  # ja: 校正ページのデバッグ欄に出す文
 
     def set_antenna_current(self, values: dict):
         """今のアンテナ遅延の設定値（Tab5 のコンソールで入れた値）を覚える"""
@@ -730,7 +946,7 @@ class Live:
         with self.lock:
             self.store.antenna_current.update(new)
             self.store.save()
-        self.note("今のアンテナ遅延の設定値を保存しました: " + ", ".join(f"A{i}={v}" for i, v in sorted(new.items())))
+        self.note("今のアンテナ遅延の設定値を保存しました: " + ", ".join(f"A{i}={v}" for i, v in sorted(new.items())))  # ja: 校正ページのデバッグ欄に出す文
 
     def set_points(self, values: list):
         new = C.clean_points(values)
@@ -743,21 +959,21 @@ class Live:
         with self.lock:
             self.srv.ref_corr = bool(on)
             self.cfg["solver"]["reference_correction"] = bool(on)
-        self.note(f"基準点補正を {'ON' if on else 'OFF'} にしました")
+        self.note(f"基準点補正を {'ON' if on else 'OFF'} にしました")  # ja: 校正ページのデバッグ欄に出す文
 
     # ---- 静止点の精度 ----
     def static_start(self, tag, label, x, y, duration_s=30.0, settle_s=3.0) -> str:
         with self.lock:
             tag = int(tag)
             if not any(t["id"] == tag for t in self.cfg["tags"]):
-                raise ValueError(f"Tag {tag} は設定にありません")
+                raise ValueError(f"Tag {tag} は設定にありません")  # ja: 校正ページに出すエラー文
             s = self.srv
             meta = dict(ref_corr=bool(s.ref_corr), link_corr=bool(s.link_corr),
                         bias_pairs=sum(1 for b in s.bias.values() if b[1] >= s.s["bias_min_samples"]),
                         lag=float(s.s.get("output_lag_s", 0.0)))
             label = self.static.start(self.now(), tag, label, x, y, duration_s, settle_s, meta)
             self._marker(label)            # ログの区切りも入れる（fieldtest/evaluate_points.py でも同じ点を評価できる）
-        self.note(f"静止点の測定を開始 {label}: Tag {tag}、位置 ({float(x):.3f}, {float(y):.3f}) m、{float(duration_s):g} 秒")
+        self.note(f"静止点の測定を開始 {label}: Tag {tag}、位置 ({float(x):.3f}, {float(y):.3f}) m、{float(duration_s):g} 秒")  # ja: 校正ページのデバッグ欄に出す文
         return label
 
     def static_cancel(self):
@@ -767,7 +983,7 @@ class Live:
             if a is not None:
                 self._marker("MOVE")
         if a is not None:
-            self.note(f"静止点の測定を中止 {a['label']}")
+            self.note(f"静止点の測定を中止 {a['label']}")  # ja: 校正ページのデバッグ欄に出す文
 
     def static_clear(self):
         with self.lock:
@@ -780,8 +996,8 @@ class Live:
             self.points_file.write(json.dumps({k: v for k, v in r.items() if k != "scatter"}) + "\n")
             self.points_file.flush()
         self.events.append((time.strftime("%H:%M:%S"),
-                            f"静止点の測定が終わりました {r['label']}: " + (f"RMS {r['rms'] * 1000:.0f} mm、偏り {r['bias'] * 1000:.0f} mm、"
-                                                                 f"{r['n']} 回" if r["ok"] else r["reason"])))
+                            f"静止点の測定が終わりました {r['label']}: " + (f"RMS {r['rms'] * 1000:.0f} mm、偏り {r['bias'] * 1000:.0f} mm、"  # ja: 校正ページのデバッグ欄に出す文
+                                                                 f"{r['n']} 回" if r["ok"] else r["reason"])))  # ja: 校正ページのデバッグ欄に出す文
 
 
 # ---------------------------------------------------------------------------
@@ -789,10 +1005,10 @@ def udp_loop(live: Live, host: str, port: int):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
     s.bind((host, port))
-    print(f"UDP {host}:{port} で受信します", flush=True)
+    print(f"Listening on UDP {host}:{port}", flush=True)
     while True:
-        data, _ = s.recvfrom(65535)
-        live.feed(data)
+        data, addr = s.recvfrom(65535)
+        live.feed(data, addr=addr)
 
 
 def replay_loop(live: Live, path: str, speed: float, loop: bool, start: float = 0.0):
@@ -801,9 +1017,9 @@ def replay_loop(live: Live, path: str, speed: float, loop: bool, start: float = 
         t_first = log[0][0]
         log = [(t, b) for t, b in log if t >= t_first + start]   # 途中から（それより前は使わない）
     if not log:
-        print("再生するデータがありません", flush=True)
+        print("ERROR: nothing to replay (the log is empty)", flush=True)
         return
-    print(f"再生: {path}（{len(log)} パケット、速度 x{speed}、{start:g} 秒目から）", flush=True)
+    print(f"Replay: {path} ({len(log)} packets, speed x{speed:g}, from {start:g} s)", flush=True)
     while True:
         t_log0 = log[0][0]
         t_wall0 = live.now()
@@ -814,7 +1030,7 @@ def replay_loop(live: Live, path: str, speed: float, loop: bool, start: float = 
                 time.sleep(d)
             live.feed(b)
         if not loop:
-            print("再生が終わりました", flush=True)
+            print("Replay finished", flush=True)
             return
         with live.lock:      # 最初から再生し直すときは、状態をリセットする
             live.srv = Server(live.cfg)
@@ -867,6 +1083,11 @@ def calib_action(live: Live, name: str, body: dict) -> dict:
     if name == "points":
         live.set_points(body.get("points"))
         return {}
+    if name == "tags":
+        return dict(tags=live.set_tags(body.get("values")))
+    if name == "tags_revert":
+        live.tags_revert(body.get("ids"))
+        return {}
     if name == "static_start":
         return dict(label=live.static_start(body.get("tag"), body.get("label", "P"), body.get("x"), body.get("y"),
                                             body.get("duration", 30.0), body.get("settle", 3.0)))
@@ -888,13 +1109,13 @@ def make_handler(live: Live):
             """校正 API の本体を読む。別のサイトのページからの POST（フォームなど）を断るため、application/json だけ受け付ける
             （ブラウザは別のサイトからこの型を送るとき事前確認をするが、このサーバは応えないので届かない）"""
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
-                raise ValueError("Content-Type は application/json にしてください")
+                raise ValueError("Content-Type must be application/json")
             n = int(self.headers.get("Content-Length") or 0)
             if n > 65536:
-                raise ValueError("本体が大きすぎます")
+                raise ValueError("request body is too large")
             obj = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(obj, dict):
-                raise ValueError("本体は JSON のオブジェクトにしてください")
+                raise ValueError("request body must be a JSON object")
             return obj
 
         def _send(self, code, body: bytes, ctype: str):
@@ -913,15 +1134,22 @@ def make_handler(live: Live):
                 with open(os.path.join(WEB, "calibration.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             if self.path == "/field3d.json":      # フィールド CAD の部品（3D 表示用。simulator/tools/step_boxes.py で作る）
-                p = os.path.join(WEB, "field3d.json")
-                if os.path.isfile(p):
+                # CAD があるのはリーグによる（CoRE-2 だけ）。ないリーグは 404 で、ダッシュボードは field.yaml 系の箱で描く
+                name = LG.field3d_file(live.leagues, live.league)
+                p = os.path.join(WEB, name) if name else ""
+                if p and os.path.isfile(p):
                     with open(p, "rb") as f:
                         return self._send(200, f.read(), "application/json")
-                return self._send(404, b'{"ok":false,"error":"field3d.json not found"}', "application/json")
+                return self._send(404, b'{"ok":false,"error":"no field CAD parts for this league"}', "application/json")
+            if self.path == "/core-logo.png":     # CoRE のロゴ（公式サイトの横長ロゴ。ダッシュボード・校正ページのヘッダー）
+                with open(os.path.join(WEB, "core-logo.png"), "rb") as f:
+                    return self._send(200, f.read(), "image/png")
             if self.path == "/api/calib":
                 return self._send(200, json.dumps(live.calib_state()).encode(), "application/json")
             if self.path == "/api/debug":
                 return self._send(200, json.dumps(live.debug_state()).encode(), "application/json")
+            if self.path == "/api/tags":         # Tag・基準点ノードの台帳（取得元の IP・高さ・状態）
+                return self._send(200, json.dumps(live.tags_state()).encode(), "application/json")
             if self.path.startswith("/fonts/"):
                 p = os.path.join(WEB, self.path.lstrip("/"))
                 if os.path.isfile(p) and os.path.realpath(p).startswith(os.path.realpath(WEB)):
@@ -956,10 +1184,16 @@ def make_handler(live: Live):
                 try:
                     out = calib_action(live, self.path[len("/api/calib/"):], self._json_body())
                 except KeyError:
-                    return self._send(404, '{"ok":false,"error":"知らない操作です"}'.encode(), "application/json")
+                    return self._send(404, '{"ok":false,"error":"unknown action"}'.encode(), "application/json")
                 except (ValueError, TypeError, AttributeError, OSError) as e:
                     return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
                 return self._send(200, json.dumps(dict(ok=True, **out)).encode(), "application/json")
+            if self.path == "/api/league":        # {"league": "core-1"}。リーグ（CoRE-1 / CoRE-2）を切り替える
+                try:
+                    name = live.switch_league(self._json_body().get("league"))
+                except (ValueError, TypeError, AttributeError, OSError) as e:
+                    return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                return self._send(200, json.dumps({"ok": True, "league": name}).encode(), "application/json")
             if self.path == "/api/reset_baseline":
                 live.reset_baseline()
                 return self._send(200, b'{"ok":true}', "application/json")
@@ -990,26 +1224,29 @@ def make_handler(live: Live):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=os.path.join(HERE, "..", "simulator", "config", "server.yaml"))
+    ap.add_argument("--league", default=None, metavar="core-1|core-2",
+                    help="league at start-up (field shape, anchors, tag list; default: 'league' in server.yaml, else core-2). It can also be switched on the dashboard")
     ap.add_argument("--udp-host", default="0.0.0.0")
     ap.add_argument("--udp-port", type=int, default=47100)
     ap.add_argument("--http-host", default="0.0.0.0")
     ap.add_argument("--http-port", type=int, default=8080)
-    ap.add_argument("--log-dir", default=os.path.join(HERE, "logs"), help="生データの保存先（空文字で保存しない）")
-    ap.add_argument("--replay", help="UDP の代わりに、保存したログを実時間で再生する")
+    ap.add_argument("--log-dir", default=os.path.join(HERE, "logs"), help="where to save the raw log (empty string: do not save)")
+    ap.add_argument("--replay", help="replay a saved log in real time instead of listening on UDP")
     ap.add_argument("--speed", type=float, default=1.0)
     ap.add_argument("--loop", action="store_true")
-    ap.add_argument("--start", type=float, default=0.0, help="再生: ログの先頭から何秒目から再生するか")
+    ap.add_argument("--start", type=float, default=0.0, help="replay: start this many seconds into the log")
     ap.add_argument("--pub-udp", action="append", default=None, metavar="HOST:PORT",
-                    help="全ロボットの位置を UDP（JSON）で配信する宛先。何度でも指定できる。ブロードキャスト（例 192.168.0.255:47101）・"
-                         "マルチキャスト（例 239.255.47.101:47101）も可。設定の distribution.udp にも書ける。"
-                         "WebSocket（/ws）と HTTP（/api/robots）は、この指定がなくても使える")
-    ap.add_argument("--pub-hz", type=float, default=None, help="配信の周期 [Hz]（既定: 設定の distribution.hz、なければ 5）")
-    ap.add_argument("--no-pub", action="store_true", help="配信をしない（/ws・/api/robots も 503 になる）")
+                    help="UDP destination (JSON) for the positions of all robots; may be given several times. "
+                         "Broadcast (e.g. 192.168.0.255:47101) and multicast (e.g. 239.255.47.101:47101) are fine. "
+                         "Can also be set in distribution.udp of the config. "
+                         "WebSocket (/ws) and HTTP (/api/robots) work without this option")
+    ap.add_argument("--pub-hz", type=float, default=None, help="publishing rate [Hz] (default: distribution.hz of the config, else 5)")
+    ap.add_argument("--no-pub", action="store_true", help="do not publish (/ws and /api/robots then answer 503)")
     ap.add_argument("--bias-file", default=None,
-                    help="基準点補正の値の保存先（既定: <log-dir>/bias.json、空文字で保存しない。再生のときは使わない）")
+                    help="where to save the reference bias (default: <log-dir>/bias.json; empty string: do not save; not used in replay)")
     ap.add_argument("--calib-file", default=None,
-                    help="校正ページの設定（今のアンテナ遅延・校正した Anchor 座標・測定点）の保存先"
-                         "（既定: <log-dir>/calibration.json、空文字で保存しない。再生のときは指定したときだけ読み込む）")
+                    help="where to save the calibration page settings (current antenna delays, calibrated anchor positions, check points) "
+                         "(default: <log-dir>/calibration.json; empty string: do not save; in replay it is read only if given)")
     args = ap.parse_args()
 
     with open(args.config, encoding="utf-8") as f:
@@ -1024,9 +1261,10 @@ def main():
     if args.replay:
         # 再生: --bias-file / --calib-file を指定したときだけ読み込む（保存はしない）
         live = Live(cfg, None, mode, bias_file=args.bias_file or None, bias_readonly=True,
-                    calib_file=args.calib_file or None, calib_readonly=True)
+                    calib_file=args.calib_file or None, calib_readonly=True, league=args.league)
     else:
-        live = Live(cfg, args.log_dir or None, mode, bias_file=bias_file or None, calib_file=calib_file or None)
+        live = Live(cfg, args.log_dir or None, mode, bias_file=bias_file or None, calib_file=calib_file or None,
+                    league=args.league)
     if args.replay:
         threading.Thread(target=replay_loop, args=(live, args.replay, args.speed, args.loop, args.start),
                          daemon=True).start()
@@ -1041,7 +1279,7 @@ def main():
                 try:
                     live.save_bias()
                 except OSError as e:
-                    print(f"基準点補正の値を保存できません: {e}", flush=True)
+                    print(f"ERROR: cannot save the reference bias: {e}", flush=True)
             time.sleep(0.2)
 
     threading.Thread(target=sampler, daemon=True).start()
@@ -1052,11 +1290,11 @@ def main():
         targets = [PUB.parse_target(s) for s in (args.pub_udp if args.pub_udp is not None else dist.get("udp") or [])]
         live.pub = PUB.Publisher(live.robots_state, dist, targets)
         live.pub.start()
-        print(f"配信: {dist.get('hz', PUB.DEFAULTS['hz']):g} Hz  WebSocket ws://localhost:{args.http_port}/ws  "
-              f"HTTP /api/robots  UDP {[f'{h}:{p}' for h, p in targets] or 'なし'}", flush=True)
+        print(f"Publishing: {dist.get('hz', PUB.DEFAULTS['hz']):g} Hz  WebSocket ws://localhost:{args.http_port}/ws  "
+              f"HTTP /api/robots  UDP {[f'{h}:{p}' for h, p in targets] or 'none'}", flush=True)
     httpd =ThreadingHTTPServer((args.http_host, args.http_port), make_handler(live))
     httpd.daemon_threads = True
-    print(f"ダッシュボード: http://localhost:{args.http_port}/   校正ページ: http://localhost:{args.http_port}/calibration", flush=True)
+    print(f"Dashboard: http://localhost:{args.http_port}/   Calibration page: http://localhost:{args.http_port}/calibration", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

@@ -57,12 +57,12 @@ def solve_delays(anchors, dists, pos_sigma=0.005):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("log")
-    ap.add_argument("--anchors", default=F.DEFAULT_CFG, help="Anchor の実測座標（server.yaml 形式）")
-    ap.add_argument("--current", type=int, default=16385, help="今のアンテナ遅延の設定値 [tick]（全 Anchor 共通）")
-    ap.add_argument("--current-file", help="Anchor ごとの今の設定値 {id: tick}")
-    ap.add_argument("--pos-sigma", type=float, default=0.005, help="実測座標の不確かさ [m]")
+    ap = argparse.ArgumentParser(description="Solve the antenna delay of each Anchor from the DS-TWR distances in a raw log")
+    ap.add_argument("log", help="raw log recorded by the positioning server")
+    ap.add_argument("--anchors", default=F.DEFAULT_CFG, help="measured Anchor positions (server.yaml format)")
+    ap.add_argument("--current", type=int, default=16385, help="current antenna delay setting [tick] (same for all Anchors)")
+    ap.add_argument("--current-file", help="current setting per Anchor {id: tick}")
+    ap.add_argument("--pos-sigma", type=float, default=0.005, help="uncertainty of the measured positions [m]")
     ap.add_argument("--min-samples", type=int, default=200)
     ap.add_argument("--out", default="antenna_delay.yaml")
     a = ap.parse_args(argv)
@@ -79,14 +79,14 @@ def main(argv=None):
     seen_ids = sorted({i for k in dists for i in k})
     anchors = {i: p for i, p in anchors.items() if i in seen_ids}
     if len(anchors) < 3 or len(dists) < len(anchors):
-        print(f"ERROR: DS-TWR のペアが足りません（ペア {len(dists)}、Anchor {sorted(anchors)}）。"
-              f"ログの長さ（{len(log)} 報告）と Anchor の電源を確認してください。")
+        print(f"ERROR: not enough DS-TWR pairs (pairs {len(dists)}, anchors {sorted(anchors)}) "
+              f"-> check the log length ({len(log)} reports) and the Anchor power")
         return 2
 
     _, delay, resid = solve_delays(anchors, dists, a.pos_sigma)
 
-    print(f"ログ: {a.log}  報告 {len(log)} 件")
-    print("\nペアごとの距離（DS-TWR の中央値）")
+    print(f"log: {a.log}  {len(log)} reports")
+    print("\nDistance per pair (median of DS-TWR)")
     print("  pair    measured   true(tape)   error    std    n     resid")
     for k, (m, sd, n) in sorted(dists.items()):
         true = float(np.linalg.norm(np.array(anchors[k[0]]) - np.array(anchors[k[1]])))
@@ -94,9 +94,9 @@ def main(argv=None):
               f"{resid[k]*1000:+6.1f}mm")
 
     rms_res = float(np.sqrt(np.mean([r * r for r in resid.values()])))
-    print(f"\n残差 RMS: {rms_res*1000:.1f} mm   （10mm を超えるなら、座標の実測か見通しを疑う）")
+    print(f"\nresidual RMS: {rms_res*1000:.1f} mm   (if above 10 mm -> check the measured positions and line of sight)")
 
-    print("\nAnchor ごとのアンテナ遅延")
+    print("\nAntenna delay per Anchor")
     print("  anchor   δ [mm]   Δ [tick]   current   new")
     result = {}
     cmds = []
@@ -111,9 +111,9 @@ def main(argv=None):
     F.save_yaml(a.out, dict(log=a.log, residual_rms_mm=round(rms_res * 1000, 1),
                             anchors={int(k): v for k, v in result.items()}))
     print(f"\n-> {a.out}")
-    print("\nTab5 のシリアルコンソールで（Anchor ごとに）:")
+    print("\nOn the serial console of each Tab5:")
     print("".join(cmds))
-    print("設定後にもう一度ログを取り、δ が全 Anchor で ±10mm 以内になれば完了。")
+    print("After setting them, record a log again. Done when δ is within ±10 mm for every Anchor.")
     return 0
 
 

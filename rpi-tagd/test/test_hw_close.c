@@ -68,8 +68,8 @@ int main(void)
     int e = uwb_hw_precheck(&cfg, err);
     fclose(err);
     CHECK(e == 2, "precheck reports spidev and gpiochip");
-    CHECK(strstr(out, "spi_dev = /nonexistent/spidev0.0: ありません") != NULL, "precheck names spi_dev");
-    CHECK(strstr(out, "gpio_chip = /nonexistent/gpiochip9: 開けません") != NULL, "precheck names gpio_chip");
+    CHECK(strstr(out, "spi_dev = /nonexistent/spidev0.0: not found") != NULL, "precheck names spi_dev");
+    CHECK(strstr(out, "gpio_chip = /nonexistent/gpiochip9: cannot open") != NULL, "precheck names gpio_chip");
     if (bad)
         printf("%s", out);
     free(out);

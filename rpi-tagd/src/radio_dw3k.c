@@ -62,6 +62,6 @@ radio_t *radio_dw3k_open(const cfg_t *cfg)
     dw3k_set_irq_mask(&q->hw.dw, DW3K_ST_RXFCG | DW3K_ST_RX_ERR);
     dw3k_clear_status(&q->hw.dw, DW3K_ST_ALL_RX);
     dw3k_rx_enable(&q->hw.dw);
-    log_notice("dw3k: 受信を開始しました（ch%d, code %d）", cfg->channel, cfg->preamble_code);
+    log_notice("dw3k: receiving (ch%d, code %d)", cfg->channel, cfg->preamble_code);
     return &q->base;
 }

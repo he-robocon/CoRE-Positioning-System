@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="/core-logo.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UWB Positioning</title>
 <style>
@@ -18,8 +19,15 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 
 /* header */
 header { display: flex; align-items: center; padding: 0 28px; gap: 18px; }
-.bar { width: 6px; height: 40px; border-radius: 3px; background: var(--orange); }
-.title { font-size: 30px; font-weight: 700; letter-spacing: .1em; }
+.logo { height: 54px; width: auto; display: block; }
+#leagueBtns { display: flex; border: 2px solid var(--border); border-radius: 10px; overflow: hidden; height: 44px; }
+#leagueBtns button { padding: 0 18px; border: 0; background: var(--card); color: var(--muted); cursor: pointer;
+  font: 700 17px Montserrat, sans-serif; letter-spacing: .1em; white-space: nowrap; }
+#leagueBtns button + button { border-left: 2px solid var(--border); }
+#leagueBtns button:hover { color: var(--text); }
+#leagueBtns button.on { background: var(--orange); color: #1A1200; cursor: default; }
+#leagueBtns button:disabled { opacity: .5; cursor: wait; }
+.title { font-size: 30px; font-weight: 700; letter-spacing: .1em; white-space: nowrap; }
 .mode { font-size: 30px; font-weight: 700; color: var(--orange); letter-spacing: .06em; }
 .chips { margin-left: auto; display: flex; gap: 12px; }
 .chip { height: 52px; padding: 0 22px; border-radius: 10px; display: flex; align-items: center; gap: 10px;
@@ -110,15 +118,28 @@ footer .right { margin-left: auto; }
 #fieldEdit button.ghost { background: transparent; color: var(--orange); border: 1px solid var(--orange); }
 #fieldErr { color: var(--red-l); }
 .empty { color: var(--dim); font-weight: 600; letter-spacing: .1em; padding: 8px 2px; font-size: 14px; }
+/* the header is wider with the logo and the league buttons: make it compact on smaller screens (nothing may go off the right edge) */
+header { min-width: 0; }
+.chips { min-width: 0; }
+@media (max-width: 1750px) {
+  header { gap: 12px; padding: 0 18px; }
+  .title, .mode { font-size: 24px; }
+  .chip { height: 44px; padding: 0 12px; font-size: 14px; gap: 8px; }
+  .chips { gap: 8px; }
+  .logo { height: 46px; }
+  #leagueBtns { height: 38px; } #leagueBtns button { font-size: 14px; padding: 0 12px; }
+}
+@media (max-width: 1350px) { .title { display: none; } .mode { font-size: 20px; } }
 #offline { position: fixed; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.7); font-size: 28px; font-weight: 700; letter-spacing: .12em; }
 </style>
 </head>
 <body>
 <div id="app">
   <header>
-    <div class="bar"></div>
+    <img class="logo" src="/core-logo.png" alt="CoRE">
     <div class="title">UWB POSITIONING</div>
     <div class="mode" id="mode">LIVE</div>
+    <div id="leagueBtns" role="group" aria-label="League" title="Switch the league (field shape, anchors and tags change; tracking restarts)"></div>
     <div class="chips">
       <a class="chip" href="/calibration" title="Calibration and debug page">CALIBRATION</a>
       <div class="chip" id="cAnchors">ANCHORS --</div>
@@ -184,6 +205,37 @@ function rateColor(hz) { return hz >= 18 ? C.green : hz >= 5 ? C.amber : hz > 0 
 function chip(el, text, cls) { el.className = "chip " + (cls || ""); el.textContent = text; }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
+/* ---- league (CoRE-1 / CoRE-2) ---- */
+function leagueLabel() { return state && state.league ? state.league.label : "CoRE-2"; }
+/* The league's zones and structures, only while the map size is the league's own size (the size can be changed by hand for a table-top test) */
+function fieldMapFor(FW, FH) {
+  const m = state && state.field_map;
+  return m && Math.abs(m.size[0] - FW) < 1e-6 && Math.abs(m.size[1] - FH) < 1e-6 ? m : null;
+}
+function gridStep(FW, FH) { const L = Math.max(FW, FH); return L >= 20 ? 2 : L >= 6 ? 1 : 0.25; }
+let leagueKey = "";
+function renderLeagues() {            // buttons are made again only when the list or the current league changes (not every 0.2 s)
+  const ls = state.leagues || [], cur = state.league ? state.league.id : "";
+  const key = cur + "|" + ls.map((l) => l.id).join(",");
+  if (key === leagueKey) return;
+  leagueKey = key;
+  $("leagueBtns").innerHTML = ls.map((l) => `<button type="button" data-id="${esc(l.id)}" class="${l.id === cur ? "on" : ""}" ${l.id === cur ? 'aria-pressed="true"' : ""}>${esc(l.label.toUpperCase())}</button>`).join("");
+  if (cur !== field3dLeague) loadField3d(cur);
+}
+async function switchLeague(id, label) {
+  if (state && state.league && id === state.league.id) return;
+  if (!confirm(`Switch to ${label}?\n\nField shape, anchors and tags change, and tracking restarts from scratch.`)) return;
+  const btns = $("leagueBtns").querySelectorAll("button"); btns.forEach((b) => { b.disabled = true; });
+  const r = await fetch("/api/league", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ league: id }) })
+    .then((r) => r.json()).catch(() => ({ ok: false, error: "connection lost" }));
+  btns.forEach((b) => { b.disabled = false; });
+  if (!r.ok) alert("Cannot switch the league: " + String(r.error || "error"));
+}
+$("leagueBtns").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-id]"); if (!b) return;
+  switchLeague(b.dataset.id, b.textContent);
+});
+
 /* ---- field canvas ---- */
 function drawField() {
   const cv = $("field"), dpr = window.devicePixelRatio || 1;
@@ -195,8 +247,8 @@ function drawField() {
   if (view3d) { draw3D(cv, w, h, g); return; }
   // 図の大きさは設定の field（既定 12 x 8 m）。机の上の試験などで小さくしたときは、目盛りも細かくする
   const FW = state && state.field ? state.field[0] : 12, FH = state && state.field ? state.field[1] : 8;
-  const M = Math.max(FW, FH) * 0.09, coreField = FW === 12 && FH === 8;
-  const step = Math.max(FW, FH) >= 6 ? 1 : 0.25;
+  const M = Math.max(FW, FH) * 0.09, fm = fieldMapFor(FW, FH);
+  const step = gridStep(FW, FH);
   const s = Math.min(w / (FW + 2 * M), h / (FH + 2 * M));
   const ox = (w - FW * s) / 2, oy = (h + FH * s) / 2;
   const P = (x, y) => [ox + x * s, oy - y * s];
@@ -208,15 +260,15 @@ function drawField() {
   // grid
   for (let x = step; x < FW - 1e-9; x += step) line([[x, 0], [x, FH]], "#1E2946", 1);
   for (let y = step; y < FH - 1e-9; y += step) line([[0, y], [FW, y]], "#1E2946", 1);
-  if (coreField && state && state.field_map) {
-    // zones and structures from simulator/config/field.yaml (CoRE rulebook V27.2.3, fig 3-1; blue is point symmetric to red)
+  if (fm) {
+    // zones and structures of the league's field (simulator/config/field.yaml = CoRE-2, field_core1.yaml = CoRE-1; blue is point symmetric to red)
     const poly = (pts) => [...pts, pts[0]];
     const tcol = (t) => t === "red" ? C.redL : t === "blue" ? css("--blue") : C.amber;
-    for (const z of state.field_map.zones) {
-      const start = z.name === "start zone";
-      line(poly(z.poly), tcol(z.team), start ? 2 : 1.2, start ? .75 : .35);
+    for (const z of fm.zones) {
+      const start = z.name === "start zone", plain = z.team === "neutral";    // neutral: battle area, strider areas
+      line(poly(z.poly), plain ? C.muted : tcol(z.team), start ? 2 : plain ? 1 : 1.2, start ? .75 : plain ? .3 : .35);
     }
-    for (const st of state.field_map.structures) {
+    for (const st of fm.structures) {
       const pp = st.poly.map(([x, y]) => P(x, y));
       g.save(); g.beginPath(); pp.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
       g.globalAlpha = st.blocks ? .22 : .08; g.fillStyle = tcol(st.team); g.fill();
@@ -229,7 +281,7 @@ function drawField() {
   // border
   line([[0, 0], [FW, 0], [FW, FH], [0, FH], [0, 0]], C.field, 2.5, 1, 24);
   if (!state) return;
-  $("mapSize").textContent = `LIVE MAP  ${FW} x ${FH} m`;
+  $("mapSize").textContent = `LIVE MAP  ${leagueLabel()}  ${FW} x ${FH} m`;
 
   // anchors
   g.font = "600 15px Montserrat";
@@ -242,7 +294,7 @@ function drawField() {
     g.lineWidth = 3; g.strokeStyle = "#0B0F17"; g.beginPath(); g.arc(px, py, 13, 0, 7); g.stroke();
     if (a.master) { g.strokeStyle = C.orange; g.lineWidth = 3; g.beginPath(); g.arc(px, py, 20, 0, 7); g.stroke(); }
     if (a.moved) { g.strokeStyle = C.redL; g.lineWidth = 2; g.setLineDash([6, 5]); g.beginPath(); g.arc(px, py, 27, 0, 7); g.stroke(); g.setLineDash([]); }
-    const top = a.pos[1] > 4, right = a.pos[0] > 11, mid = a.pos[0] > 1 && !right;
+    const top = a.pos[1] > FH / 2, right = a.pos[0] > FW - 1, mid = a.pos[0] > 1 && !right;     // label side
     const label = "A" + a.id + (a.master ? "  MASTER" : "") + (a.moved ? "  MOVED" : "");
     const tw = g.measureText(label).width;
     g.fillStyle = a.moved ? C.redL : a.master ? C.orange : a.rate > 0 ? "#F2F5F9" : C.muted;
@@ -280,8 +332,12 @@ function drawField() {
 
 
 /* ---- 3D view (plain canvas, no library; drag = rotate, wheel = zoom, double-click = reset) ---- */
-let view3d = false, field3d = null;       // field3d: the CAD parts (/field3d.json), loaded once
-fetch("/field3d.json").then((r) => r.ok ? r.json() : null).then((j) => { field3d = j; if (view3d) drawField(); }).catch(() => {});
+let view3d = false, field3d = null;       // field3d: the CAD parts of the league's field (/field3d.json; CoRE-2 only), loaded again when the league changes
+let field3dLeague = null;
+function loadField3d(league) {
+  field3dLeague = league; field3d = null;
+  fetch("/field3d.json").then((r) => r.ok ? r.json() : null).then((j) => { if (field3dLeague === league) { field3d = j; if (view3d) drawField(); } }).catch(() => {});
+}
 try { view3d = localStorage.getItem("view3d") === "1"; } catch (e) { /* storage may be unavailable */ }
 const CAM0 = { yaw: -0.55, pitch: 0.62, zoom: 1 };
 const cam = Object.assign({}, CAM0);
@@ -313,17 +369,17 @@ function draw3D(cv, w, h, g) {
   const tcol = (t) => t === "red" ? C.redL : t === "blue" ? css("--blue") : C.amber;
   // floor: surface, grid, zones
   poly([[0, 0, 0], [FW, 0, 0], [FW, FH, 0], [0, FH, 0]].map((p) => pr(...p)), "#16213B", 1, null);
-  const step = Math.max(FW, FH) >= 6 ? 1 : 0.25;
+  const step = gridStep(FW, FH);
   for (let x = step; x < FW - 1e-9; x += step) path3([[x, 0, 0], [x, FH, 0]], "#27385E", 1, .7);
   for (let y = step; y < FH - 1e-9; y += step) path3([[0, y, 0], [FW, y, 0]], "#27385E", 1, .7);
-  const fm = state && state.field_map && FW === 12 && FH === 8 ? state.field_map : null;
+  const fm = fieldMapFor(FW, FH);
   if (fm) for (const z of fm.zones) {
-    const pp = z.poly.map(([x, y]) => pr(x, y, 0)), start = z.name === "start zone";
-    poly(pp, tcol(z.team), start ? .16 : .07, tcol(z.team), start ? .8 : .4, start ? 2 : 1.2);
+    const pp = z.poly.map(([x, y]) => pr(x, y, 0)), start = z.name === "start zone", plain = z.team === "neutral", zc = plain ? C.muted : tcol(z.team);
+    poly(pp, zc, start ? .16 : plain ? .03 : .07, zc, start ? .8 : plain ? .25 : .4, start ? 2 : plain ? 1 : 1.2);
   }
   path3([[0, 0, 0], [FW, 0, 0], [FW, FH, 0], [0, FH, 0], [0, 0, 0]], C.field, 2.5);
   if (!state) return;
-  $("mapSize").textContent = `LIVE MAP  ${FW} x ${FH} m  ·  3D`;
+  $("mapSize").textContent = `LIVE MAP  ${leagueLabel()}  ${FW} x ${FH} m  ·  3D`;
   // trails and uncertainty circles on the floor
   for (const t of state.tags) {
     if (t.x === null) continue;
@@ -450,6 +506,7 @@ function setView3d(on) {
 function render() {
   const st = state;
   $("mode").textContent = st.mode;
+  renderLeagues();
   const aSeen = st.anchors.filter((a) => a.rate >= 5).length, aTot = st.anchors.filter((a) => a.seen || a.id < 4).length;
   const anyMoved = st.anchors.some((a) => a.moved);
   chip($("cAnchors"), `ANCHORS ${aSeen}/${aTot}`, anyMoved ? "err" : aSeen === 0 ? "err" : aSeen < aTot ? "warn" : "ok");

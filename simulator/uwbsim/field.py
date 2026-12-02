@@ -41,12 +41,17 @@ def _center_poly(c):
             for dx, dy in ((-hl, -hw), (hl, -hw), (hl, hw), (-hl, hw))]
 
 
+def _shape_poly(s):
+    """赤サイドの構造物・ゾーンの 4 隅。rect: [x0, y0, x1, y1] か、斜めの長方形なら center・size（長さ, 幅）・angle_deg"""
+    return _center_poly(s) if "center" in s else _rect_poly(s["rect"])
+
+
 def structures(fm: dict) -> list[dict]:
     """全部の構造物: [{name, team(red/blue/neutral), poly（4 隅）, height, blocks, confirmed}]"""
     size = fm["size"]
     out = []
     for s in fm["red_corner"]["structures"]:
-        poly = _rect_poly(s["rect"])
+        poly = _shape_poly(s)
         base = dict(name=s["name"], height=float(s["height"]), blocks=bool(s.get("blocks", True)),
                     confirmed=bool(s.get("confirmed", True)))
         out.append(dict(base, team="red", poly=poly))
@@ -66,9 +71,11 @@ def zones(fm: dict) -> list[dict]:
     out.append(dict(name="start zone", team="red", poly=[list(map(float, p)) for p in sz]))
     out.append(dict(name="start zone", team="blue", poly=[_mirror(p, size) for p in sz]))
     for z in fm["red_corner"].get("zones", []):
-        poly = _rect_poly(z["rect"])
+        poly = _shape_poly(z)
         out.append(dict(name=z["name"], team="red", poly=poly))
         out.append(dict(name=z["name"], team="blue", poly=[_mirror(p, size) for p in poly]))
+    for z in fm.get("neutral_zones") or []:      # 戦闘エリアなど、赤青に分けないもの（CoRE-1。そのまま 1 つだけ）
+        out.append(dict(name=z["name"], team="neutral", poly=_rect_poly(z["rect"])))
     return out
 
 

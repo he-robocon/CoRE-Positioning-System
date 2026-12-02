@@ -28,7 +28,7 @@ git pull <bundle のパス> main     # bundle から取り込む
 ```bash
 sudo apt install build-essential python3-pip
 pip install -r simulator/requirements.txt          # numpy, pyyaml, matplotlib
-./scripts/test_all.sh                                # 約40秒。ALL OK になること
+./scripts/test_all.sh                                # 約4分。ALL OK になること
 ```
 - Tab5: ESP-IDF v5.4.4（入れ方は `tab5-anchor/README.md`。`. $IDF_PATH/export.sh` のあと `cd tab5-anchor && idf.py set-target esp32p4 && idf.py build`）
 - ダッシュボードの確認: `python3 server/live_server.py --replay simulator/out/raw.log` → http://localhost:8080/

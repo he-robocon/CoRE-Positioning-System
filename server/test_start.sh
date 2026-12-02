@@ -18,7 +18,7 @@ wait_up() { for _ in $(seq 1 50); do curl -fs -m 1 "http://localhost:$1/api/stat
 
 # 1. 設定ファイルがなければ、起動せずに止まる
 ./start-server.sh -c /nonexistent.yaml >"$tmp/o" 2>&1 && fail "存在しない設定で成功した"
-grep -q "設定ファイル" "$tmp/o" || fail "設定がない理由が出ない"
+grep -q "Config file not found" "$tmp/o" || fail "設定がない理由が出ない"
 
 # 2. ログがなければ止まる
 ./start-server.sh -r /nonexistent.log >"$tmp/o" 2>&1 && fail "存在しないログで成功した"
@@ -33,7 +33,7 @@ grep -q "http://localhost:$H/" "$tmp/srv.txt" || fail "ダッシュボードの�
 
 # 4. すでに動いているときは、起動せず場所を教えて 0 で終わる（二重起動しない）
 ./start-server.sh -n -p $H -u $U -r "$LOG" >"$tmp/o" 2>&1 || fail "二重起動の検出が失敗した"
-grep -q "すでにサーバが動いています" "$tmp/o" || fail "二重起動の案内が出ない"
+grep -q "already running" "$tmp/o" || fail "二重起動の案内が出ない"
 [ "$(pgrep -fc "live_server.py.*--http-port $H")" = 1 ] || fail "サーバが2つ動いている"
 
 # 5. 別のものが使っているポートでは、理由を言って止まる
@@ -41,6 +41,6 @@ python3 -m http.server 18081 --bind 127.0.0.1 >/dev/null 2>&1 &
 pids+=($!)
 sleep 0.5
 ./start-server.sh -n -p 18081 -u 14711 -r "$LOG" >"$tmp/o" 2>&1 && fail "使用中のポートで成功した"
-grep -q "別のものが使っています" "$tmp/o" || fail "使用中の案内が出ない"
+grep -q "used by something else" "$tmp/o" || fail "使用中の案内が出ない"
 
 echo "test_start: OK"

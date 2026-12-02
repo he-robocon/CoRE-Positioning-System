@@ -135,13 +135,13 @@ def run(cfg, spec, log, markers, bias_state=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("log")
-    ap.add_argument("--path", required=True, help="通り道の設定（path.example.yaml）")
-    ap.add_argument("--markers")
-    ap.add_argument("--config", default=F.DEFAULT_CFG)
-    ap.add_argument("--json", help="結果を JSON でも保存する")
-    ap.add_argument("--bias", help="測位サーバが保存した基準点補正の値（server/logs/bias.json）")
+    ap = argparse.ArgumentParser(description="Evaluate a moving Tag against a known path (lateral error, lag, overshoot)")
+    ap.add_argument("log", help="raw log recorded by the positioning server")
+    ap.add_argument("--path", required=True, help="path definition (see path.example.yaml)")
+    ap.add_argument("--markers", help="marker file (default: <log>.markers.jsonl)")
+    ap.add_argument("--config", default=F.DEFAULT_CFG, help="server config (Anchor positions, reference node)")
+    ap.add_argument("--json", help="also save the result as JSON")
+    ap.add_argument("--bias", help="reference-correction values saved by the server (server/logs/bias.json)")
     args = ap.parse_args(argv)
     cfg = F.load_yaml(args.config)
     spec = F.load_yaml(args.path)

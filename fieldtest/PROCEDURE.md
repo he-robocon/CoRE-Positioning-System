@@ -64,7 +64,7 @@ sudo systemctl start uwb-tagd
    ```bash
    python3 fieldtest/calib_antenna.py server/logs/raw_XXXX.log --anchors server.yaml --current 16385
    ```
-   - **残差 RMS ≤ 10 mm** なら座標と測距が整合している。大きいなら座標の測り直しか、見通し（人・物）を確認。
+   - 出力の `residual RMS` が **10 mm 以下** なら座標と測距が整合している。大きいなら座標の測り直しか、見通し（人・物）を確認。
    - 表示された `set tx_ant / set rx_ant / save` を各 Tab5 のコンソールで実行し、再起動。
 3. もう一度 5 分記録して同じコマンドを実行（`--current-file` に新しい値）。**全 Anchor で |δ| ≤ 10 mm** なら完了。
    - Tag（RPi）のアンテナ遅延は TDoA では打ち消されるので校正不要。
