@@ -53,7 +53,8 @@ def quality(row: dict, sysinfo: dict, cfg: dict | None = None) -> str:
         return "acquiring"
     if st in (None, "NO DATA", "STALE") or row.get("age") is None or row["age"] >= c["stale_s"]:
         return "lost"
-    if sysinfo.get("anchors_fresh", 0) < c["min_anchors"]:
+    # 設定の Anchor が min_anchors より少なくても（設定ページで台数を減らしたとき）、全部届いていれば degraded にしない
+    if sysinfo.get("anchors_fresh", 0) < min(c["min_anchors"], sysinfo.get("anchors_total", c["min_anchors"])):
         return "degraded"
     sig, rate = row.get("sigma"), row.get("rate")
     if sig is not None and sig >= c["degraded_sigma_m"]:

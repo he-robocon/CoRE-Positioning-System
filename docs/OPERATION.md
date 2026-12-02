@@ -9,7 +9,7 @@
         │ UWB Ch9
 [Tag ×10 / 基準点 ×1 (RPi: uwb-tagd)]  受信するだけ。受信時刻とパケットをそのまま UDP で送る
         │ 6GHz Wi-Fi, UDP 47100
-[測位サーバ (PC: server/live_server.py)]  位置を計算 → ダッシュボード (http://PC:8080/)・校正ページ (/calibration)
+[測位サーバ (PC: server/live_server.py)]  位置を計算 → ダッシュボード (http://PC:8080/。見るだけ)・設定ページ (/setup。Anchor の台数・校正など)
         │ 配信 API（WebSocket /ws・HTTP /api/robots・UDP）→ 審判ツール・観客用画面（docs/API.md）
 ```
 動かすプログラムは 3 種類だけ: PC の `live_server.py`（デスクトップアプリ `server/desktop_app.py` から起動できる）、各 RPi の `uwb-tagd`、各 Tab5 の Anchor ファーム。
@@ -33,16 +33,16 @@
 | 1 | **PC**: `server/desktop_app.py`（または `server/start-server.sh`）。表示された PC のアドレスを控える | ダッシュボードが開く |
 | 2 | **RPi（Tag / 基準点）**: `sudo rpi-tagd/setup/setup.sh --node-type tag --node-id 1 --server <PC のアドレス>`（基準点は `--node-type ref --node-id 100`）。Wi-Fi は `nmcli` で別に設定（`rpi-tagd/README.md`）。役割の切り替えは `set-role.sh` | `uwb-probe check 10 1` が FAIL 0 |
 | 3 | **Anchor（Tab5）**: `cd tab5-anchor && idf.py flash`。コンソールで `set id N`（A0〜A3）→ `save` | 画面に MASTER / SLAVE・SYNC OK |
-| 4 | 全部の電源を入れる（A0 → A1 → … の順）。サーバのダッシュボードで `ANCHORS n/n`・`TAGS n/n`・`REF ONLINE` | `uwb-probe check 30 4` が FAIL 0 |
-| 5 | **校正**（校正ページ `/calibration`）: アンテナ遅延 → Anchor 座標（自己校正または測量）→ Tag の高さ（Tag タブ）→ 静止点の精度 | `fieldtest/PROCEDURE.md` の合格の目安 |
-| 6 | リーグ（CoRE-1 / CoRE-2）をダッシュボードのボタンで選ぶ（フィールドの形・Anchor・基準点の座標が切り替わる） | FIELD の図がフィールドと合う |
+| 4 | **設定ページ（`/setup` の「Anchor」）で、Anchor の台数を実機に合わせる**（4 台なら「4 台にする」→ 適用。ID・座標・高さもここで変えられる）。全部の電源を入れる（A0 → A1 → … の順）。ダッシュボードのピルが `ALL OK`（`ANCHORS n/n`・`TAGS n/n`・`REF ONLINE`） | `uwb-probe check 30 4` が FAIL 0 |
+| 5 | **校正**（設定ページ `/setup`）: 「アンテナ遅延」→ Anchor 座標（「Anchor」で入力、または「自動校正」）→ 「Tag」で高さ → 「精度の確認」（静止点） | `fieldtest/PROCEDURE.md` の合格の目安 |
+| 6 | リーグ（CoRE-1 / CoRE-2）をダッシュボードまたは設定ページの「概要」のボタンで選ぶ（フィールドの形・Anchor・基準点の座標が切り替わる） | FIELD の図がフィールドと合う |
 
 細かい確認項目と記録表は `fieldtest/BRINGUP_CHECKLIST.md`、精度試験の手順は `fieldtest/PROCEDURE.md`。
 
 ## 3. 本番中に見るところ
-- ダッシュボードのヘッダの状態チップ: `ANCHORS n/n`・`TAGS n/n`・`REF ONLINE`・`REC`（記録中）。下のラインが全体の状態色で光る
+- ダッシュボードのヘッダの状態ピル: 正常は `ALL OK`、問題があると `WARNING · A5 offline` など。押すと詳細（`ANCHORS n/n`・`TAGS n/n`・`REF ONLINE`・記録中）。下のラインも同じ色で光る。Anchor は設定した台数すべてを数え、聞こえない Anchor は問題として出る
 - Anchor の `MOVED`（5 cm 以上動いた）・`NO SYNC`・`CFG`（設定バージョンの不一致）・`OFFLINE`
-- 未登録の Tag（高さを入れていない Tag）は、校正ページの Tag タブに出る。高さを入れるまで測位しない
+- 未登録の Tag（高さを入れていない Tag）は、設定ページの「Tag」に出る。高さを入れるまで測位しない
 - 位置を使うツールは `docs/API.md` の配信（WebSocket `/ws`、HTTP `/api/robots`、UDP）から取る。`quality` が `lost` の Tag は位置を信用しない
 - 受け取った生データは `server/logs/raw_日時.log` に残る。あとで `simulator/run_sim.py --replay` や `fieldtest/` のツールでそのまま再処理できる
 
@@ -65,7 +65,7 @@
 | 症状 | 確認 |
 |---|---|
 | ダッシュボードに何も出ない | RPi の `journalctl -u uwb-tagd -n 5`（`send_err` が 0 か）、`/etc/uwb-tagd.conf` の `server_host`（PC のアドレスが DHCP で変わっていないか）、PC のファイアウォール（`sudo ufw allow 47100/udp`） |
-| Tag が `ACQUIRING` のまま | 校正ページの Tag タブで高さが入っているか。Anchor が 3 台以上届いているか（`uwb-probe check`） |
+| Tag が `ACQUIRING` のまま | 設定ページの「Tag」で高さが入っているか。Anchor が 3 台以上届いているか（`uwb-probe check`） |
 | 位置が一定にずれる | 基準点が `ONLINE` か。基準点の座標が合っているか。Anchor の `MOVED` が出ていないか（動いたら校正をやり直す） |
 | 位置が飛ぶ | `uwb-probe check` の `rx-fp`（見通しで 6 dB 以下）。NLOS（遮られた測定）の割合は RECEIVERS に出る |
 | 実機なしで確かめたい | `./scripts/run_system.py demo` と `./scripts/test_all.sh` |

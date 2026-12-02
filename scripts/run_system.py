@@ -66,6 +66,8 @@ def udp_free(port: int, host: str = "127.0.0.1") -> bool:
 
 def tcp_free(port: int) -> bool:
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # 止めた直後のポートは TIME_WAIT で約 60 秒 bind できない。SO_REUSEADDR なら、待ち受け中のものがあるときだけ失敗する
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind(("0.0.0.0", port))
         return True

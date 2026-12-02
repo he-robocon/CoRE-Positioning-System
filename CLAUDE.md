@@ -22,6 +22,7 @@ make -C tab5-anchor/test run              # Anchor 4台をホストで同時に�
 (cd simulator && python3 run_sim.py)      # 60秒のシミュレーション → simulator/out/
 python3 server/test_live.py simulator/out/raw.log
 python3 server/test_calib.py               # 校正ページ（実機なし）
+python3 server/test_setup.py simulator/out/raw.log   # 設定ページで変えられるもの（Anchor の台数・ID・座標、測位の設定、フィールドの大きさ）
 python3 server/test_tags.py simulator/out/raw.log   # Tag の台帳（取得元の IP）と高さの入力（校正ページの Tag タブ）
 python3 simulator/test_layers.py          # 層の分離の回帰テスト（出力が golden と一致・観測だけで動く・測定が作れる）
 python3 simulator/tools/step_boxes.py フィールドCAD.STEP --out server/web/field3d.json   # CAD（STEP）→ 3D 表示用の部品の箱。CAD を取り替えたときに作り直す
@@ -52,6 +53,10 @@ Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。
 - **UDP のみ**（MQTT は使わない）。Tag の RPi は 6GHz 帯 Wi-Fi
 - PHY: Ch9、64MHz PRF、プリアンブル 128、PAC 8、6.8Mbps。スーパーフレーム 50ms（20Hz）、スロット 4ms × Anchor ID
 - 基準点補正は順序付きペア (i, j) ごとのバイアス b_ij（基準点は複数置ける。基準点ごとに学習して合わせる。2026-11-28、校正ページから位置の変更・追加ができる）
+- **画面の役割**（2026-12-02）: ダッシュボード（`/`、英語）は「見るだけ」（地図・Tag・全体の状態ピル。細かい受信状況は畳む）。
+  **設定ページ（`/setup`。`/calibration` も同じ。日本語）が、変えられる変数の置き場**: Anchor の台数・ID・座標・高さ、基準点、Tag、フィールドの大きさ、測位の設定（なめらかさ・雑音・外れ値など）と、校正（アンテナ遅延・自動校正・静止点）。
+  変えた値は設定ファイル（`server.yaml`・`leagues.yaml`）を書き換えず、リーグごとの `calibration*.json` に保存し、「設定ファイルの値に戻す」で戻る。API は `docs/SETUP_API.md`（内部向け）。
+  Anchor の台数は 3〜12 台、設定にない Anchor の電波は測位にもダッシュボードにも使わない
 - **Tag の高さと取得元**（2026-11-28）: Tag の高さ（`antenna_z`）・ロボット名は、校正ページの Tag タブから入れる（`POST /api/calib/tags`。`calibration.json` の `tags`、リーグごと、server.yaml の値の上書き）。
   設定にない Tag が報告してきたら「未登録」として台帳（`server/registry.py`、`GET /api/tags`）に出て、高さを入れるまで測位しない（高さは推定できないので、推測で測位しない）。
   取得元の IP・ポートは UDP の送り元をサーバが覚える（報告の形式は変えていない）。台帳はメモリ上だけ

@@ -51,6 +51,9 @@ echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.
 python3 server/test_bias.py simulator/out/raw.log >/tmp/t_bias.log 2>&1 || { tail -40 /tmp/t_bias.log; exit 1; }
 ok server
 
+echo "== setup page backend (anchor count / ids / positions, solver settings, field size; saved per league)"; python3 server/test_setup.py simulator/out/raw.log >/tmp/t_setup_page.log 2>&1 || { tail -40 /tmp/t_setup_page.log; exit 1; }
+ok "setup page backend"
+
 echo "== load test (11 nodes x 20 Hz, 3x real time, latency p99 <= 50 ms)"; python3 server/bench.py --quick --speeds 3 >/tmp/t_bench.log 2>&1 || { tail -40 /tmp/t_bench.log; exit 1; }
 ok "load test"
 

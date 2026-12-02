@@ -15,58 +15,83 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; background: var(--bg); color: var(--text); font-family: Montserrat, "Segoe UI", sans-serif; overflow: hidden; }
 .caps { text-transform: uppercase; letter-spacing: .12em; }
-#app { display: grid; grid-template-rows: 84px 3px 1fr 44px; height: 100vh; }
+#app { display: grid; grid-template-rows: 72px 3px minmax(0, 1fr) 40px; height: 100vh; }
 
-/* header */
-header { display: flex; align-items: center; padding: 0 28px; gap: 18px; }
-.logo { height: 54px; width: auto; display: block; }
-#leagueBtns { display: flex; border: 2px solid var(--border); border-radius: 10px; overflow: hidden; height: 44px; }
-#leagueBtns button { padding: 0 18px; border: 0; background: var(--card); color: var(--muted); cursor: pointer;
-  font: 700 17px Montserrat, sans-serif; letter-spacing: .1em; white-space: nowrap; }
+/* header: logo, title, mode, league, then the one status pill and SETUP on the right */
+header { display: flex; align-items: center; padding: 0 24px; gap: 16px; min-width: 0; position: relative; }
+.logo { height: 48px; width: auto; display: block; flex: none; }
+#leagueBtns { display: flex; border: 2px solid var(--border); border-radius: 10px; overflow: hidden; height: 40px; flex: none; }
+#leagueBtns button { padding: 0 16px; border: 0; background: var(--card); color: var(--muted); cursor: pointer;
+  font: 700 15px Montserrat, sans-serif; letter-spacing: .1em; white-space: nowrap; }
 #leagueBtns button + button { border-left: 2px solid var(--border); }
 #leagueBtns button:hover { color: var(--text); }
 #leagueBtns button.on { background: var(--orange); color: #1A1200; cursor: default; }
 #leagueBtns button:disabled { opacity: .5; cursor: wait; }
-.title { font-size: 30px; font-weight: 700; letter-spacing: .1em; white-space: nowrap; }
-.mode { font-size: 30px; font-weight: 700; color: var(--orange); letter-spacing: .06em; }
-.chips { margin-left: auto; display: flex; gap: 12px; }
-.chip { height: 52px; padding: 0 22px; border-radius: 10px; display: flex; align-items: center; gap: 10px;
-        font-weight: 600; font-size: 18px; letter-spacing: .08em; background: var(--card); border: 2px solid var(--border); white-space: nowrap; }
-.chip.ok { background: var(--green); border-color: var(--green); }
-.chip.warn { background: var(--amber-d); border-color: var(--amber-d); color: var(--amber); }
-.chip.err { background: var(--red); border-color: var(--red); }
-a.chip { color: var(--orange); border-color: var(--orange); background: transparent; text-decoration: none; cursor: pointer; }
+.title { font-size: 26px; font-weight: 700; letter-spacing: .1em; white-space: nowrap; }
+.mode { font-size: 26px; font-weight: 700; color: var(--orange); letter-spacing: .06em; }
+.hright { margin-left: auto; display: flex; align-items: center; gap: 12px; min-width: 0; position: relative; }
+.chip { height: 44px; padding: 0 18px; border-radius: 10px; display: flex; align-items: center; gap: 10px;
+        font: 600 15px Montserrat, sans-serif; letter-spacing: .08em; background: var(--card); border: 2px solid var(--border);
+        white-space: nowrap; color: var(--text); cursor: pointer; }
+a.chip { color: var(--orange); border-color: var(--orange); background: transparent; text-decoration: none; flex: none; }
 a.chip:hover { background: #3A2606; }
-.chip.accent { background: #3A2606; border-color: var(--orange); color: var(--orange); }
-.dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
-.rec .dot { background: var(--red-l); animation: blink 1.2s infinite; }
+/* the status pill is quiet when everything is fine, and loud only when something is wrong */
+.status { min-width: 0; max-width: 46vw; }
+.status .stText { overflow: hidden; text-overflow: ellipsis; }
+.status .more { font-size: 12px; opacity: .8; flex: none; }
+.status.ok { background: transparent; border-color: #1E5A38; color: var(--green-l); }
+.status.warn { background: var(--amber-d); border-color: var(--amber); color: var(--amber); }
+.status.err { background: var(--red); border-color: var(--red-l); color: #fff; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; flex: none; }
+.rec { display: none; align-items: center; gap: 6px; color: var(--red-l); font-weight: 700; letter-spacing: .12em; }
+.rec .dot { width: 8px; height: 8px; background: var(--red-l); animation: blink 1.2s infinite; }
 @keyframes blink { 50% { opacity: .2; } }
 #glow { background: var(--green-l); box-shadow: 0 0 18px var(--green-l); transition: background .3s, box-shadow .3s; }
 
-/* main */
-main { display: grid; grid-template-columns: 1fr 600px; gap: 20px; padding: 20px 24px; min-height: 0; }
-.left { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
-#fieldPanel { flex: 1; }
-#nodesPanel { padding: 14px 18px; }
-#nodes { margin-top: 10px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
-.node { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-size: 12px;
-        color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: .04em; }
-.node b { display: block; color: var(--text); font-size: 14px; letter-spacing: .08em; margin-bottom: 2px; }
-.node.bad { border-color: var(--red-l); }
-.node.warn { border-color: var(--amber); }
-.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; min-height: 0; }
+/* small pop-over windows (status, details, tools) */
+.pop { position: absolute; z-index: 30; display: none; background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  padding: 14px 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, .55); min-width: 260px; max-width: min(420px, 92vw); font-size: 13px; }
+.pop.open { display: block; }
+#statusPop { top: calc(100% + 14px); right: 0; width: 380px; }
+#detailsPop, #toolsPop { bottom: calc(100% + 10px); left: 0; }
+#detailsPop { width: 380px; } #toolsPop { width: 380px; }
+.pop-title { font-size: 12px; font-weight: 700; letter-spacing: .16em; color: var(--orange); margin-bottom: 10px; }
+.plist { list-style: none; display: grid; gap: 6px; margin-bottom: 14px; }
+.plist li { display: flex; gap: 10px; align-items: center; font-size: 13px; font-weight: 600; letter-spacing: .03em; }
+.plist li i, .srow i { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--dim); display: inline-block; }
+.plist li.warn i, .srow i.warn { background: var(--amber); }
+.plist li.err i, .srow i.err { background: var(--red-l); }
+.srow i.ok { background: var(--green-l); }
+.srow { display: grid; grid-template-columns: 14px 104px 1fr; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+.srow .k { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+.kvs { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.kvs span { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+.kvs b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.hint { margin-top: 10px; font-size: 12px; color: var(--dim); line-height: 1.5; letter-spacing: .02em; font-weight: 500; }
+
+/* main: the field is the star, the tags are always visible beside it, the system health folds away under the field */
+main { display: grid; gap: 16px; padding: 16px 20px; min-height: 0;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 31vw, 520px); grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "field tags" "sys tags"; }
+#fieldPanel { grid-area: field; }
+#tagsPanel { grid-area: tags; }
+#sysPanel { grid-area: sys; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; min-height: 0; min-width: 0; }
 .panel h2 { font-size: 20px; font-weight: 700; letter-spacing: .14em; display: flex; align-items: baseline; gap: 14px; }
 .panel h2 small { font-size: 13px; font-weight: 600; color: var(--orange); letter-spacing: .14em; }
 .panel h2 .right { margin-left: auto; color: var(--muted); font-size: 14px; font-weight: 600; }
-#fieldPanel { position: relative; padding: 18px 22px; display: flex; flex-direction: column; }
+#fieldPanel { position: relative; padding: 16px 22px; display: flex; flex-direction: column; }
 #field { flex: 1; width: 100%; min-height: 0; }
-.legend { display: flex; gap: 24px; font-size: 13px; color: var(--muted); letter-spacing: .1em; font-weight: 600; }
-.legend span { display: flex; align-items: center; gap: 8px; }
-.legend i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-.side { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
-.side .panel { padding: 16px 18px; }
-#tagsPanel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-#tags { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; overflow: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 11px; color: var(--muted); letter-spacing: .1em; font-weight: 600; }
+.legend span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.legend i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+#viewBtn { height: 24px; padding: 0 12px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--orange); background: transparent;
+  color: var(--orange); font: 700 12px Montserrat, sans-serif; letter-spacing: .1em; cursor: pointer; align-self: center; }
+#viewBtn.on { background: var(--orange); color: #1A1200; }
+#field.d3 { cursor: grab; touch-action: none; } #field.d3:active { cursor: grabbing; }
+
+#tagsPanel { padding: 16px 18px; display: flex; flex-direction: column; }
+#tags { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; overflow: auto; align-content: start; min-height: 0; }
 .tag { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
        display: grid; grid-template-columns: 44px 1fr auto; grid-template-rows: auto auto; column-gap: 10px; align-items: center; }
 .tag.stale { opacity: .55; }
@@ -79,57 +104,85 @@ main { display: grid; grid-template-columns: 1fr 600px; gap: 20px; padding: 20px
 .pill.warn { color: var(--amber); border-color: var(--amber); }
 .pill.err { color: var(--red-l); border-color: var(--red-l); }
 .pill.m { background: var(--orange); border-color: var(--orange); color: #1A1200; }
-.rows { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.empty { color: var(--dim); font-weight: 600; letter-spacing: .1em; padding: 8px 2px; font-size: 14px; }
+
+/* SYSTEM: one folded line when all is well; opens by itself (problems first) when something is wrong */
+#sysPanel { padding: 0; overflow: hidden; }
+.sysHead { width: 100%; display: flex; align-items: center; gap: 16px; padding: 12px 18px; background: none; border: 0; color: inherit;
+  cursor: pointer; font-family: inherit; text-align: left; }
+.sysHead h2 { font-size: 16px; flex: none; }
+.chev { width: 9px; height: 9px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; flex: none; margin-top: -2px; }
+#sysPanel.open .chev { transform: rotate(45deg); margin-top: -6px; }
+.sysSum { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; font-weight: 600; letter-spacing: .08em; color: var(--muted); min-width: 0; font-variant-numeric: tabular-nums; }
+.seg { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.seg i { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
+.seg.ok i { background: var(--green-l); }
+.seg.warn { color: var(--amber); } .seg.warn i { background: var(--amber); }
+.seg.err { color: var(--red-l); } .seg.err i { background: var(--red-l); }
+#sysBody { display: none; padding: 2px 18px 16px; max-height: min(28vh, 290px); overflow: auto; gap: 18px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; }
+#sysPanel.open #sysBody { display: grid; }
+#sysBody h3 { font-size: 13px; font-weight: 700; letter-spacing: .14em; color: var(--muted); display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+#sysBody h3 small { color: var(--dim); font-size: 11px; font-weight: 600; }
+.rows { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
 .row { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
        display: grid; grid-template-columns: 36px 1fr; grid-template-rows: auto auto auto; column-gap: 10px; row-gap: 6px; align-items: center; font-size: 14px; }
 .row .meter, .row .flags { grid-column: 1 / span 2; }
-.row .flags { justify-content: flex-start; min-height: 22px; }
+.row .flags { justify-content: flex-start; min-height: 22px; flex-wrap: wrap; }
 .row .badge { width: 36px; height: 36px; font-size: 14px; grid-row: auto; background: #2B3A55; }
+.row.bad, .node.bad { border-color: var(--red-l); }
+.row.warn, .node.warn { border-color: var(--amber); }
 .rate { font-weight: 700; font-variant-numeric: tabular-nums; }
 .meter { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .meter > div { height: 100%; border-radius: 3px; }
 .flags { display: flex; gap: 6px; justify-content: flex-end; }
-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
-th { color: var(--muted); font-weight: 600; letter-spacing: .1em; text-align: right; padding: 4px 6px; font-size: 11px; }
-td { text-align: right; padding: 5px 6px; border-top: 1px solid var(--border); }
-th:first-child, td:first-child { text-align: left; }
-footer { display: flex; align-items: center; gap: 28px; padding: 0 28px; font-size: 13px; color: var(--muted); letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+#nodes { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; }
+.node { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-size: 12px;
+        color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.node b { display: block; color: var(--text); font-size: 14px; letter-spacing: .08em; margin-bottom: 2px; }
+
+/* footer: two quiet buttons, the recording light and the clock */
+footer { display: flex; align-items: center; gap: 14px; padding: 0 24px; font-size: 12px; color: var(--muted); letter-spacing: .08em; font-variant-numeric: tabular-nums; position: relative; }
 footer .right { margin-left: auto; }
+.menuWrap { position: relative; }
+.fbtn { height: 26px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--muted);
+  font: 700 11px Montserrat, sans-serif; letter-spacing: .14em; cursor: pointer; }
+.fbtn:hover, .fbtn[aria-expanded="true"] { color: var(--text); border-color: var(--orange); }
 .mark { display: flex; align-items: center; gap: 8px; }
 .mark input { width: 120px; height: 30px; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
               color: var(--text); font: 600 13px Montserrat; letter-spacing: .08em; padding: 0 10px; text-transform: uppercase; }
 .mark button { height: 30px; padding: 0 14px; border-radius: 8px; border: 0; background: var(--orange); color: #1A1200;
                font: 700 12px Montserrat; letter-spacing: .12em; cursor: pointer; }
-#fMarks { color: var(--orange); }
 .mark button.ghost { background: transparent; color: var(--orange); border: 1px solid var(--orange); }
-#mapSize { cursor: pointer; border-bottom: 1px dashed var(--orange); }
-#mapSize:hover { color: var(--amber); }
-#viewBtn { height: 24px; padding: 0 12px; margin-left: 10px; border-radius: 8px; border: 1px solid var(--orange); background: transparent;
-  color: var(--orange); font: 700 12px Montserrat, sans-serif; letter-spacing: .1em; cursor: pointer; vertical-align: middle; }
-#viewBtn.on { background: var(--orange); color: #1A1200; }
-#field.d3 { cursor: grab; touch-action: none; } #field.d3:active { cursor: grabbing; }
-#fieldEdit { display: none; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .1em; }
-#fieldEdit.open { display: flex; }
-#fieldEdit input { width: 64px; height: 28px; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-                   color: var(--text); font: 600 13px Montserrat; padding: 0 8px; font-variant-numeric: tabular-nums; }
-#fieldEdit input:invalid { border-color: var(--red-l); }
-#fieldEdit button { height: 28px; padding: 0 12px; border-radius: 8px; border: 0; background: var(--orange); color: #1A1200;
-                    font: 700 11px Montserrat; letter-spacing: .12em; cursor: pointer; }
-#fieldEdit button.ghost { background: transparent; color: var(--orange); border: 1px solid var(--orange); }
-#fieldErr { color: var(--red-l); }
-.empty { color: var(--dim); font-weight: 600; letter-spacing: .1em; padding: 8px 2px; font-size: 14px; }
-/* the header is wider with the logo and the league buttons: make it compact on smaller screens (nothing may go off the right edge) */
-header { min-width: 0; }
-.chips { min-width: 0; }
-@media (max-width: 1750px) {
-  header { gap: 12px; padding: 0 18px; }
-  .title, .mode { font-size: 24px; }
-  .chip { height: 44px; padding: 0 12px; font-size: 14px; gap: 8px; }
-  .chips { gap: 8px; }
-  .logo { height: 46px; }
-  #leagueBtns { height: 38px; } #leagueBtns button { font-size: 14px; padding: 0 12px; }
+#fMarks { color: var(--orange); }
+
+/* nothing may go off the right edge on smaller screens */
+@media (max-width: 1350px) { .title { display: none; } }
+@media (max-width: 1000px) {
+  html, body { overflow: auto; }
+  #app { height: auto; min-height: 100vh; grid-template-rows: 64px 3px auto 40px; }
+  header { padding: 0 14px; gap: 10px; }
+  .logo { height: 40px; }
+  .mode { font-size: 18px; }
+  .chip { height: 38px; padding: 0 12px; font-size: 13px; gap: 8px; }
+  #leagueBtns { height: 34px; } #leagueBtns button { font-size: 13px; padding: 0 10px; }
+  .hright { gap: 8px; }
+  .status { max-width: 34vw; }
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "field" "tags" "sys"; padding: 12px; gap: 12px; }
+  #fieldPanel { height: min(80vw, 62vh); min-height: 300px; }
+  #tags { overflow: visible; }
+  #sysBody { grid-template-columns: minmax(0, 1fr); max-height: none; }
+  footer { padding: 0 14px; gap: 10px; }
+  #statusPop { width: min(380px, 92vw); }
 }
-@media (max-width: 1350px) { .title { display: none; } .mode { font-size: 20px; } }
+/* very narrow windows: the header gets a second row so that the status text stays readable */
+@media (max-width: 640px) {
+  #app { grid-template-rows: auto 3px auto 40px; }
+  header { flex-wrap: wrap; row-gap: 8px; padding: 8px 12px; }
+  .logo { height: 34px; }
+  .hright { width: 100%; margin-left: 0; }
+  .status { flex: 1; max-width: none; }
+  #statusPop { right: auto; left: 0; }
+}
 #offline { position: fixed; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.7); font-size: 28px; font-weight: 700; letter-spacing: .12em; }
 </style>
 </head>
@@ -140,54 +193,61 @@ header { min-width: 0; }
     <div class="title">UWB POSITIONING</div>
     <div class="mode" id="mode">LIVE</div>
     <div id="leagueBtns" role="group" aria-label="League" title="Switch the league (field shape, anchors and tags change; tracking restarts)"></div>
-    <div class="chips">
-      <a class="chip" href="/calibration" title="Calibration and debug page">CALIBRATION</a>
-      <div class="chip" id="cAnchors">ANCHORS --</div>
-      <div class="chip" id="cTags">TAGS --</div>
-      <div class="chip" id="cRef">REF --</div>
-      <div class="chip rec" id="cRec"><span class="dot"></span><span>REC</span></div>
+    <div class="hright">
+      <button type="button" class="chip status" id="statusBtn" data-pop="statusPop" aria-expanded="false" aria-controls="statusPop"
+        title="Overall status. Click for the details."><span class="dot"></span><span class="stText" id="stText">CONNECTING</span><span class="more" id="stMore"></span></button>
+      <a class="chip" href="/setup" title="Setup: anchors, tags, field size, calibration and diagnostics">SETUP</a>
+      <div class="pop" id="statusPop" role="dialog" aria-label="System status"></div>
     </div>
   </header>
   <div id="glow"></div>
   <main>
-    <div class="left">
     <section class="panel" id="fieldPanel">
-      <h2>FIELD <small id="mapSize" title="Click to change the map size">LIVE MAP  12 x 8 m</small>
-        <button id="viewBtn" type="button" title="Switch between the 2D map and the 3D view (drag to rotate, wheel to zoom, double-click to reset)">3D</button>
-        <form id="fieldEdit"><span>W</span><input id="fieldW" type="number" step="0.01" min="0.1" max="100" required>
-          <span>x H</span><input id="fieldH" type="number" step="0.01" min="0.1" max="100" required><span>m</span>
-          <button type="submit">SET</button><button type="button" class="ghost" id="fieldFit" title="Fit to the anchor positions">FIT ANCHORS</button>
-          <button type="button" class="ghost" id="fieldCancel">CANCEL</button><span id="fieldErr"></span></form>
-        <span class="right" id="solver"></span></h2>
+      <h2>FIELD <small id="mapSize" title="Change the field size on the SETUP page">LIVE MAP</small>
+        <button id="viewBtn" type="button" title="Switch between the 2D map and the 3D view (drag to rotate, wheel to zoom, double-click to reset)">3D</button></h2>
       <canvas id="field"></canvas>
       <div class="legend">
         <span><i style="background:var(--team-red)"></i>RED TAG</span>
         <span><i style="background:var(--team-blue)"></i>BLUE TAG</span>
-        <span><i style="background:var(--green-l)"></i>ANCHOR OK</span>
-        <span><i style="background:var(--amber)"></i>ANCHOR WEAK</span>
-        <span><i style="background:#2A3342"></i>NO SIGNAL</span>
+        <span title="Green: receiving at about 20 Hz.  Amber: weak.  Dark: no signal."><i style="background:var(--green-l)"></i><i style="background:var(--amber)"></i><i style="background:#2A3342"></i>ANCHOR OK / WEAK / NO SIGNAL</span>
         <span><i style="background:#E8E8FF;border-radius:2px;transform:rotate(45deg)"></i>REFERENCE</span>
       </div>
     </section>
-    <section class="panel" id="nodesPanel">
-      <h2>RECEIVERS <small>RPI NODES  /  REPORT RATE  /  UDP LOSS  /  NLOS</small></h2>
-      <div id="nodes"></div>
+    <section class="panel" id="tagsPanel">
+      <h2>TAGS <span class="right" id="tagCount"></span></h2>
+      <div id="tags"></div>
     </section>
-    </div>
-    <div class="side">
-      <section class="panel" id="tagsPanel">
-        <h2>TAGS <span class="right" id="tagCount"></span></h2>
-        <div id="tags"></div>
-      </section>
-      <section class="panel">
-        <h2>ANCHORS <span class="right" id="anchorCount"></span></h2>
-        <div class="rows" id="anchors"></div>
-      </section>
-    </div>
+    <section class="panel" id="sysPanel">
+      <button type="button" class="sysHead" id="sysHead" aria-expanded="false" aria-controls="sysBody"
+        title="Anchors and receivers. It opens by itself when something is wrong."><span class="chev"></span><h2>SYSTEM</h2><span class="sysSum" id="sysSum"></span></button>
+      <div id="sysBody">
+        <div><h3>ANCHORS <small id="anchorCount"></small></h3><div class="rows" id="anchors"></div></div>
+        <div><h3>RECEIVERS <small>RPI NODES  /  REPORT RATE  /  UDP LOSS  /  NLOS</small></h3><div id="nodes"></div></div>
+      </div>
+    </section>
   </main>
   <footer>
-    <span id="fLog"></span><span id="fTraffic"></span><span id="fPairs"></span>
-    <form class="mark" id="markForm"><input id="markLabel" placeholder="P1" maxlength="16"><button type="submit">MARK</button><button type="button" id="moveBtn" class="ghost">MOVE</button></form>
+    <div class="menuWrap">
+      <button type="button" class="fbtn" id="detailsBtn" data-pop="detailsPop" aria-expanded="false" aria-controls="detailsPop">DETAILS</button>
+      <div class="pop" id="detailsPop" role="dialog" aria-label="Details">
+        <div class="pop-title">DETAILS</div>
+        <div class="kvs">
+          <span>RECORDING</span><b id="fLog"></b>
+          <span>TRAFFIC</span><b id="fTraffic"></b>
+          <span>ANCHOR PAIRS</span><b id="fPairs"></b>
+          <span>SOLVER</span><b id="solver"></b>
+        </div>
+      </div>
+    </div>
+    <div class="menuWrap">
+      <button type="button" class="fbtn" id="toolsBtn" data-pop="toolsPop" aria-expanded="false" aria-controls="toolsPop">TOOLS</button>
+      <div class="pop" id="toolsPop" role="dialog" aria-label="Field test markers">
+        <div class="pop-title">FIELD TEST MARKERS</div>
+        <form class="mark" id="markForm"><input id="markLabel" placeholder="P1" maxlength="16"><button type="submit">MARK</button><button type="button" id="moveBtn" class="ghost">MOVE</button></form>
+        <p class="hint">MARK writes a label (P1, P2 ...) into the log. MOVE marks the time just before you lift the tag, so that stretch is left out of the evaluation (fieldtest/evaluate_points.py).</p>
+      </div>
+    </div>
+    <span class="rec" id="fRec"><span class="dot"></span>REC</span>
     <span id="fMarks"></span>
     <span class="right" id="fClock"></span>
   </footer>
@@ -281,7 +341,7 @@ function drawField() {
   // border
   line([[0, 0], [FW, 0], [FW, FH], [0, FH], [0, 0]], C.field, 2.5, 1, 24);
   if (!state) return;
-  $("mapSize").textContent = `LIVE MAP  ${leagueLabel()}  ${FW} x ${FH} m`;
+  $("mapSize").textContent = `${leagueLabel()}  ${FW} x ${FH} m`;
 
   // anchors
   g.font = "600 15px Montserrat";
@@ -379,7 +439,7 @@ function draw3D(cv, w, h, g) {
   }
   path3([[0, 0, 0], [FW, 0, 0], [FW, FH, 0], [0, FH, 0], [0, 0, 0]], C.field, 2.5);
   if (!state) return;
-  $("mapSize").textContent = `LIVE MAP  ${leagueLabel()}  ${FW} x ${FH} m  ·  3D`;
+  $("mapSize").textContent = `${leagueLabel()}  ${FW} x ${FH} m  ·  3D`;
   // trails and uncertainty circles on the floor
   for (const t of state.tags) {
     if (t.x === null) continue;
@@ -502,33 +562,106 @@ function setView3d(on) {
   setView3d(view3d);
 })();
 
+/* ---- what is wrong? One place decides; the header pill, the SYSTEM panel and the glow line all read it ----
+   sev: 0 = fine, 1 = warning, 2 = error. key = stable name of a problem (used to decide when to open the SYSTEM panel again) */
+const SEV = ["ok", "warn", "err"];
+const anchorSet = (st) => st.anchors;      // exactly the configured Anchors (SETUP page). Every one counts, heard or not
+function anchorIssue(a) {
+  const n = "A" + a.id;
+  if (a.moved) return { sev: 2, key: n + ":moved", text: n + " moved" };
+  if (a.rate === 0 || !a.seen) return { sev: 1, key: n + ":offline", text: n + " offline" };      // never heard since start counts as offline too
+  if (a.rate < 5) return { sev: 1, key: n + ":weak", text: `${n} weak (${a.rate.toFixed(0)} Hz)` };
+  if (a.sync_lost) return { sev: 1, key: n + ":sync", text: n + " no sync" };
+  if (!a.cfg_ok) return { sev: 1, key: n + ":cfg", text: n + " config mismatch" };
+  return null;
+}
+const nodeName = (n) => (n.type === "ref" ? "REF" : "T" + n.id);
+function nodeIssue(n) {
+  const nm = nodeName(n);
+  if (n.age > 1) return { sev: 2, key: nm + ":silent", text: `${nm} silent for ${n.age.toFixed(0)} s` };
+  if (n.udp_loss > 5) return { sev: 2, key: nm + ":loss", text: `${nm} UDP loss ${n.udp_loss.toFixed(0)} %` };
+  if (n.udp_loss > 2) return { sev: 1, key: nm + ":loss", text: `${nm} UDP loss ${n.udp_loss.toFixed(1)} %` };
+  if (n.report_hz < 15) return { sev: 1, key: nm + ":slow", text: `${nm} slow (${n.report_hz.toFixed(0)} Hz)` };
+  return null;
+}
+function refStatus(r) {          // reference node: online or not, how many bias values (one per ordered anchor pair), correction on or off
+  const nb = r.bias_pairs || 0;
+  if (r.correction === false) return { id: "corr-off", txt: r.online ? "REF ONLINE · CORR OFF" : "REF OFFLINE · CORR OFF", cls: "warn" };
+  if (r.online) return { id: "online", txt: nb ? `REF ONLINE · BIAS ${nb}` : "REF ONLINE · LEARNING", cls: "ok" };
+  if (nb) return { id: "saved", txt: `REF OFFLINE · BIAS ${nb} SAVED`, cls: "ok" };
+  return { id: "offline", txt: "REF OFFLINE · NO BIAS", cls: "warn" };
+}
+function health(st) {
+  const as = anchorSet(st), aOn = as.filter((a) => a.rate >= 5).length;
+  const sys = [];                                    // problems shown in the SYSTEM panel (anchors, receivers, reference)
+  as.forEach((a) => { const i = anchorIssue(a); if (i) sys.push(i); });
+  if (as.length && aOn === 0) sys.push({ sev: 2, key: "anchors:none", text: "No anchors online" });
+  st.nodes.forEach((n) => { const i = nodeIssue(n); if (i) sys.push(i); });
+  const ref = refStatus(st.reference);
+  if (ref.cls === "warn") sys.push({ sev: 1, key: "ref:" + ref.id, text: ref.txt });
+  const seen = st.tags.filter((t) => t.status !== "NO DATA"), tTrack = seen.filter((t) => t.status === "TRACKING").length;
+  const tagIssues = seen.filter((t) => t.status === "STALE").map((t) => ({ sev: 1, key: `T${t.id}:stale`, text: `T${t.id} stale` }));
+  const all = sys.concat(tagIssues).sort((x, y) => y.sev - x.sev);
+  const worstOf = (list) => list.reduce((m, i) => Math.max(m, i.sev), 0);
+  const aCls = as.some((a) => a.moved) || (as.length && aOn === 0) ? 2 : aOn < as.length ? 1 : 0;
+  const nodeIssues = st.nodes.map(nodeIssue);
+  return { as, aOn, aCls, ref, tTrack, tSeen: seen.length, sys, all, worst: worstOf(all), sysWorst: worstOf(sys),
+           nodesOk: nodeIssues.filter((i) => !i).length, nodesCls: worstOf(nodeIssues.filter(Boolean)), sysKey: sys.map((i) => i.key).sort().join("|") };
+}
+
+/* ---- pop-over windows ---- */
+function closePops() {
+  document.querySelectorAll(".pop.open").forEach((p) => p.classList.remove("open"));
+  document.querySelectorAll("[data-pop]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+function togglePop(id) {
+  const p = $(id), open = !p.classList.contains("open");
+  closePops();
+  if (open) { p.classList.add("open"); document.querySelector(`[data-pop="${id}"]`).setAttribute("aria-expanded", "true"); if (state) render(); }
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pop]");
+  if (b) { togglePop(b.dataset.pop); return; }
+  if (!e.target.closest(".pop")) closePops();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(); });
+
+/* ---- SYSTEM panel: opens by itself when something is wrong. A click overrides it until the set of problems changes ---- */
+let sysManual = null, sysKey = "", sysOpen = false;
+function setSysOpen(open) { sysOpen = open; $("sysPanel").classList.toggle("open", open); $("sysHead").setAttribute("aria-expanded", open ? "true" : "false"); }
+$("sysHead").addEventListener("click", () => { sysManual = { open: !sysOpen, key: sysKey }; setSysOpen(!sysOpen); if (state) render(); });
+
 /* ---- panels ---- */
+function statusPopHtml(st, h) {
+  let s = "";
+  if (h.all.length) s += `<div class="pop-title">PROBLEMS</div><ul class="plist">${h.all.map((i) => `<li class="${SEV[i.sev]}"><i></i>${esc(i.text)}</li>`).join("")}</ul>`;
+  const row = (k, v, cls) => `<div class="srow"><i class="${cls || ""}"></i><span class="k">${k}</span><span>${v}</span></div>`;
+  s += `<div class="pop-title">STATUS</div>`
+    + row("ANCHORS", `${h.aOn} / ${h.as.length} online`, SEV[h.aCls])
+    + row("TAGS", `${h.tTrack} / ${h.tSeen} tracking`, h.tSeen === 0 ? "" : h.tTrack === h.tSeen ? "ok" : "warn")
+    + row("RECEIVERS", st.nodes.length ? `${h.nodesOk} / ${st.nodes.length} fine` : "none connected", st.nodes.length ? SEV[h.nodesCls] : "")
+    + row("REFERENCE", esc(h.ref.txt), h.ref.cls)
+    + row("RECORDING", st.log ? esc(st.log) : "not recording", st.log ? "ok" : "");
+  return s;
+}
+
 function render() {
-  const st = state;
+  const st = state, h = health(st);
   $("mode").textContent = st.mode;
   renderLeagues();
-  const aSeen = st.anchors.filter((a) => a.rate >= 5).length, aTot = st.anchors.filter((a) => a.seen || a.id < 4).length;
-  const anyMoved = st.anchors.some((a) => a.moved);
-  chip($("cAnchors"), `ANCHORS ${aSeen}/${aTot}`, anyMoved ? "err" : aSeen === 0 ? "err" : aSeen < aTot ? "warn" : "ok");
-  const tTrack = st.tags.filter((t) => t.status === "TRACKING").length, tSeen = st.tags.filter((t) => t.status !== "NO DATA").length;
-  chip($("cTags"), `TAGS ${tTrack}/${tSeen}`, tSeen === 0 ? "" : tTrack === tSeen ? "ok" : "warn");
-  { // 基準点: オンラインか、補正値（ペアごとのバイアス）がいくつあるか、保存した値で補正しているか
-    const r = st.reference, nb = r.bias_pairs || 0;
-    let txt, cls;
-    if (r.correction === false) { txt = r.online ? "REF ONLINE · CORR OFF" : "REF OFFLINE · CORR OFF"; cls = "warn"; }
-    else if (r.online) { txt = nb ? `REF ONLINE · BIAS ${nb}` : "REF ONLINE · LEARNING"; cls = "ok"; }
-    else if (nb) { txt = `REF OFFLINE · BIAS ${nb} SAVED`; cls = "ok"; }
-    else { txt = "REF OFFLINE · NO BIAS"; cls = "warn"; }
-    chip($("cRef"), txt, cls);
-  }
-  const rec = $("cRec"); rec.style.display = st.log ? "flex" : "none";
-  const glowCol = anyMoved || aSeen === 0 ? C.redL : aSeen < aTot ? C.amber : C.green;
+
+  // header: one status pill (quiet when fine) and the glow line under the header
+  const pill = $("statusBtn");
+  pill.className = "chip status " + SEV[h.worst];
+  $("stText").textContent = h.worst === 0 ? "ALL OK" : `${h.worst === 2 ? "ERROR" : "WARNING"} · ${h.all[0].text}`;
+  $("stMore").textContent = h.all.length > 1 ? `+${h.all.length - 1}` : "";
+  const glowCol = [C.green, C.amber, C.redL][h.worst];
   $("glow").style.background = glowCol; $("glow").style.boxShadow = `0 0 18px ${glowCol}`;
-  $("solver").textContent = `TDOA ${st.solver.ok_hz.toFixed(0)}/s  REJECT ${st.solver.reject_hz.toFixed(0)}/s`;
+  if ($("statusPop").classList.contains("open")) $("statusPop").innerHTML = statusPopHtml(st, h);
 
   // tags
   const shown = st.tags.filter((t) => t.status !== "NO DATA");
-  $("tagCount").textContent = `${tTrack} TRACKING`;
+  $("tagCount").textContent = `${h.tTrack} TRACKING`;
   $("tags").innerHTML = shown.length ? shown.map((t) => {
     const pill = t.status === "TRACKING" ? "ok" : t.status === "STALE" ? "err" : "warn";
     const xy = t.x === null ? "acquiring..." : `X <b>${t.x.toFixed(2)}</b>  Y <b>${t.y.toFixed(2)}</b> m` + (t.sigma ? `  &plusmn;${(t.sigma * 100).toFixed(0)} cm` : "");
@@ -539,34 +672,47 @@ function render() {
       <div class="xy">${xy}</div></div>`;
   }).join("") : `<div class="empty">NO TAG DATA YET</div>`;
 
-  // anchors
-  const an = st.anchors.filter((a) => a.seen || a.id < 4);
-  $("anchorCount").textContent = `${aSeen} ONLINE`;
-  $("anchors").innerHTML = an.map((a) => {
-    const col = a.moved ? C.redL : rateColor(a.rate);
-    const flags = [a.master ? `<span class="pill m">MASTER</span>` : "",
-                   a.rate > 0 && a.sync_lost ? `<span class="pill warn">NO SYNC</span>` : "",
-                   !a.cfg_ok ? `<span class="pill err">CFG</span>` : "",
-                   a.moved ? `<span class="pill err">MOVED</span>` : "",
-                   a.rate === 0 && a.seen ? `<span class="pill err">OFFLINE</span>` : "",
-                   !a.seen ? `<span class="pill">NOT SEEN</span>` : ""].join("");
-    return `<div class="row"><div class="badge" style="background:${a.master ? C.orange : "#2B3A55"};color:${a.master ? "#1A1200" : "#F2F5F9"}">A${a.id}</div>
-      <div class="rate" style="color:${col}">${a.rate.toFixed(0)} Hz</div>
-      <div class="meter"><div style="width:${Math.min(a.rate / 20, 1) * 100}%;background:${col}"></div></div>
-      <div class="flags">${flags}</div></div>`;
-  }).join("");
+  // SYSTEM: the folded summary line, and (when open) the anchors and receivers with the problems first
+  const segs = [`<span class="seg ${SEV[h.aCls]}"><i></i>ANCHORS ${h.aOn}/${h.as.length}</span>`,
+                `<span class="seg ${st.nodes.length ? SEV[h.nodesCls] : ""}"><i></i>RECEIVERS ${st.nodes.length ? `${h.nodesOk}/${st.nodes.length}` : "NONE"}</span>`,
+                `<span class="seg ${h.ref.cls}"><i></i>${esc(h.ref.txt)}</span>`];
+  if (h.sys.length) {
+    const top = h.sys.slice().sort((x, y) => y.sev - x.sev)[0];
+    segs.push(`<span class="seg ${SEV[top.sev]}">${esc(top.text)}${h.sys.length > 1 ? `  +${h.sys.length - 1}` : ""}</span>`);
+  }
+  $("sysSum").innerHTML = segs.join("");
+  sysKey = h.sysKey;
+  if (sysManual && sysManual.key !== h.sysKey) sysManual = null;      // a different set of problems: decide by itself again
+  const want = sysManual ? sysManual.open : h.sys.length > 0;
+  if (want !== sysOpen) setSysOpen(want);
+  if (sysOpen) {
+    const an = h.as.map((a) => ({ a, i: anchorIssue(a) })).sort((x, y) => (y.i ? y.i.sev : 0) - (x.i ? x.i.sev : 0) || x.a.id - y.a.id);
+    $("anchorCount").textContent = `${h.aOn} ONLINE`;
+    $("anchors").innerHTML = an.map(({ a, i }) => {
+      const col = a.moved ? C.redL : rateColor(a.rate);
+      const flags = [a.master ? `<span class="pill m">MASTER</span>` : "",
+                     a.rate > 0 && a.sync_lost ? `<span class="pill warn">NO SYNC</span>` : "",
+                     !a.cfg_ok ? `<span class="pill err">CFG</span>` : "",
+                     a.moved ? `<span class="pill err">MOVED</span>` : "",
+                     a.rate === 0 || !a.seen ? `<span class="pill err">OFFLINE</span>` : ""].join("");
+      return `<div class="row ${i ? (i.sev === 2 ? "bad" : "warn") : ""}"><div class="badge" style="background:${a.master ? C.orange : "#2B3A55"};color:${a.master ? "#1A1200" : "#F2F5F9"}">A${a.id}</div>
+        <div class="rate" style="color:${col}">${a.rate.toFixed(0)} Hz</div>
+        <div class="meter"><div style="width:${Math.min(a.rate / 20, 1) * 100}%;background:${col}"></div></div>
+        <div class="flags">${flags}</div></div>`;
+    }).join("");
+    const nodes = st.nodes.map((n) => ({ n, i: nodeIssue(n) })).sort((x, y) => (y.i ? y.i.sev : 0) - (x.i ? x.i.sev : 0));
+    $("nodes").innerHTML = nodes.length ? nodes.map(({ n, i }) =>
+      `<div class="node ${i ? (i.sev === 2 ? "bad" : "warn") : ""}"><b>${nodeName(n)}</b>${n.report_hz.toFixed(0)} Hz  /  ${n.udp_loss.toFixed(1)} %<br>NLOS ${n.nlos.toFixed(0)} %${n.age > 1 ? "  /  " + n.age.toFixed(0) + " S AGO" : ""}</div>`).join("")
+      : `<div class="empty">NO RECEIVER CONNECTED</div>`;
+  }
 
-  // nodes
-  $("nodes").innerHTML = st.nodes.length ? st.nodes.map((n) => {
-    const cls = n.age > 1 || n.udp_loss > 5 ? "bad" : n.udp_loss > 2 || n.report_hz < 15 ? "warn" : "";
-    return `<div class="node ${cls}"><b>${n.type === "ref" ? "REF" : "T" + n.id}</b>${n.report_hz.toFixed(0)} Hz  /  ${n.udp_loss.toFixed(1)} %<br>NLOS ${n.nlos.toFixed(0)} %${n.age > 1 ? "  /  " + n.age.toFixed(0) + " S AGO" : ""}</div>`;
-  }).join("") : `<div class="empty">NO RECEIVER CONNECTED</div>`;
-
-  // footer
+  // footer: the recording light, the clock, and (inside DETAILS) the numbers nobody needs every second
+  $("fRec").style.display = st.log ? "flex" : "none";
+  $("solver").textContent = `TDOA ${st.solver.ok_hz.toFixed(0)}/s  REJECT ${st.solver.reject_hz.toFixed(0)}/s`;
   $("fLog").textContent = st.log ? `REC  ${st.log}` : "NOT RECORDING";
   $("fTraffic").textContent = `${st.traffic.pps.toFixed(0)} PKT/S   ${st.traffic.kbps.toFixed(1)} KB/S`;
   const moved = st.pairs.filter((p) => p.moved).length;
-  $("fPairs").textContent = st.pairs.length ? `ANCHOR PAIRS ${st.pairs.length}  /  MOVED ${moved}` : "ANCHOR PAIRS --";
+  $("fPairs").textContent = st.pairs.length ? `${st.pairs.length}  /  MOVED ${moved}` : "--";
   $("fClock").textContent = `${st.clock}   T+${st.t.toFixed(0)} S`;
   const mk = st.markers || [];
   $("fMarks").textContent = mk.length ? `LAST MARK  ${mk[mk.length - 1].label}  ${mk[mk.length - 1].ago.toFixed(0)} S AGO` : "";
@@ -591,30 +737,7 @@ $("markForm").addEventListener("submit", (e) => {
   const m = label.match(/^(.*?)(\d+)$/);
   $("markLabel").value = m ? m[1] + (Number(m[2]) + 1) : label;
 });
-/* 図の大きさ（FIELD の横の「12 x 8 m」を押して変える。サーバの値を変えるので、ほかの画面にも反映される） */
-function openFieldEdit() {
-  const f = state && state.field ? state.field : [12, 8];
-  $("fieldW").value = f[0]; $("fieldH").value = f[1]; $("fieldErr").textContent = "";
-  $("mapSize").style.display = "none"; $("fieldEdit").classList.add("open"); $("fieldW").focus(); $("fieldW").select();
-}
-function closeFieldEdit() { $("fieldEdit").classList.remove("open"); $("mapSize").style.display = ""; }
-async function setField(w, h) {
-  const r = await fetch("/api/field", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ w, h }) })
-    .then((r) => r.json()).catch(() => ({ ok: false, error: "connection lost" }));
-  if (!r.ok) { $("fieldErr").textContent = String(r.error || "error").toUpperCase(); return; }
-  if (state) state.field = r.field;
-  closeFieldEdit(); drawField();
-}
-$("mapSize").addEventListener("click", openFieldEdit);
-$("fieldCancel").addEventListener("click", closeFieldEdit);
-$("fieldEdit").addEventListener("keydown", (e) => { if (e.key === "Escape") closeFieldEdit(); });
-$("fieldEdit").addEventListener("submit", (e) => { e.preventDefault(); setField(Number($("fieldW").value), Number($("fieldH").value)); });
-/* Anchor の座標がちょうど入る大きさ（机の上の試験など） */
-$("fieldFit").addEventListener("click", () => {
-  if (!state || !state.anchors.length) return;
-  const w = Math.max(...state.anchors.map((a) => a.pos[0])), h = Math.max(...state.anchors.map((a) => a.pos[1]));
-  $("fieldW").value = +w.toFixed(2); $("fieldH").value = +h.toFixed(2);
-});
+/* 図の大きさは SETUP ページで変える（ここでは表示だけ。POST /api/field はサーバに残してある） */
 drawField();
 connect();
 </script>

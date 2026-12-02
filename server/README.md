@@ -20,7 +20,7 @@ pip install numpy pyyaml
   それにつなぐだけで、閉じても止めない
 - ウィンドウは WebKitGTK（Ubuntu なら `python3-gi` と `gir1.2-webkit2-4.1` が入っている）。ない・動かないときは、自動で
   Chrome / Chromium のアプリモード（アドレスバーなしのウィンドウ）で開く（`--browser` で最初からそれにもできる）
-- キー操作: F5 / Ctrl+R 再読み込み、Alt+←/→ 戻る・進む（ダッシュボード ⇔ 校正ページ）、Ctrl+プラス/マイナス/0 拡大縮小、F11 全画面、
+- キー操作: F5 / Ctrl+R 再読み込み、Alt+←/→ 戻る・進む（ダッシュボード ⇔ 設定ページ）、Ctrl+プラス/マイナス/0 拡大縮小、F11 全画面、
   Ctrl+Q 終了。CSV などの保存は「ダウンロード」フォルダに入り、ウィンドウのタイトルに保存先が出る
 - 端末がないので、サーバの出力は `logs/desktop_server.log` に残る。起動できないときは、理由がダイアログに出る
 - `./desktop_app.py --check` は、ウィンドウを出さずに「起動して答えるか」だけ確かめて終わる（試験用）
@@ -59,15 +59,16 @@ python3 live_server.py --league core-1     # 起動時のリーグ（CoRE-1 / Co
   ロボット名に `RED` / `BLUE`（または 赤 / 青）を含めると、チームの色で表示します。
 - 依存は numpy と PyYAML だけ（Web サーバは Python 標準ライブラリ）。外部への通信はしません。
 
-## ダッシュボード
+## ダッシュボード（見るだけ。設定・校正は `SETUP` から設定ページへ）
+いま何が起きているかを見る画面。主役はフィールド図と Tag。細かい受信状況・通信量・補助の操作は畳んである（2026-12-02 に整理）。
 | 場所 | 内容 |
 |---|---|
-| ヘッダ | CoRE のロゴ、**リーグの切り替え（CORE-2 / CORE-1）**、再生／ライブの表示と、`ANCHORS 6/6`・`TAGS 10/10`・`REF ONLINE`・`REC`（記録中）の状態チップ。下のラインが全体の状態色で光る |
-| FIELD | フィールド図に Anchor（受信レートで色分け、マスターはオレンジの輪、動いたら赤の点線）、基準点、Tag（チーム色、直近3秒の軌跡、誤差の目安の円）を表示 |
+| ヘッダ | CoRE のロゴ、再生／ライブの表示、**リーグの切り替え（CORE-2 / CORE-1）**、**`SETUP` ボタン**（設定ページへ）、**全体の状態を 1 つのピル**。正常は `ALL OK`、問題があると `WARNING · A5 offline` や `ERROR · T2 silent for 9 s`（黄・赤。残りの件数は `+n`）。ピルを押すと、問題の一覧と、`ANCHORS`・`TAGS`・`RECEIVERS`・`REFERENCE`・`RECORDING` の状態が開く。ヘッダ下のラインも同じ判定の色で光る |
+| FIELD | フィールド図に Anchor（受信レートで色分け、マスターはオレンジの輪、動いたら赤の点線）、基準点、Tag（チーム色、直近3秒の軌跡、誤差の目安の円）を表示。`3D` で 3D 表示。大きさ（`CoRE-2 12 x 8 m`）は表示だけ（変えるのは設定ページ） |
 | TAGS | Tag ごとのロボット名、X / Y [m]、推定誤差（±cm）、出力レート、状態（TRACKING / STALE / ACQUIRING） |
-| ANCHORS | Anchor ごとの受信レート、`MASTER`・`NO SYNC`・`CFG`（設定バージョン不一致）・`MOVED`・`OFFLINE` |
-| RECEIVERS | RPi ごとの報告レート、UDP の欠落率、NLOS の疑いがある受信の割合 |
-| フッタ | 記録中のログ名、通信量、Anchor ペア数と動いたペア数、時刻 |
+| SYSTEM | Anchor と RPi（受信ノード）の状態。正常なときは 1 行（`ANCHORS 6/6 · RECEIVERS 11/11 · REF ONLINE …`）に畳まれ、問題があると自動で開いて、問題の項目が先頭に来る。Anchor は設定した台数すべてを数え、聞こえない Anchor は `OFFLINE`（問題）。`MASTER`・`NO SYNC`・`CFG`（設定バージョン不一致）・`MOVED` も出る。受信ノードが 1 秒より長く黙ると `ERROR` |
+| DETAILS | 記録中のログ名、通信量、Anchor ペア数と動いたペア数、TDOA / REJECT のレート、時刻 |
+| TOOLS | 実機試験の区切り（`MARK`）と、基準の取り直し（`MOVE`） |
 
 ## リーグ（CoRE-1 / CoRE-2）の切り替え
 ヘッダの `CORE-2` / `CORE-1` のボタンで切り替えます（確認のあとに `POST /api/league {"league": "core-1"}`。`Content-Type: application/json` が必要）。
@@ -101,18 +102,38 @@ python3 live_server.py --league core-1     # 起動時のリーグ（CoRE-1 / Co
 | `GET /ws`・`GET /api/robots`・UDP（`--pub-udp`） | **外部ツール向けの配信**（全ロボットの位置・品質。形式は `docs/API.md`）。`/api/state` は画面用の内部向け |
 | `POST /api/reset_baseline` | Anchor 移動検知の基準を取り直す（Anchor を置き直したあとに使う） |
 | `POST /api/reset_bias` | 基準点補正の値を消す（Anchor か基準点を置き直したあとに使う） |
-| `GET /calibration` | 校正ページ（管理者画面）。下の「校正ページ」を見る |
+| `GET /setup`（`/calibration` も同じ） | 設定ページ（管理者画面。設定・校正）。下の「設定ページ」を見る |
 | `GET /api/calib` | 校正の状態（Anchor 間の DS-TWR・アンテナ遅延と座標の解・基準点バイアス・静止点の結果・保存した測定点） |
 | `GET /api/tags` | Tag・基準点ノードの台帳（取得元の IP・ポート・初めて見た時刻・報告の数と Hz・UDP 損失・NLOS・高さと、その高さの出どころ `config` / `entered` / `none`・状態）。設定にない Tag は `registered: false`・`status: UNREGISTERED` で出る。`/api/state` の `nodes[].ip` にも取得元が出る。配信 API（`/api/robots` など）には IP は出さない |
 | `GET /api/debug` | デバッグ用の内部状態（カウンタ・Anchor・ノード・EKF・リンク・設定・イベント） |
 | `POST /api/calib/<操作>` | 校正ページの操作（`reset_samples` `apply_positions` `set_positions` `revert_positions` `antenna_current` `reference_correction` `reset_bias` `save_bias` `points` `tags` `tags_revert` `static_start` `static_cancel` `static_clear`）。`Content-Type: application/json` が必要（別のサイトのページからの POST を断るため）。本体は `live_server.py` の `calib_action()` |
-| `POST /api/field` | `{"w": 2.0, "h": 1.3}` ダッシュボードの図の大きさ [m] を変える。画面の FIELD の横の大きさ（`12 x 8 m`）を押しても変えられる。表示だけで測位には影響しない。サーバを起動し直すと設定の `field` に戻る |
+| `POST /api/field` | `{"w": 2.0, "h": 1.3}` ダッシュボードの図の大きさ [m] を変える。画面から変えるのは設定ページの「フィールドと測位」（保存されて次の起動でも使う。`POST /api/calib/field`）。表示だけで測位には影響しない。サーバを起動し直すと設定の `field` に戻る |
 
-## 校正ページ（管理者画面）
-ダッシュボード右上の `CALIBRATION`（または `http://<サーバのIP>:8080/calibration`）。校正に関することを 1 か所にまとめた画面で、5 つのタブがある。
+## 設定ページで変えられるもの（Anchor の台数など。`/setup`、`/calibration` も同じページ）
+設定ファイル（`simulator/config/server.yaml`・`leagues.yaml`）を書き換えずに、画面から変えて `calibration.json`（リーグごと）に保存し、次の起動でも使う。
+API の形は `../docs/SETUP_API.md`（内部向け。予告なく変えてよい）。「戻す」で設定ファイルの値に戻る。
+
+| 何を | 操作（`POST /api/calib/…`） | 反映 |
+|---|---|---|
+| **Anchor の台数・ID・座標・高さ** | `set_anchors`（組をまるごと置き換える。3〜12 台、ID は 0〜11、どの 2 台も 5 cm 以上、z は 0〜10 m）、`revert_positions` | 測位をやり直す。基準点バイアスは消す（座標が変わるので学習し直し） |
+| 測位の設定（出力の周期・なめらかさ・雑音・外れ値・加速度・補正） | `set_solver`（一部だけでよい。範囲・型は `setup.solver` が返す）、`revert_solver` | 測位をやり直す。**学習した基準点バイアスは残す**（リンク補正を変えたときだけ、学習した条件が変わるので消える） |
+| フィールドの大きさ | `field`、`revert_field` | 図の大きさだけ（測位には使わない） |
+| 基準点・Tag | `references`、`tags`（以前からある） | 以前のとおり |
+
+- Anchor の台数を減らしても、減らした Anchor の電波は届き続ける（電源を切らなければ）。サーバは設定にない Anchor を測位にも、ダッシュボードの Anchor・ペアにも使わない
+- ダッシュボードの `ANCHORS n/N` の N は、設定の Anchor の台数。配信の `min_anchors`（degraded の判定）は、台数より多く指定されていても台数でおさえる（4 台で `min_anchors` が 5 でも、4 台とも届いていれば `ok`）
+- 試験: `python3 test_setup.py ../simulator/out/raw.log`（6 台 → 4 台 → 6 台、保存・リーグごとのファイル、おかしな指定、4 台での精度 RMS 5.8 cm、測位の設定、HTTP）
+
+## 設定ページ（管理者画面。校正もここ）
+ダッシュボード右上の `SETUP`（または `http://<サーバのIP>:8080/setup`。`/calibration` も同じページ）。設定と校正に関することを 1 か所にまとめた画面で、左のサイドバーで節を切り替える（`#anchors` などで直接開ける）。
+- **セットアップ**: 概要（いまの設定のカードと、確認が必要なこと）／ Anchor（台数・ID・座標・高さ）／ 基準点 ／ Tag ／ フィールドと測位
+- **校正**: アンテナ遅延（DS-TWR からの遅延と座標の解）／ 自動校正（測量なし）／ 精度の確認（静止点）
+- **診断**: デバッグ
+
 計算は `calibration.py`（HTTP なしでテストできる部分）、画面は `web/calibration.html`。画面の文字は日本語（ダッシュボードは英語）。認証はない（ダッシュボードの `/api/reset_bias` などと同じ。信頼できる LAN だけで使う）。
+下の表は、以前の 5 つのタブごとの説明（Anchor タブの中身は、いまは「Anchor」「アンテナ遅延」「自動校正」の 3 つの節に分かれている）。
 
-| タブ | できること |
+| 以前のタブ | できること |
 |---|---|
 | Anchor | **Anchor の位置を指定**（ページの先頭）。地図の Anchor をドラッグするか、表に X・Y・Z [m] を入れて「位置を適用」。ドラッグは 1 cm 刻み、適用するまでは測位に使わない（点線が今の位置）。ほかの Anchor と 5 cm 未満に近い置き方は断る。使い始めるときは「解の座標」と同じく、測位の状態と基準点バイアスを作り直し、`calibration.json` に保存（「設定ファイルの座標に戻す」で戻す）。<br>**手順 1: アンテナ遅延**。Anchor 同士の DS-TWR とメジャーで測った距離との差から、Anchor ごとの遅延のずれ δ を出し、Tab5 に入れる新しい設定値（`set tx_ant` / `set rx_ant` / `save` のコマンド）を作る（`fieldtest/calib_antenna.py` と同じ計算）。今の設定値はサーバが知る手段がないので、欄に入れて 「今の値を保存」で覚えさせる。ペアごとの標本数が足りれば（既定 200 回）解く。「標本を捨てる」で数え直し。<br>**手順 2: Anchor 座標**（任意。遅延を直したあとで）。座標と遅延を一緒に解いた結果を表示し、「解の座標を使い始める」で使い始める。設定ファイルは書き換えず、`calibration.json` に保存して次の起動でも使う（「設定ファイルの座標に戻す」で戻す）。使い始めると測位の状態と基準点バイアスは作り直し |
 | 基準点 | **基準点の位置の変更・追加・削除**（複数置ける。ID は基準点ノードの node_id、1〜255、最大 8 個）。基準点ごとにバイアスを学習し、標本数で重みを付けて合わせて（1 つの上限 200）Tag の補正に使う。位置を変えた基準点の学習済みの値だけ消え、測位は止まらない。変更は設定ファイルを書き換えず `calibration.json` に保存（「設定ファイルの基準点に戻す」で戻す）。バイアス b_ij の一覧（合わせた値・基準点ごとの値・**食い違い** = 使える基準点どうしの最大差。大きければ位置の測り間違いか NLOS）、基準点補正の ON/OFF（比べるための一時的な切り替え）、「今すぐ保存」、バイアスを消す（基準点ごと／すべて） |

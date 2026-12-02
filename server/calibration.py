@@ -210,6 +210,130 @@ def clean_references(values, max_refs=8) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# 設定ページ（Anchor の組・測位の設定・フィールドの大きさ。docs/SETUP_API.md）
+ANCHOR_MIN = 3             # TDoA で 2 次元の位置を出すのに要る最少の台数
+ANCHOR_MAX = 12            # Anchor パケットの anchor_id は 0〜11（docs/ARCHITECTURE.md）
+ANCHOR_ID_MAX = ANCHOR_MAX - 1
+ANCHOR_MIN_GAP_M = 0.05    # どの 2 台もこれ以上離す（同じ場所には置けない）
+ANCHOR_Z_MAX = 10.0        # Anchor の高さ z [m]
+FIELD_MIN_M, FIELD_MAX_M = 0.1, 100.0
+
+SOLVER_GROUPS = [
+    dict(id="output", label="出力"),  # ja: 設定ページに出す文
+    dict(id="noise", label="雑音・外れ値"),  # ja: 設定ページに出す文
+    dict(id="motion", label="ロボットの動き"),  # ja: 設定ページに出す文
+    dict(id="correction", label="補正"),  # ja: 設定ページに出す文
+]
+
+
+def _spec(key, group, label, unit, kind, default, lo, hi, step, help_):
+    return dict(key=key, group=group, label=label, unit=unit, kind=kind, default=default, min=lo, max=hi, step=step, help=help_)
+
+
+# 画面に出す測位の設定。範囲・型はここで決める（画面は渡された値で入力欄を作る）。default は設定ファイルに無いときの値
+SOLVER_SPECS = [
+    _spec("output_hz", "output", "位置の出力の周期", "Hz", "int", 20, 1, 50, 1, "1 秒に何回位置を出すか。測定（20Hz）より多くしても、増えるのは補間だけ"),  # ja: 設定ページに出す文
+    _spec("output_lag_s", "output", "出力の遅れ（なめらかさ）", "s", "float", 0.3, 0.0, 1.0, 0.05, "大きいほどなめらかだが、位置が出るのが遅れる。0 でなめらか化なし"),  # ja: 設定ページに出す文
+    _spec("meas_sigma_m", "noise", "TDoA 1 本の雑音", "m", "float", 0.08, 0.01, 0.5, 0.01, "測定のばらつきの見積もり。小さいと測定を信じすぎ、大きいと位置が鈍くなる"),  # ja: 設定ページに出す文
+    _spec("nlos_sigma_scale", "noise", "NLOS の疑いの雑音の倍率", "倍", "float", 4.0, 1.0, 20.0, 0.5, "遮られた疑いのある測定の雑音を何倍に見積もるか"),  # ja: 設定ページに出す文
+    _spec("nlos_db_threshold", "noise", "NLOS と見なす電力差", "dB", "float", 6.0, 1.0, 20.0, 0.5, "全体の受信電力と最初の到来波の電力の差がこれ以上なら、遮られた疑い"),  # ja: 設定ページに出す文
+    _spec("gate_chi2", "noise", "外れ値のゲート", "", "float", 9.0, 3.0, 30.0, 0.5, "予想から大きく外れた測定を捨てる基準（χ²）。小さいほど厳しい"),  # ja: 設定ページに出す文
+    _spec("accel_sigma", "motion", "ロボットの加速度の想定", "m/s²", "float", 6.0, 0.5, 20.0, 0.5, "大きいと速い動きに追いつくが、止まっているときの揺れが増える"),  # ja: 設定ページに出す文
+    _spec("bound_margin_m", "motion", "Anchor の外に許す幅", "m", "float", 1.0, 0.0, 5.0, 0.1, "位置として受け入れる範囲は、Anchor を囲む四角形にこの幅を足したもの"),  # ja: 設定ページに出す文
+    _spec("link_correction", "correction", "Anchor 間リンクの補正", "", "bool", True, None, None, None, "Anchor 同士の DS-TWR 距離で、リンクの偏りを TDoA から引く。変えると基準点の学習値は使えなくなる"),  # ja: 設定ページに出す文
+    _spec("reference_correction", "correction", "基準点補正", "", "bool", True, None, None, None, "基準点で学習したペアごとのバイアスを引く。比べるときは校正ページの切り替えで一時的に変えられる"),  # ja: 設定ページに出す文
+]
+SOLVER_SPEC_BY_KEY = {s["key"]: s for s in SOLVER_SPECS}
+
+
+def _num(v, what="値"):  # ja: 校正ページに出す文
+    """数値（bool は数値として扱わない）。そうでなければ ValueError"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError(f"{what}は数値にしてください")  # ja: 校正ページに出す文
+    v = float(v)
+    if not math.isfinite(v):
+        raise ValueError(f"{what}が数値ではありません")  # ja: 校正ページに出す文
+    return v
+
+
+def clean_anchor_set(values) -> list[dict]:
+    """Anchor の組 [{id, pos: [x, y, z]}] を検査して整える（id の順）。
+    ANCHOR_MIN〜ANCHOR_MAX 台、id は 0〜ANCHOR_ID_MAX の整数で重複なし、座標は有限の数、z は 0〜ANCHOR_Z_MAX m、
+    どの 2 台も ANCHOR_MIN_GAP_M 以上離す。おかしければ ValueError"""
+    if not isinstance(values, list) or not values:
+        raise ValueError("Anchor は {id, pos: [x, y, z]} の配列にしてください")  # ja: 校正ページに出すエラー文
+    if not ANCHOR_MIN <= len(values) <= ANCHOR_MAX:
+        raise ValueError(f"Anchor は {ANCHOR_MIN}〜{ANCHOR_MAX} 台にしてください（{len(values)} 台が指定されました）")  # ja: 校正ページに出すエラー文
+    out, seen = [], set()
+    for v in values:
+        if not isinstance(v, dict):
+            raise ValueError("Anchor は {id, pos: [x, y, z]} の形にしてください")  # ja: 校正ページに出すエラー文
+        aid = _num(v.get("id"), "Anchor の id ")  # ja: 校正ページに出す文
+        if not aid.is_integer() or not 0 <= aid <= ANCHOR_ID_MAX:
+            raise ValueError(f"Anchor の id は 0〜{ANCHOR_ID_MAX} の整数にしてください")  # ja: 校正ページに出すエラー文
+        aid = int(aid)
+        if aid in seen:
+            raise ValueError(f"Anchor の id {aid} が重複しています")  # ja: 校正ページに出すエラー文
+        seen.add(aid)
+        pos = v.get("pos")
+        if not isinstance(pos, (list, tuple)) or len(pos) != 3:
+            raise ValueError(f"A{aid} の座標は [x, y, z] の形にしてください")  # ja: 校正ページに出すエラー文
+        p = [round(_num(c, f"A{aid} の座標"), 4) for c in pos]  # ja: 校正ページに出す文
+        if any(abs(c) > 1000 for c in p):
+            raise ValueError(f"A{aid} の座標が範囲外です")  # ja: 校正ページに出すエラー文
+        if not 0 <= p[2] <= ANCHOR_Z_MAX:
+            raise ValueError(f"A{aid} の高さ z は 0〜{ANCHOR_Z_MAX:g} m にしてください")  # ja: 校正ページに出すエラー文
+        out.append(dict(id=aid, pos=p))
+    out.sort(key=lambda a: a["id"])
+    for k, a in enumerate(out):
+        for b in out[k + 1:]:
+            d = math.dist(a["pos"], b["pos"])
+            if d < ANCHOR_MIN_GAP_M:
+                raise ValueError(f"A{a['id']} と A{b['id']} が近すぎます（{d * 100:.1f} cm）。同じ場所には置けません")  # ja: 校正ページに出すエラー文
+    return out
+
+
+def clean_solver(values, strict=True) -> dict:
+    """測位の設定 {key: 値} を検査して、型を整えて返す（int・float・bool）。
+    strict なら、知らないキー・型違い・範囲外は ValueError。strict でなければ（保存ファイルの読み込み）、そのキーを捨てる"""
+    if not isinstance(values, dict):
+        raise ValueError("values は {設定名: 値} の形にしてください")  # ja: 校正ページに出すエラー文
+    out = {}
+    for key, v in values.items():
+        sp = SOLVER_SPEC_BY_KEY.get(key)
+        try:
+            if sp is None:
+                raise ValueError(f"知らない設定です: {key}")  # ja: 校正ページに出すエラー文
+            if sp["kind"] == "bool":
+                if not isinstance(v, bool):
+                    raise ValueError(f"{sp['label']}は true / false にしてください")  # ja: 校正ページに出すエラー文
+                out[key] = v
+                continue
+            x = _num(v, f"{sp['label']}")
+            if sp["kind"] == "int":
+                if not x.is_integer():
+                    raise ValueError(f"{sp['label']}は整数にしてください")  # ja: 校正ページに出すエラー文
+                x = int(x)
+            if not sp["min"] <= x <= sp["max"]:
+                raise ValueError(f"{sp['label']}は {sp['min']:g}〜{sp['max']:g} にしてください（{x:g}）")  # ja: 校正ページに出すエラー文
+            out[key] = x
+        except ValueError:
+            if strict:
+                raise
+    return out
+
+
+def clean_field(values) -> list[float]:
+    """フィールドの図の大きさ [w, h]（m）。FIELD_MIN_M〜FIELD_MAX_M でなければ ValueError"""
+    if not isinstance(values, (list, tuple)) or len(values) != 2:
+        raise ValueError("フィールドの大きさは [幅, 高さ] の形にしてください")  # ja: 校正ページに出すエラー文
+    w, h = (_num(v, "フィールドの大きさ") for v in values)  # ja: 校正ページに出す文
+    if not (FIELD_MIN_M <= w <= FIELD_MAX_M and FIELD_MIN_M <= h <= FIELD_MAX_M):
+        raise ValueError(f"フィールドの大きさは {FIELD_MIN_M:g}〜{FIELD_MAX_M:g} m にしてください")  # ja: 校正ページに出すエラー文
+    return [round(w, 3), round(h, 3)]
+
+
 def clean_label(label, default="P") -> str:
     s = "".join(c for c in str(label).strip().upper()[:16] if c.isprintable() and not c.isspace())
     return s or default
@@ -343,6 +467,9 @@ class CalibStore:
       references       校正ページで決めた基準点の一覧（同上）
       points           静止点の測定点
       tags             校正ページで入力した Tag の高さ・ロボット名 {id: {robot, antenna_z}}（設定ファイルの値の上書き。設定にない Tag の追加も）
+      anchor_set       Anchor の id の並び（設定ページで台数・ID を変えたとき。null なら設定ファイルの組。座標は anchors に入る）
+      solver           測位の設定の上書き {キー: 値}（設定ファイルの値と同じものは入れない）
+      field            フィールドの図の大きさ [w, h]（null なら設定ファイルの形の大きさ）
     path が空か readonly なら、メモリの上だけで保存しない（再生のとき）"""
 
     def __init__(self, path: str | None = None, readonly: bool = False):
@@ -354,6 +481,9 @@ class CalibStore:
         self.points: list[dict] = []
         self.references: list[dict] | None = None      # 校正ページで決めた基準点（設定ファイルの値の上書き）
         self.tags: dict[int, dict] = {}                # 校正ページで入力した Tag の高さ・ロボット名（設定ファイルの値の上書き）
+        self.anchor_set: list[int] | None = None       # 設定ページで決めた Anchor の組（id の並び。null なら設定ファイルの組）
+        self.solver: dict = {}                         # 設定ページで変えた測位の設定（設定ファイルの値の上書き）
+        self.field: list[float] | None = None          # 設定ページで決めた図の大きさ
         self.saved_at: str | None = None
         self.note: str | None = None          # 読み込めなかった理由
 
@@ -371,6 +501,13 @@ class CalibStore:
             self.offsets = None if not o else {int(k): _finite(v) for k, v in o.items()}
             self.references = clean_references(d["references"]) if d.get("references") else None
             self.tags = clean_tags([dict(id=k, **v) for k, v in d["tags"].items()]) if d.get("tags") else {}
+            ids = d.get("anchor_set")
+            self.anchor_set = None if not ids else [int(k) for k in ids]
+            self.solver = clean_solver(d.get("solver") or {}, strict=False)      # 知らない・おかしな項目は捨てる（ほかの設定は残す）
+            try:
+                self.field = clean_field(d["field"]) if d.get("field") else None
+            except ValueError:
+                self.field = None
             self.saved_at = d.get("saved_at")
         except (OSError, ValueError, TypeError, AttributeError) as e:
             self.note = f"{self.path} を読めません: {e}"  # ja: 校正ページに出す文
@@ -385,7 +522,8 @@ class CalibStore:
                  anchors=None if self.anchors is None else {str(k): v for k, v in sorted(self.anchors.items())},
                  offsets=None if self.offsets is None else {str(k): v for k, v in sorted(self.offsets.items())},
                  references=self.references, points=self.points,
-                 tags={str(k): v for k, v in sorted(self.tags.items())})
+                 tags={str(k): v for k, v in sorted(self.tags.items())},
+                 anchor_set=self.anchor_set, solver=self.solver, field=self.field)
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:

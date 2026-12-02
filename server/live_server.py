@@ -137,7 +137,22 @@ class Live:
         calib_file = LG.derived_path(self.calib_base, name, self.leagues)
         self.store = C.CalibStore(calib_file, self.calib_readonly)
         self.store.load()
-        if self.store.anchors:
+        anchor_set_used = False
+        if self.store.anchor_set:
+            # 設定ページで台数・ID を変えている: その組にする。座標は 保存した値 → 設定ファイルの値 の順。どちらにもない id は捨てる
+            base = {a["id"]: list(a["pos"]) for a in self.cfg["anchors"]}
+            saved = self.store.anchors or {}
+            use = [dict(id=i, pos=list(saved.get(i) or base[i])) for i in self.store.anchor_set if saved.get(i) or i in base]
+            dropped = [i for i in self.store.anchor_set if not (saved.get(i) or i in base)]
+            if dropped:
+                self.note(f"座標が分からない Anchor は使いません: {dropped}（{calib_file}）")  # ja: 校正ページのデバッグ欄に出す文
+            if len(use) >= C.ANCHOR_MIN:
+                self.cfg["anchors"] = use
+                anchor_set_used = True
+                self.note(f"設定ページで決めた Anchor の組を使います: {calib_file}（Anchor {[a['id'] for a in use]}）")  # ja: 校正ページのデバッグ欄に出す文
+            else:
+                self.note(f"設定ページで決めた Anchor の組は {C.ANCHOR_MIN} 台に満たないので使いません: {calib_file}")  # ja: 校正ページのデバッグ欄に出す文
+        if self.store.anchors and not anchor_set_used:
             known = {a["id"] for a in self.cfg["anchors"]}
             for a in self.cfg["anchors"]:
                 if a["id"] in self.store.anchors:
@@ -156,6 +171,11 @@ class Live:
             for tid, v in self.store.tags.items():
                 self._put_cfg_tag(tid, v)
             self.note(f"校正ページで入力した Tag の高さを使います: {calib_file}（Tag {sorted(self.store.tags)}）")  # ja: 校正ページのデバッグ欄に出す文
+        # 設定ページで変えた測位の設定（設定ファイルの値の上書き）。「戻す」で戻るよう、設定ファイルの値を覚えておく
+        self.cfg_solver0 = {sp["key"]: copy.deepcopy(self.cfg["solver"].get(sp["key"], sp["default"])) for sp in C.SOLVER_SPECS}
+        if self.store.solver:
+            self.cfg["solver"].update(self.store.solver)
+            self.note(f"設定ページで変えた測位の設定を使います: {calib_file}（{', '.join(sorted(self.store.solver))}）")  # ja: 校正ページのデバッグ欄に出す文
         if self.store.note:
             self.note(self.store.note)
         self.srv = Server(self.cfg)
@@ -170,6 +190,10 @@ class Live:
             print(f"WARNING: cannot read the field shape (the field map will be plain): {e}", file=sys.stderr, flush=True)
             self.field_map = None
             self.field = [float(v) for v in self.cfg.get("field", [12.0, 8.0])]
+        self.field0 = list(self.field)          # 設定ファイル（リーグの形）の大きさ。「戻す」で戻るもの
+        if self.store.field:
+            self.field = list(self.store.field)
+            self.note(f"設定ページで決めたフィールドの大きさを使います: {self.field[0]:g} × {self.field[1]:g} m")  # ja: 校正ページのデバッグ欄に出す文
         cal = self.cfg.get("calibration", {})
         self.move_thr = cal.get("move_alert_m", 0.05)
         # 基準点補正の値の保存先
@@ -375,7 +399,7 @@ class Live:
             tot, ref, rate = self._rates(now)
             s = self.srv
             # Anchor
-            moves = s.twr.move_check(self.move_thr)
+            moves = {k: v for k, v in s.twr.move_check(self.move_thr).items() if k[0] in s.anc and k[1] in s.anc}
             anchors = []
             for a in self.cfg["anchors"]:
                 aid = a["id"]
@@ -699,10 +723,11 @@ class Live:
             override = dict(active=self.store.anchors is not None, saved_at=self.store.saved_at,
                             persistent=bool(self.store.path and not self.store.readonly))
             lag = float(s.s.get("output_lag_s", 0.0))
+            setup = self._setup_state()
             autocal = dict(epochs=len(self.collector.epochs), min_epochs=self.AUTOCAL_MIN_EPOCHS,
                            nodes={f"{'ref' if k[0] == P.NODE_REF else 'tag'}{k[1]}": sum(1 for e in self.collector.epochs if e["node"] == k)
                                   for k in sorted({e["node"] for e in self.collector.epochs})},
-                           twr_pairs=len(s.twr.pair_distances(min_samples=self._calib_limits()[1])),
+                           twr_pairs=sum(1 for k in s.twr.pair_distances(min_samples=self._calib_limits()[1]) if k[0] in s.anc and k[1] in s.anc),
                            link_correction=bool(s.link_corr), result=self.autocal_result,
                            offsets={str(k): v for k, v in sorted((self.cfg.get("range_offsets") or {}).items())})
         n_ant, n_pos, ps, ds = self._calib_limits()
@@ -712,7 +737,7 @@ class Live:
                     antenna=C.solve_antenna(rows, anc, cur, n_ant),
                     positions=C.solve_positions(rows, anc, n_pos, ps, ds),
                     override=override, reference=reference, static=static, points=points, output_lag_s=lag,
-                    autocal=autocal)
+                    autocal=autocal, setup=setup)
 
     def debug_state(self) -> dict:
         """デバッグ画面用の内部状態"""
@@ -740,7 +765,9 @@ class Live:
                                  round(math.sqrt(max(float(ekf.P[0, 0] + ekf.P[1, 1]), 0.0)), 3)))
             links = []
             for (i, j), (med, n) in sorted(s.twr._median.items()):
-                D = float(np.linalg.norm(s.anc[i] - s.anc[j])) if i in s.anc and j in s.anc else None
+                if i not in s.anc or j not in s.anc:
+                    continue         # 設定にない Anchor（組を減らしたあとも電波は届く）は出さない
+                D = float(np.linalg.norm(s.anc[i] - s.anc[j]))
                 links.append(dict(i=i, j=j, median=med, n=n, design=D, excess=None if D is None else med - D))
             conf = dict(cfg_ver=self.cfg["cfg_ver"], league=self.league, anchors=copy.deepcopy(self.cfg["anchors"]),
                         reference=copy.deepcopy(self.cfg["reference"]), references=self._cfg_refs(), solver=copy.deepcopy(self.cfg["solver"]),
@@ -752,9 +779,12 @@ class Live:
                         override=self.store.anchors is not None, packets=self.packets, bytes=self.bytes,
                         events=[dict(t=t, text=x) for t, x in list(self.events)[-100:]])
 
-    def _rebuild_solver(self):
-        """Anchor 座標を変えたあとの作り直し（lock を持っているときに呼ぶ）。
-        測位の状態・DS-TWR・基準点バイアスは捨てる（古い座標で学習した値は使えない）"""
+    def _rebuild_solver(self, keep_bias: bool = False) -> bool:
+        """Anchor 座標・測位の設定を変えたあとの作り直し（lock を持っているときに呼ぶ）。
+        測位の状態・DS-TWR は捨てる。基準点バイアスは、Anchor 座標を変えたときは捨てる（古い座標で学習した値は使えない）が、
+        測位の設定だけを変えたとき（keep_bias）は残す。残せたら True（Anchor・基準点・距離オフセット・リンク補正の有無が
+        学習したときと違えば load_bias が断るので、そのときは捨てて False）"""
+        state = self.srv.bias_state() if keep_bias else None
         self.srv = Server(self.cfg)
         self.srv.collector = self.collector
         self.hist.clear()
@@ -764,10 +794,13 @@ class Live:
         self.heading_est.clear()
         self.heading_now.clear()
         self.static.cancel()
+        if state is not None and self.srv.load_bias(state) is None:
+            return True            # 基準点バイアスは残した（保存した値・保存した時刻の表示もそのまま）
         self.bias_loaded = None
         self.bias_saved_at = None
         self.bias_note = None
         self._bias_saved_n = None
+        return False
 
     def _after_rebuild(self):
         if self.bias_file and not self.bias_readonly and os.path.exists(self.bias_file):
@@ -824,9 +857,119 @@ class Live:
             self.store.save()
         self._after_rebuild()
 
+    def calib_set_anchors(self, values) -> list:
+        """Anchor の組をまるごと置き換える（台数・ID・座標。設定ページから）。追加・削除・移動のどれでもよい。
+        測位の状態と基準点バイアスは作り直し、設定ファイルは書き換えず calibration.json に保存して次の起動でも使う"""
+        new = C.clean_anchor_set(values)
+        ids = [a["id"] for a in new]
+        with self.lock:
+            if set(ids) != {a["id"] for a in self.cfg["anchors"]}:
+                self.collector.clear()            # 集めた観測は、別の組の Anchor のもの
+                self.autocal_result = None
+            self.cfg["anchors"] = [dict(id=a["id"], pos=list(a["pos"])) for a in new]
+            self._rebuild_solver()
+            # 設定ファイルと同じ id の並びなら、組の上書きは要らない（座標の上書きだけ）
+            self.store.anchor_set = None if set(ids) == {a["id"] for a in self.cfg_anchors0} else ids
+            self.store.anchors = {a["id"]: list(a["pos"]) for a in self.cfg["anchors"]}
+            self.store.save()
+        self._after_rebuild()
+        self.note(f"Anchor の組を {len(new)} 台にしました（測位の状態と基準点バイアスは作り直し）: " +  # ja: 校正ページのデバッグ欄に出す文
+                  ", ".join(f"A{a['id']} ({a['pos'][0]:.3f}, {a['pos'][1]:.3f}, {a['pos'][2]:.3f})" for a in new))
+        return [dict(id=a["id"], pos=list(a["pos"])) for a in new]
+
+    @staticmethod
+    def _solver_cast(sp: dict, v):
+        if sp["kind"] == "bool":
+            return bool(v)
+        return int(round(float(v))) if sp["kind"] == "int" else float(v)
+
+    def _solver_rows(self) -> list:
+        """設定ページの「測位の設定」（lock を持っているときに呼ぶ）。value はいまの値、default は設定ファイルの値"""
+        rows = []
+        for sp in C.SOLVER_SPECS:
+            raw = self.cfg["solver"].get(sp["key"], sp["default"])
+            d_raw = self.cfg_solver0[sp["key"]]
+            rows.append(dict(sp, value=self._solver_cast(sp, raw), default=self._solver_cast(sp, d_raw), changed=bool(raw != d_raw)))
+        return rows
+
+    def calib_set_solver(self, values) -> list:
+        """測位の設定を変える（設定ページから。一部だけでよい）。測位の状態は作り直すが、学習した基準点バイアスは残す。
+        設定ファイルは書き換えず calibration.json に保存して次の起動でも使う。設定ファイルの値と同じにした項目は上書きから外す"""
+        new = C.clean_solver(values)
+        if not new:
+            raise ValueError("変える設定がありません")  # ja: 校正ページに出すエラー文
+        with self.lock:
+            for k, v in new.items():
+                self.cfg["solver"][k] = v
+                if v == self.cfg_solver0[k]:
+                    self.store.solver.pop(k, None)
+                else:
+                    self.store.solver[k] = v
+            kept = self._rebuild_solver(keep_bias=True)
+            self.store.save()
+            rows = self._solver_rows()
+        if not kept:
+            self._after_rebuild()
+        self.note("測位の設定を変えました（測位の状態は作り直し、" + ("基準点バイアスは残しました" if kept else "基準点バイアスは使えなくなったので消しました") +  # ja: 校正ページのデバッグ欄に出す文
+                  "）: " + ", ".join(f"{k}={v:g}" if not isinstance(v, bool) else f"{k}={'ON' if v else 'OFF'}" for k, v in new.items()))
+        return rows
+
+    def calib_revert_solver(self, keys=None) -> list:
+        """測位の設定を設定ファイルの値に戻す（keys を省くと全部）。測位の状態は作り直し、基準点バイアスは残す"""
+        if keys is None:
+            keys = [sp["key"] for sp in C.SOLVER_SPECS]
+        elif not isinstance(keys, list) or any(k not in C.SOLVER_SPEC_BY_KEY for k in keys):
+            raise ValueError("keys は設定名の配列にしてください")  # ja: 校正ページに出すエラー文
+        with self.lock:
+            for k in keys:
+                self.cfg["solver"][k] = copy.deepcopy(self.cfg_solver0[k])
+                self.store.solver.pop(k, None)
+            kept = self._rebuild_solver(keep_bias=True)
+            self.store.save()
+            rows = self._solver_rows()
+        if not kept:
+            self._after_rebuild()
+        self.note("測位の設定を設定ファイルの値に戻しました: " + (", ".join(keys) if keys else "なし"))  # ja: 校正ページのデバッグ欄に出す文
+        return rows
+
+    def calib_set_field(self, w, h) -> list:
+        """フィールドの図の大きさを変えて保存する（設定ページから。図だけ。測位には使わない）"""
+        size = C.clean_field([w, h])
+        with self.lock:
+            self.field = size
+            self.store.field = None if size == self.field0 else list(size)
+            self.store.save()
+        self.note(f"フィールドの大きさを {size[0]:g} × {size[1]:g} m にしました")  # ja: 校正ページのデバッグ欄に出す文
+        return list(size)
+
+    def calib_revert_field(self) -> list:
+        with self.lock:
+            self.field = list(self.field0)
+            self.store.field = None
+            self.store.save()
+        self.note("フィールドの大きさを設定ファイルの値に戻しました")  # ja: 校正ページのデバッグ欄に出す文
+        return list(self.field)
+
+    def _setup_state(self) -> dict:
+        """設定ページの「いま変えられるもの」（lock を持っているときに呼ぶ。形は docs/SETUP_API.md）"""
+        cur = [dict(id=a["id"], pos=list(a["pos"])) for a in self.cfg["anchors"]]
+        cfg0 = [dict(id=a["id"], pos=list(a["pos"])) for a in self.cfg_anchors0]
+
+        def key(rows):
+            return sorted((r["id"], tuple(round(float(v), 4) for v in r["pos"])) for r in rows)
+        return dict(
+            anchors=cur, anchors_config=cfg0, anchors_overridden=key(cur) != key(cfg0),
+            anchor_limits=dict(min=C.ANCHOR_MIN, max=C.ANCHOR_MAX, min_gap_m=C.ANCHOR_MIN_GAP_M, id_max=C.ANCHOR_ID_MAX,
+                               z_max=C.ANCHOR_Z_MAX),
+            field=list(self.field), field_config=list(self.field0), field_overridden=list(self.field) != list(self.field0),
+            solver=self._solver_rows(), solver_groups=copy.deepcopy(C.SOLVER_GROUPS))
+
     def calib_revert_positions(self):
         """校正した Anchor 座標をやめて、設定ファイルの座標に戻す"""
         with self.lock:
+            if {a["id"] for a in self.cfg["anchors"]} != {a["id"] for a in self.cfg_anchors0}:
+                self.collector.clear()            # 集めた観測は、別の組の Anchor のもの
+                self.autocal_result = None
             self.cfg["anchors"] = copy.deepcopy(self.cfg_anchors0)
             if self.cfg_offsets0 is None:
                 self.cfg.pop("range_offsets", None)
@@ -834,10 +977,11 @@ class Live:
                 self.cfg["range_offsets"] = copy.deepcopy(self.cfg_offsets0)
             self._rebuild_solver()
             self.store.anchors = None
+            self.store.anchor_set = None
             self.store.offsets = None
             self.store.save()
         self._after_rebuild()
-        self.note("Anchor 座標（と自己校正の距離オフセット）を設定ファイルの値に戻しました（測位の状態と基準点バイアスは作り直し）")  # ja: 校正ページのデバッグ欄に出す文
+        self.note("Anchor の組・座標（と自己校正の距離オフセット）を設定ファイルの値に戻しました（測位の状態と基準点バイアスは作り直し）")  # ja: 校正ページのデバッグ欄に出す文
 
     # ---- 自動校正（測量なし。simulator/uwbsim/selfcal.py）----
     AUTOCAL_MIN_EPOCHS = 150
@@ -849,8 +993,9 @@ class Live:
         with self.lock:
             epochs = self.collector.snapshot()
             n_pos = self._calib_limits()[1]
-            twr = {k: v[0] for k, v in self.srv.twr.pair_distances(min_samples=n_pos).items()}
             anchors = [dict(id=a["id"], pos=list(a["pos"])) for a in self.cfg["anchors"]]
+            ids = {a["id"] for a in anchors}
+            twr = {k: v[0] for k, v in self.srv.twr.pair_distances(min_samples=n_pos).items() if k[0] in ids and k[1] in ids}
             margin = float(self.cfg.get("calibration", {}).get("anchor_margin_m", 0.3))
             sol = self.cfg["solver"]
         z = {a["id"]: float(a["pos"][2]) for a in anchors}
@@ -1057,6 +1202,16 @@ def calib_action(live: Live, name: str, body: dict) -> dict:
     if name == "revert_positions":
         live.calib_revert_positions()
         return {}
+    if name == "set_anchors":
+        return dict(anchors=live.calib_set_anchors(body.get("anchors")))
+    if name == "set_solver":
+        return dict(solver=live.calib_set_solver(body.get("values")))
+    if name == "revert_solver":
+        return dict(solver=live.calib_revert_solver(body.get("keys")))
+    if name == "field":
+        return dict(field=live.calib_set_field(body.get("w"), body.get("h")))
+    if name == "revert_field":
+        return dict(field=live.calib_revert_field())
     if name == "autocal_run":
         return dict(result=live.autocal_run(bool(body.get("use_rough", True))))
     if name == "autocal_apply":
@@ -1130,7 +1285,7 @@ def make_handler(live: Live):
             if self.path in ("/", "/index.html"):
                 with open(os.path.join(WEB, "index.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
-            if self.path in ("/calibration", "/calibration/"):
+            if self.path in ("/calibration", "/calibration/", "/setup", "/setup/"):     # 設定ページ（/setup が今の名前。/calibration は今までの名前）
                 with open(os.path.join(WEB, "calibration.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             if self.path == "/field3d.json":      # フィールド CAD の部品（3D 表示用。simulator/tools/step_boxes.py で作る）
