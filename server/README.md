@@ -9,7 +9,7 @@ Tag・基準点（`rpi-tagd/` の uwb-tagd）から UDP で届く生データを
 **初回だけ**（依存は numpy と PyYAML）:
 ```bash
 pip install numpy pyyaml
-./install-launcher.sh        # アプリメニューに「CoRE 測位」を入れる（任意。このユーザーだけ・root 不要）
+./install-launcher.sh        # アプリメニューに「CoRE 測位（設定ページ版）」を入れる（任意。このユーザーだけ・root 不要）。Aggregator の「CoRE 測位」とは別の項目
 ```
 
 **起動** — デスクトップアプリ（端末もブラウザも使わず、専用のウィンドウで開く）:
@@ -107,6 +107,7 @@ python3 live_server.py --league core-1     # 起動時のリーグ（CoRE-1 / Co
 | `GET /api/tags` | Tag・基準点ノードの台帳（取得元の IP・ポート・初めて見た時刻・報告の数と Hz・UDP 損失・NLOS・高さと、その高さの出どころ `config` / `entered` / `none`・状態）。設定にない Tag は `registered: false`・`status: UNREGISTERED` で出る。`/api/state` の `nodes[].ip` にも取得元が出る。配信 API（`/api/robots` など）には IP は出さない |
 | `GET /api/debug` | デバッグ用の内部状態（カウンタ・Anchor・ノード・EKF・リンク・設定・イベント） |
 | `POST /api/calib/<操作>` | 校正ページの操作（`reset_samples` `apply_positions` `set_positions` `revert_positions` `antenna_current` `reference_correction` `reset_bias` `save_bias` `points` `tags` `tags_revert` `static_start` `static_cancel` `static_clear`）。`Content-Type: application/json` が必要（別のサイトのページからの POST を断るため）。本体は `live_server.py` の `calib_action()` |
+| `POST /api/dummy` | `{"on": true}` ダミー（動くロボットの偽の位置）を入れる・切る。**何も接続されていないとき（報告が 3 秒ない）だけ**入れられる（本物が来ているときは 409。ダミーの途中で本物が来たら自動で切れる）。`mode` は `DUMMY` になり、配信にも出る。ダッシュボードのフッタの `DUMMY` ボタン。`docs/API.md` |
 | `POST /api/field` | `{"w": 2.0, "h": 1.3}` ダッシュボードの図の大きさ [m] を変える。画面から変えるのは設定ページの「フィールドと測位」（保存されて次の起動でも使う。`POST /api/calib/field`）。表示だけで測位には影響しない。サーバを起動し直すと設定の `field` に戻る |
 
 ## 設定ページで変えられるもの（Anchor の台数など。`/setup`、`/calibration` も同じページ）
@@ -120,6 +121,10 @@ API の形は `../docs/SETUP_API.md`（内部向け。予告なく変えてよ�
 | フィールドの大きさ | `field`、`revert_field` | 図の大きさだけ（測位には使わない） |
 | 基準点・Tag | `references`、`tags`（以前からある） | 以前のとおり |
 
+- **Tag・基準点の取得元 IP の予定**（2026-12-02）: 設定ページの Tag の表の「予定の IP」に、RPi の IP を報告が来る前に登録して保存しておける（`calibration.json`、リーグごと。「Tag を追加」でも入れられる）。
+  報告が来ると、実際の取得元と照らして「一致」「予定と違う」を出し、違う IP から来たときはデバッグのイベントとライブ画面の WARNING にも出る。測位には使わない（違う IP の報告も、そのまま使う）。
+  RPi をつないだあとは「いまの取得元をすべて予定にする」（`POST /api/calib/adopt_ips`）でまとめて保存できる。基準点ノードも同じ。試験: `python3 test_ip_presets.py ../simulator/out/raw.log`
+- **ダミー**（動くロボットの偽の位置）: Aggregator にあったものを、2026-12-02 にこちらへ移した。ダッシュボードのフッタの `DUMMY`。試験: `python3 test_dummy.py ../simulator/out/raw.log`
 - Anchor の台数を減らしても、減らした Anchor の電波は届き続ける（電源を切らなければ）。サーバは設定にない Anchor を測位にも、ダッシュボードの Anchor・ペアにも使わない
 - ダッシュボードの `ANCHORS n/N` の N は、設定の Anchor の台数。配信の `min_anchors`（degraded の判定）は、台数より多く指定されていても台数でおさえる（4 台で `min_anchors` が 5 でも、4 台とも届いていれば `ok`）
 - 試験: `python3 test_setup.py ../simulator/out/raw.log`（6 台 → 4 台 → 6 台、保存・リーグごとのファイル、おかしな指定、4 台での精度 RMS 5.8 cm、測位の設定、HTTP）

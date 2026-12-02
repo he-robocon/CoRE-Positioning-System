@@ -29,6 +29,7 @@ header { display: flex; align-items: center; padding: 0 24px; gap: 16px; min-wid
 #leagueBtns button:disabled { opacity: .5; cursor: wait; }
 .title { font-size: 26px; font-weight: 700; letter-spacing: .1em; white-space: nowrap; }
 .mode { font-size: 26px; font-weight: 700; color: var(--orange); letter-spacing: .06em; }
+.mode.dummy { background: var(--amber); color: #1A1200; padding: 0 14px; border-radius: 10px; }
 .hright { margin-left: auto; display: flex; align-items: center; gap: 12px; min-width: 0; position: relative; }
 .chip { height: 44px; padding: 0 18px; border-radius: 10px; display: flex; align-items: center; gap: 10px;
         font: 600 15px Montserrat, sans-serif; letter-spacing: .08em; background: var(--card); border: 2px solid var(--border);
@@ -147,6 +148,8 @@ footer .right { margin-left: auto; }
 .fbtn { height: 26px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--muted);
   font: 700 11px Montserrat, sans-serif; letter-spacing: .14em; cursor: pointer; }
 .fbtn:hover, .fbtn[aria-expanded="true"] { color: var(--text); border-color: var(--orange); }
+.fbtn.on { background: var(--amber); border-color: var(--amber); color: #1A1200; }
+.fbtn:disabled { opacity: .4; cursor: not-allowed; }
 .mark { display: flex; align-items: center; gap: 8px; }
 .mark input { width: 120px; height: 30px; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
               color: var(--text); font: 600 13px Montserrat; letter-spacing: .08em; padding: 0 10px; text-transform: uppercase; }
@@ -247,6 +250,7 @@ footer .right { margin-left: auto; }
         <p class="hint">MARK writes a label (P1, P2 ...) into the log. MOVE marks the time just before you lift the tag, so that stretch is left out of the evaluation (fieldtest/evaluate_points.py).</p>
       </div>
     </div>
+    <button type="button" class="fbtn" id="dummyBtn" aria-pressed="false" title="Show made-up robots moving on the field (also in the distribution API). Only when nothing is connected.">DUMMY</button>
     <span class="rec" id="fRec"><span class="dot"></span>REC</span>
     <span id="fMarks"></span>
     <span class="right" id="fClock"></span>
@@ -341,7 +345,7 @@ function drawField() {
   // border
   line([[0, 0], [FW, 0], [FW, FH], [0, FH], [0, 0]], C.field, 2.5, 1, 24);
   if (!state) return;
-  $("mapSize").textContent = `${leagueLabel()}  ${FW} x ${FH} m`;
+  $("mapSize").textContent = `${state.mode === "DUMMY" ? "DUMMY DATA  " : ""}${leagueLabel()}  ${FW} x ${FH} m`;
 
   // anchors
   g.font = "600 15px Montserrat";
@@ -439,7 +443,7 @@ function draw3D(cv, w, h, g) {
   }
   path3([[0, 0, 0], [FW, 0, 0], [FW, FH, 0], [0, FH, 0], [0, 0, 0]], C.field, 2.5);
   if (!state) return;
-  $("mapSize").textContent = `${leagueLabel()}  ${FW} x ${FH} m  ·  3D`;
+  $("mapSize").textContent = `${state.mode === "DUMMY" ? "DUMMY DATA  " : ""}${leagueLabel()}  ${FW} x ${FH} m  ·  3D`;
   // trails and uncertainty circles on the floor
   for (const t of state.tags) {
     if (t.x === null) continue;
@@ -605,9 +609,32 @@ function health(st) {
   const worstOf = (list) => list.reduce((m, i) => Math.max(m, i.sev), 0);
   const aCls = as.some((a) => a.moved) || (as.length && aOn === 0) ? 2 : aOn < as.length ? 1 : 0;
   const nodeIssues = st.nodes.map(nodeIssue);
-  return { as, aOn, aCls, ref, tTrack, tSeen: seen.length, sys, all, worst: worstOf(all), sysWorst: worstOf(sys),
-           nodesOk: nodeIssues.filter((i) => !i).length, nodesCls: worstOf(nodeIssues.filter(Boolean)), sysKey: sys.map((i) => i.key).sort().join("|") };
+  const res = { as, aOn, aCls, ref, tTrack, tSeen: seen.length, sys, all, worst: worstOf(all), sysWorst: worstOf(sys),
+                nodesOk: nodeIssues.filter((i) => !i).length, nodesCls: worstOf(nodeIssues.filter(Boolean)), sysKey: sys.map((i) => i.key).sort().join("|") };
+  // dummy robots: nothing is connected on purpose, so the offline anchors are not problems; say that the data is made up instead
+  if (st.mode === "DUMMY") return Object.assign(res, { sys: [], all: [{ sev: 1, key: "dummy", text: "DUMMY DATA (made up)" }], worst: 1, sysWorst: 0, aCls: 0, nodesCls: 0, sysKey: "dummy" });
+  return res;
 }
+
+/* ---- dummy robots (made-up robots moving on the field; only while nothing is connected) ---- */
+function renderDummy(st) {
+  const d = st.dummy || { on: false, available: false, reason: "" }, b = $("dummyBtn");
+  b.classList.toggle("on", d.on);
+  b.setAttribute("aria-pressed", d.on ? "true" : "false");
+  b.disabled = !d.on && !d.available;
+  b.textContent = d.on ? "DUMMY ON" : "DUMMY";
+  b.title = d.on ? "Click to turn the made-up robots off"
+    : d.available ? "Show made-up robots moving on the field (also in the distribution API, with mode DUMMY). Only when nothing is connected."
+    : d.reason;
+}
+$("dummyBtn").addEventListener("click", async () => {
+  const on = !(state && state.dummy && state.dummy.on);
+  if (on && !confirm("Show DUMMY robots?\n\nThey are made up, not real measurements. The distribution API also gets them (mode DUMMY).\nDo not use this during a real match.")) return;
+  $("dummyBtn").disabled = true;
+  const r = await fetch("/api/dummy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) })
+    .then((r) => r.json()).catch(() => ({ ok: false, error: "connection lost" }));
+  if (!r.ok) alert("Cannot change dummy data: " + String(r.error || "error"));
+});
 
 /* ---- pop-over windows ---- */
 function closePops() {
@@ -648,6 +675,8 @@ function statusPopHtml(st, h) {
 function render() {
   const st = state, h = health(st);
   $("mode").textContent = st.mode;
+  $("mode").classList.toggle("dummy", st.mode === "DUMMY");
+  renderDummy(st);
   renderLeagues();
 
   // header: one status pill (quiet when fine) and the glow line under the header

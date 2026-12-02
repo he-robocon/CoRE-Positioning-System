@@ -27,9 +27,9 @@ sleep 0.3
 [ "$(servers $H)" = 0 ] || fail "終わったあとにサーバが残っている"
 
 # 2. 設定・ログがなければ、起動せずに理由を言って止まる
-./desktop_app.py --check -c /nonexistent.yaml >"$tmp/o" 2>&1 && fail "存在しない設定で成功した"
+./desktop_app.py --check -p $H -u $U -c /nonexistent.yaml >"$tmp/o" 2>&1 && fail "存在しない設定で成功した"
 grep -q "Config file not found" "$tmp/o" || fail "設定がない理由が出ない"
-./desktop_app.py --check -r /nonexistent.log >"$tmp/o" 2>&1 && fail "存在しないログで成功した"
+./desktop_app.py --check -p $H -u $U -r /nonexistent.log >"$tmp/o" 2>&1 && fail "存在しないログで成功した"
 grep -q "Replay log not found" "$tmp/o" || fail "ログがない理由が出ない"
 
 # 3. 別のものが使っているポートでは、理由を言って止まる
@@ -60,13 +60,13 @@ wait_up $H || { cat "$tmp/o"; fail "アプリ経由でサーバが立ち上が�
 kill -TERM $app
 for _ in $(seq 1 30); do [ "$(servers $H)" = 0 ] && break; sleep 0.2; done
 [ "$(servers $H)" = 0 ] || fail "SIGTERM のあとにサーバが残っている"
-pkill -f "[u]ser-data-dir=.*core-positioning-system/chrome-profile" 2>/dev/null   # 開いてしまった Chrome のウィンドウ
+pkill -f "[u]ser-data-dir=.*core-positioning-setup/chrome-profile" 2>/dev/null   # 開いてしまった Chrome のウィンドウ
 wait $app 2>/dev/null
 
 # 7. 起動アイコン: 端末なし・Exec がアプリ・フォーマットが正しい
 apps="$tmp/apps"
 APPS_DIR=$apps ./install-launcher.sh >/dev/null || fail "install-launcher.sh が失敗した"
-f="$apps/core-positioning-server.desktop"
+f="$apps/core-positioning-setup.desktop"
 grep -q "^Terminal=false" "$f" || fail "端末つきになっている"
 grep -q "^Exec=$(pwd)/desktop_app.py\$" "$f" || fail "Exec がデスクトップアプリでない"
 grep -q "desk_server.yaml" "$f" || fail "机の上の試験の起動項目がない"

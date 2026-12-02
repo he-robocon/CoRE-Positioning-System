@@ -14,6 +14,16 @@
 
 「設定ファイルの値に戻す」は、`revert_positions`（Anchor の台数・座標。既存の動作に台数も含める）、`revert_solver`、`revert_field`。
 
+## Tag・基準点の取得元 IP の予定（2026-12-02。報告が来る前に登録して保存しておける）
+- `POST /api/calib/tags` の `values[]` に `ip`（IPv4 / IPv6。空文字か null で予定を消す。**書かなければ今のまま**）。別の Tag と同じ IP は不可（`{"ok": false, "error": "…"}`）。保存は `calibration.json` の `tags[id].ip`（リーグごと）
+- `POST /api/calib/references` の `values[]` にも `ip`（書かなければ今のまま）。保存は `references[].ip`
+- `POST /api/calib/adopt_ips` `{"kind": "tag"|"ref", "ids": [..]|null}` — いま報告が来ている取得元の IP を、予定の IP として保存する（`ids` なしは、登録済みで取得元が分かるものすべて）。未登録・報告のないものは飛ばし、対象が 1 つもなければ 400。`{"adopted": {id: ip}}`
+- `GET /api/tags` の `tags[]`・`refs[]` に `expected_ip`（予定。なければ null）と `ip_status`: `none`（予定なし）／`waiting`（予定あり・まだ報告なし）／`match`（予定の IP から来ている）／`mismatch`（予定と違う IP からも、または違う IP だけ来ている）。`tags[]` には設定ファイルの予定 `ip_config` も
+- `GET /api/state` の `nodes[]` にも `expected_ip`・`ip_status`。予定と違う IP から報告が来ると、デバッグのイベントに残る（60 秒に 1 回まで）。**測位には使わない**（違う IP の報告も、そのまま使う）
+
+## ダミー
+`POST /api/dummy {"on": true|false}`（ダッシュボードの DUMMY ボタン）。何も接続されていないときだけ入れられる（409）。`GET /api/state` の `dummy: {on, available, reason}` と `mode: "DUMMY"`。`docs/API.md`
+
 ## `GET /api/calib` の `setup`（新しいキー。既存のキーは変えない）
 ```jsonc
 "setup": {

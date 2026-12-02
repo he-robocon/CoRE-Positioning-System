@@ -34,7 +34,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 TITLE = "CoRE Positioning"
 ICON = "network-wireless"
-APP_ID = "core-positioning-system"
+APP_ID = "core-positioning-setup"      # ウィンドウの識別名。CoRE-Positioning-Aggregator の desktop_app.py（core-positioning-system）と分ける（両方のアイコンを並べても混ざらないように）
 LOG_DIR = os.path.join(HERE, "logs")
 SERVER_LOG = os.path.join(LOG_DIR, "desktop_server.log")
 

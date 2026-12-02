@@ -54,6 +54,12 @@ ok server
 echo "== setup page backend (anchor count / ids / positions, solver settings, field size; saved per league)"; python3 server/test_setup.py simulator/out/raw.log >/tmp/t_setup_page.log 2>&1 || { tail -40 /tmp/t_setup_page.log; exit 1; }
 ok "setup page backend"
 
+echo "== tag source IP presets (register IPs before the RPis connect; match / mismatch; adopt)"; python3 server/test_ip_presets.py simulator/out/raw.log >/tmp/t_ip.log 2>&1 || { tail -40 /tmp/t_ip.log; exit 1; }
+ok "IP presets"
+
+echo "== dummy robots (made-up robots while nothing is connected)"; python3 server/test_dummy.py simulator/out/raw.log >/tmp/t_dummy.log 2>&1 || { tail -40 /tmp/t_dummy.log; exit 1; }
+ok "dummy robots"
+
 echo "== load test (11 nodes x 20 Hz, 3x real time, latency p99 <= 50 ms)"; python3 server/bench.py --quick --speeds 3 >/tmp/t_bench.log 2>&1 || { tail -40 /tmp/t_bench.log; exit 1; }
 ok "load test"
 

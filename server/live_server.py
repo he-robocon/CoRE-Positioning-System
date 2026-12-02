@@ -25,6 +25,8 @@ API:
   POST /api/league   {"league": "core-1"}  リーグ（CoRE-1 / CoRE-2）を切り替える（Content-Type: application/json が必要）。
                      フィールドの形・Anchor・基準点・Tag の一覧・校正・基準点バイアスがそのリーグのものになり、測位の状態は作り直す。
                      起動時のリーグは --league、なければ server.yaml の league、なければ simulator/config/leagues.yaml の default
+  POST /api/dummy    {"on": true}  ダミー（動くロボットの偽の位置）を入れる・切る。**何も接続されていない（Anchor・Tag・基準点からの報告が 3 秒ない）ときだけ**入れられる
+                     （本物のデータが来ているときは 409。ダミーの途中で本物が来たら自動で切れる）。モードは DUMMY になり、配信の mode も DUMMY
   GET  /api/tags     Tag・基準点ノードの台帳（取得元の IP・ポート・初めて見た時刻・報告の数・高さ・状態）。設定にない Tag（未登録）も出る
   POST /api/marker   {"label": "P1"}  試験の区切り（マーカー）を記録する。ログと同じ時刻で
                      <ログ名>.markers.jsonl に保存し、fieldtest/evaluate_points.py が区間分けに使う
@@ -69,9 +71,17 @@ from uwbsim.heading import HeadingEstimator  # noqa: E402
 import calibration as C  # noqa: E402
 import publish as PUB  # noqa: E402
 import registry as REG  # noqa: E402
+from dummy import DummyFrames  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 SUPERFRAME_HZ = 20.0
+
+
+DUMMY_IDLE_S = 3.0        # 報告が来なくなってから、この秒数たてば「何も接続されていない」とみなしてダミーを入れられる
+
+
+class DummyUnavailable(ValueError):
+    """本物のデータが来ているので、ダミーは入れられない"""
 
 
 def team_of(name: str) -> str:
@@ -81,6 +91,17 @@ def team_of(name: str) -> str:
     if "青" in n or "blue" in n:  # ja: チームの色の判定に使うデータ
         return "blue"
     return "neutral"
+
+
+def ip_status(expected, info) -> str:
+    """取得元 IP の予定と、実際の取得元の突き合わせ。none = 予定なし、waiting = 予定はあるがまだ報告が来ていない、
+    match = 予定の IP から（だけ）来ている、mismatch = 予定と違う IP からも（または、だけ）来ている"""
+    if not expected:
+        return "none"
+    if not info or not info.get("ip"):
+        return "waiting"
+    recent = [s["ip"] for s in info["sources"] if s["age"] <= REG.CONFLICT_S]
+    return "match" if info["ip"] == expected and all(ip == expected for ip in recent) else "mismatch"
 
 
 class Live:
@@ -109,6 +130,8 @@ class Live:
         # 向き（進行方向）と速度: 出力の位置から求める（uwbsim/heading.py）。Tag ごとの推定器と、最新の値
         self.heading_est: dict[int, HeadingEstimator] = {}
         self.heading_now: dict[int, dict] = {}
+        self.dummy_since = (0.0, "")                     # ダミーを入れた時刻（サーバ起動からの秒, 時計の文字列）
+        self.dummy_on = False                            # ダミー（動くロボットの偽の位置）を出しているか。何も接続されていないときだけ入れられる
         self.log = None
         self.log_name = ""
         self.markers = []                                # [(server_t, label)]
@@ -253,14 +276,69 @@ class Live:
     def now(self) -> float:
         return time.monotonic() - self.t0
 
+    # ---- ダミー（何も接続されていないときに、画面・配信・審判システムを試すための動くロボット）----
+    def _real_data_age(self, now: float) -> float | None:
+        """Anchor・Tag・基準点のどこかから最後に報告が来てからの秒数。一度も来ていなければ None。lock を持っているときに呼ぶ"""
+        ages = [now - ns.last_server_t for ns in self.srv.nodes.values()]
+        ages += [now - st["last_t"] for st in self.srv.anchor_status.values()]
+        return min(ages) if ages else None
+
+    def _dummy_blocked(self, now: float) -> bool:
+        age = self._real_data_age(now)
+        return age is not None and age < DUMMY_IDLE_S
+
+    def _dummy_clear(self):
+        """ダミーの軌跡・向きを消す（切ったあとの画面に、偽の跡が残らないように）。lock を持っているときに呼ぶ"""
+        self.trails.clear()
+        self.heading_now.clear()
+
+    def _dummy_active(self, now: float) -> bool:
+        """ダミーを出しているか。出している途中で本物のデータが来たら、混ざらないように自動で切る。lock を持っているときに呼ぶ"""
+        if self.dummy_on and self._dummy_blocked(now):
+            self.dummy_on = False
+            self._dummy_clear()
+            self.note("Dummy data turned OFF automatically: real data started arriving")
+        return self.dummy_on
+
+    def _dummy_state(self, now: float) -> dict:
+        active = self._dummy_active(now)
+        blocked = (not active) and self._dummy_blocked(now)
+        return dict(on=active, available=not blocked,
+                    reason="Real data is arriving, so dummy data is off. Dummy data is only for when nothing is connected." if blocked else "")
+
+    def _dummy_by_name(self, now: float) -> dict:
+        """ロボット名 → ダミーの行。ダミーのロボットは、設定の Tag の名前（RED 1 など）に合わせる。lock を持っているときに呼ぶ"""
+        names = [str(tc.get("robot", "")).upper() for tc in self.cfg["tags"]]
+        n = max(1, min(7, max(sum(x.startswith("RED") for x in names), sum(x.startswith("BLUE") for x in names))))
+        return {r["name"]: r for r in DummyFrames(n, field=tuple(self.field)).robots(now)}
+
+    def set_dummy(self, on) -> dict:
+        """ダミーを入れる・切る。何も接続されていないときだけ入れられる（DummyUnavailable）"""
+        if not isinstance(on, bool):
+            raise ValueError("on must be true or false")
+        with self.lock:
+            now = self.now()
+            if on and not self.dummy_on:
+                if self._dummy_blocked(now):
+                    raise DummyUnavailable(self._dummy_state(now)["reason"])
+                self.dummy_on = True
+                self.dummy_since = (now, self._wall_clock())
+                self.note("Dummy data ON (from the dashboard): the robots on screen and in the distribution are made up")
+            elif not on and self.dummy_on:
+                self.dummy_on = False
+                self._dummy_clear()
+                self.note("Dummy data OFF")
+            return self._dummy_state(now)
+
     # ---- 基準点の設定（複数）----
     def _cfg_refs(self) -> list:
         """設定の基準点の一覧 [{id, pos}]（references がなければ reference 1 つ）"""
-        return [dict(id=int(r["id"]), pos=[float(v) for v in r["pos"]])
+        return [dict(id=int(r["id"]), pos=[float(v) for v in r["pos"]], **({"ip": r["ip"]} if r.get("ip") else {}))
                 for r in (self.cfg.get("references") or [self.cfg["reference"]])]
 
     def _set_cfg_refs(self, refs: list):
-        self.cfg["references"] = [dict(id=int(r["id"]), pos=[float(v) for v in r["pos"]]) for r in refs]
+        self.cfg["references"] = [dict(id=int(r["id"]), pos=[float(v) for v in r["pos"]], **({"ip": r["ip"]} if r.get("ip") else {}))
+                                  for r in refs]
         self.cfg["reference"] = dict(self.cfg["references"][0])        # 互換: 最初の基準点
 
     def _wall_clock(self) -> str:
@@ -268,6 +346,12 @@ class Live:
         if self._wall[0] != sec:
             self._wall = (sec, time.strftime("%H:%M:%S"))
         return self._wall[1]
+
+    def _expected_ip(self, key) -> str | None:
+        """ノード key = (node_type, node_id) の、取得元 IP の予定（事前に登録した値。なければ None）。lock を持っているときに呼ぶ"""
+        if key[0] == P.NODE_REF:
+            return next((r.get("ip") for r in self._cfg_refs() if r["id"] == key[1]), None)
+        return next((t.get("ip") for t in self.cfg["tags"] if t["id"] == key[1]), None)
 
     def _track_source(self, data: bytes, t: float, addr):
         """報告の送り元ノードと取得元（IP）を台帳に記録する。新しいノード・取得元の変化はイベントに出す（lock を持っているときに呼ぶ）"""
@@ -289,6 +373,10 @@ class Live:
             elif t - self._conflict_noted.get(key, -1e9) > 60.0:
                 self._conflict_noted[key] = t
                 self.note(f"{name} が {old} と {new} の両方から報告されています（同じ id を 2 台が使っていませんか？）")  # ja: 校正ページのデバッグ欄に出す文
+        exp = self._expected_ip(key)
+        if exp and addr and addr[0] != exp and t - self._conflict_noted.get((key, "ip"), -1e9) > 60.0:      # 事前に登録した IP と違う
+            self._conflict_noted[(key, "ip")] = t
+            self.note(f"{name} が予定と違う IP（{addr[0]}）から報告しています（予定 {exp}）。別の RPi が同じ id を使っていませんか？")  # ja: 校正ページのデバッグ欄に出す文
 
     def feed(self, data: bytes, server_t: float | None = None, addr=None):
         """UDP の報告を 1 つ入れる。addr = 送り元の (ip, port)（再生など、なければ None）"""
@@ -370,6 +458,7 @@ class Live:
                         if (st := s.anchor_status.get(a["id"])) and now - st["last_t"] < 1.0)
             rn = [s.nodes.get((P.NODE_REF, r["id"])) for r in self._cfg_refs()]
             robots = []
+            dummy = self._dummy_by_name(now) if self._dummy_active(now) else None
             for tc in self.cfg["tags"]:
                 tid = tc["id"]
                 ns = s.nodes.get((P.NODE_TAG, tid))
@@ -377,7 +466,12 @@ class Live:
                 row = dict(id=tid, robot=tc.get("robot", ""), team=team_of(tc.get("robot", "")), x=None, y=None,
                            sigma=None, age=None, status="NO DATA",
                            rate=round(rate(tot["tags"].get(tid, 0), ref["tags"].get(tid, 0)), 1))
-                if last is not None:
+                d = dummy.get(str(tc.get("robot", "")).upper()) if dummy is not None else None
+                if d is not None:
+                    row.update(x=d["x"], y=d["y"], sigma=d["sigma_m"], age=d["age_ms"] / 1000, status="TRACKING", rate=d["rate_hz"],
+                               motion=dict(vx=d["vx"], vy=d["vy"], speed_mps=d["speed_mps"], heading_deg=d["heading_deg"],
+                                           heading_sigma_deg=d["heading_sigma_deg"], quality=d["heading_quality"]))
+                elif last is not None:
                     row.update(x=round(last[1], 3), y=round(last[2], 3), age=round(now - last[3], 2))
                     row["status"] = "TRACKING" if row["age"] < 1.0 else "STALE"
                     if tid in self.heading_now:
@@ -388,9 +482,11 @@ class Live:
                 elif ns is not None:
                     row["status"] = "ACQUIRING"
                 robots.append(row)
-            return dict(mode=self.mode, field=list(self.field), robots=robots,
+            if dummy is not None:       # ダミーの間は、Anchor・基準点も揃っているものとして出す（品質が degraded にならないように。mode は DUMMY）
+                fresh = len(self.cfg["anchors"])
+            return dict(mode="DUMMY" if dummy is not None else self.mode, field=list(self.field), robots=robots,
                         system=dict(anchors_fresh=fresh, anchors_total=len(self.cfg["anchors"]),
-                                    reference_online=any(n is not None and now - n.last_server_t < 1.0 for n in rn),
+                                    reference_online=True if dummy is not None else any(n is not None and now - n.last_server_t < 1.0 for n in rn),
                                     output_lag_s=float(self.srv.s.get("output_lag_s", 0.0))))
 
     def snapshot(self) -> dict:
@@ -418,6 +514,7 @@ class Live:
                 ))
             # Tag
             tags = []
+            dummy = self._dummy_by_name(now) if self._dummy_active(now) else None
             for tc in self.cfg["tags"]:
                 tid = tc["id"]
                 ns = s.nodes.get((P.NODE_TAG, tid))
@@ -425,7 +522,12 @@ class Live:
                 x = y = sig = None
                 status = "NO DATA"
                 age = None
-                if last is not None:
+                d = dummy.get(str(tc.get("robot", "")).upper()) if dummy is not None else None
+                if d is not None:
+                    x, y, sig, age, status = d["x"], d["y"], d["sigma_m"], d["age_ms"] / 1000, "TRACKING"
+                    self.trails[tid].append((round(x, 3), round(y, 3)))
+                    self.heading_now[tid] = dict(heading_deg=d["heading_deg"], speed_mps=d["speed_mps"])
+                elif last is not None:
                     age = now - last[3]
                     x, y = last[1], last[2]
                     status = "TRACKING" if age < 1.0 else "STALE"
@@ -441,7 +543,7 @@ class Live:
                     z=float(tc.get("antenna_z", 0.0)),       # 3D 表示用。測った値ではなく、設定した Tag のアンテナ高さ
                     x=None if x is None else round(x, 3), y=None if y is None else round(y, 3),
                     sigma=None if sig is None else round(sig, 3),
-                    rate=round(rate(tot["tags"].get(tid, 0), ref["tags"].get(tid, 0)), 1),
+                    rate=d["rate_hz"] if d is not None else round(rate(tot["tags"].get(tid, 0), ref["tags"].get(tid, 0)), 1),
                     age=None if age is None else round(age, 2), status=status,
                     trail=list(self.trails[tid]) if status == "TRACKING" else [],
                     heading=(self.heading_now.get(tid) or {}).get("heading_deg") if status == "TRACKING" else None,
@@ -453,9 +555,11 @@ class Live:
                 old = ref["nodes"].get(k, (0, 0))
                 total = ns.reports + ns.udp_lost
                 src = self.registry.info(k, now)
+                exp = self._expected_ip(k)
                 nodes.append(dict(
                     type="ref" if k[0] == P.NODE_REF else "tag", id=k[1],
                     ip=src["ip"] if src else None,         # 報告の取得元（UDP の送り元）。再生のときは None
+                    expected_ip=exp, ip_status=ip_status(exp, src),   # 取得元 IP の予定と、実際の取得元の照合（予定がなければ none）
                     report_hz=round(rate(ns.reports, old[0]), 1),
                     records_hz=round(rate(ns.records, old[1]), 1),
                     udp_loss=round(100.0 * ns.udp_lost / total, 2) if total else 0.0,
@@ -471,7 +575,8 @@ class Live:
                           delta=round(v["delta"], 4), moved=v["moved"]) for k, v in sorted(moves.items())]
             return dict(
                 api_version=1,
-                mode=self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
+                mode="DUMMY" if dummy is not None else self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
+                dummy=self._dummy_state(now),                                # ダミー（動くロボットの偽の位置）の状態。何も接続されていないときだけ入れられる
                 league=self.league_info(),                                   # いまのリーグ（CoRE-1 / CoRE-2）
                 leagues=[dict(id=i, label=LG.label(self.leagues, i)) for i in LG.ids(self.leagues)],   # 切り替えの候補
                 field=list(self.field),                                      # 図の大きさ [m]
@@ -494,12 +599,17 @@ class Live:
 
     # ---- Tag の台帳と高さ ----
     def _put_cfg_tag(self, tid: int, v: dict):
-        """設定の Tag の一覧に、id = tid の Tag の robot・antenna_z を入れる（なければ追加）"""
+        """設定の Tag の一覧に、id = tid の Tag の robot・antenna_z（と、書いてあれば取得元 IP の予定 ip）を入れる（なければ追加）"""
         for t in self.cfg["tags"]:
             if t["id"] == tid:
                 t["robot"], t["antenna_z"] = v["robot"], v["antenna_z"]
+                if "ip" in v:                      # 書いたときだけ（None なら予定を消す）
+                    if v["ip"]:
+                        t["ip"] = v["ip"]
+                    else:
+                        t.pop("ip", None)
                 return
-        self.cfg["tags"].append(dict(id=tid, robot=v["robot"], antenna_z=v["antenna_z"]))
+        self.cfg["tags"].append(dict(id=tid, robot=v["robot"], antenna_z=v["antenna_z"], **({"ip": v["ip"]} if v.get("ip") else {})))
         self.cfg["tags"].sort(key=lambda t: t["id"])
 
     def tags_state(self) -> dict:
@@ -510,7 +620,10 @@ class Live:
             s = self.srv
             cfg_tags = {t["id"]: t for t in self.cfg["tags"]}
             z0 = {t["id"]: t["antenna_z"] for t in self.cfg_tags0}
+            ip0 = {t["id"]: t.get("ip") for t in self.cfg_tags0}
             seen_tags = {k[1] for k in self.registry.nodes if k[0] == P.NODE_TAG}
+            dummy = self._dummy_by_name(now) if self._dummy_active(now) else None
+            n_dummy = int(max(0.0, now - self.dummy_since[0]) * 20) if dummy is not None else 0
 
             def node_row(key):
                 ns = s.nodes.get(key)
@@ -539,7 +652,19 @@ class Live:
                            z=float(tc["antenna_z"]) if tc else None,
                            z_config=z0.get(tid),                     # 設定ファイル（server.yaml・リーグ）の高さ。なければ None
                            z_source="none" if tc is None else "entered" if tid in self.store.tags else "config",
+                           expected_ip=(tc or {}).get("ip"),          # 取得元 IP の予定（事前に登録した値。なければ None）
+                           ip_config=ip0.get(tid),                   # 設定ファイルの予定
+                           ip_status=ip_status((tc or {}).get("ip"), self.registry.info((P.NODE_TAG, tid), now)),
                            x=None, y=None, sigma=None)
+                d = dummy.get(str(row["robot"]).upper()) if dummy is not None and tc is not None else None
+                if d is not None:        # ダミーの Tag: 偽の取得元・報告・位置。IP は予定の IP（なければ既定 10.42.1.<id>）、高さは設定の高さ
+                    ip = tc.get("ip") or f"10.42.1.{tid}"
+                    row.update(ip=ip, port=40000 + tid, first_seen=self.dummy_since[1], age=0.05, reports=n_dummy,
+                               sources=[dict(ip=ip, port=40000 + tid, reports=n_dummy, first_seen=self.dummy_since[1], age=0.05)],
+                               multi_source=False, report_hz=20.0, udp_loss=0.0, nlos=0.0, status="TRACKING",
+                               x=d["x"], y=d["y"], sigma=d["sigma_m"], ip_status="match" if tc.get("ip") else "none")
+                    tags.append(row)
+                    continue
                 if tc is None:
                     row["status"] = "UNREGISTERED"         # 高さが分からないので、位置は出さない
                 else:
@@ -555,34 +680,81 @@ class Live:
                         row["status"] = "ACQUIRING"
                 tags.append(row)
             refs = []
-            cfg_refs = {r["id"] for r in self._cfg_refs()}
-            for rid in sorted(cfg_refs | {k[1] for k in self.registry.nodes if k[0] == P.NODE_REF}):
+            cfg_refs = {r["id"]: r.get("ip") for r in self._cfg_refs()}
+            for rid in sorted(set(cfg_refs) | {k[1] for k in self.registry.nodes if k[0] == P.NODE_REF}):
                 row, ns = node_row((P.NODE_REF, rid))
-                row.update(id=rid, registered=rid in cfg_refs, online=bool(ns and now - ns.last_server_t < 1.0))
+                row.update(id=rid, registered=rid in cfg_refs, online=bool(ns and now - ns.last_server_t < 1.0),
+                           expected_ip=cfg_refs.get(rid), ip_status=ip_status(cfg_refs.get(rid), self.registry.info((P.NODE_REF, rid), now)))
+                if dummy is not None and rid in cfg_refs:
+                    ip = cfg_refs[rid] or f"10.42.1.{rid}"
+                    row.update(ip=ip, port=40000 + rid, first_seen=self.dummy_since[1], age=0.05, reports=n_dummy, sources=[],
+                               multi_source=False, report_hz=20.0, udp_loss=0.0, online=True, ip_status="match" if cfg_refs[rid] else "none")
                 refs.append(row)
-            return dict(mode=self.mode, t=round(now, 2), league=self.league_info(), tags=tags, refs=refs,
+            return dict(mode="DUMMY" if dummy is not None else self.mode, t=round(now, 2), league=self.league_info(), tags=tags, refs=refs,
+                        dummy=dummy is not None,       # ダミーの間は、Tag の取得元・報告・位置が偽（IP・高さの予定は本物の設定）
                         bad_sources=self.registry.bad_sources(), persistent=bool(self.store.path and not self.store.readonly),
                         z_max=C.TAG_Z_MAX)
 
     def set_tags(self, values: list) -> dict:
         """Tag の高さ（antenna_z [m]）・ロボット名を入れる（校正ページの Tag タブから）。[{id, antenna_z, robot?}]。
         設定にない Tag（報告は来ている）も、これで登録すれば測位が始まる。robot を書かなければ、いまの名前のまま。
+        ip は取得元 IP の予定（報告が来る前に登録しておける。空なら予定を消す。書かなければ、いまのまま）。別の Tag と同じ IP は不可。
         高さが変わった Tag は推定器を作り直す（追従が一瞬途切れる）。calibration.json に保存して、次の起動でも使う（リーグごと）。
         おかしな値は ValueError（何も変えない）"""
         new = C.clean_tags(values)
         keep_name = {int(v["id"]) for v in values if "robot" not in v}
+        keep_ip = {int(v["id"]) for v in values if "ip" not in v}
         with self.lock:
             cur = {t["id"]: t for t in self.cfg["tags"]}
             for tid, v in new.items():
                 if tid in keep_name:
                     v["robot"] = cur[tid].get("robot", "") if tid in cur else ""
-                self.store.tags[tid] = dict(v)
+                if tid in keep_ip:
+                    v["ip"] = cur[tid].get("ip") if tid in cur else None
+            # 別の Tag と同じ IP は不可（今ある Tag の予定の IP と突き合わせる。何も変える前に調べる）
+            ips = {t["id"]: t.get("ip") for t in self.cfg["tags"]}
+            ips.update({tid: v.get("ip") for tid, v in new.items()})
+            seen_ip = {}
+            for tid, ip in sorted(ips.items()):
+                if ip:
+                    if ip in seen_ip:
+                        raise ValueError(f"Tag {seen_ip[ip]} と Tag {tid} が同じ IP（{ip}）です。1 台の RPi は 1 つの Tag です")  # ja: 校正ページに出すエラー文
+                    seen_ip[ip] = tid
+            for tid, v in new.items():
+                self.store.tags[tid] = {k: x for k, x in v.items() if not (k == "ip" and not x)}      # 保存には、IP の予定があるときだけ入れる
                 self._put_cfg_tag(tid, v)
                 self.srv.set_tag(tid, v["antenna_z"])
             self.store.save()
-        self.note("Tag の高さを入力しました: " + ", ".join(f"Tag {i} = {v['antenna_z']:.3f} m" + (f"（{v['robot']}）" if v["robot"] else "")  # ja: 校正ページのデバッグ欄に出す文
-                                                   for i, v in sorted(new.items())))
-        return {str(i): dict(self.store.tags[i]) for i in sorted(new)}
+        self.note("Tag の高さ・取得元 IP の予定を入力しました: " + ", ".join(  # ja: 校正ページのデバッグ欄に出す文
+            f"Tag {i} = {v['antenna_z']:.3f} m" + (f"（{v['robot']}）" if v["robot"] else "") + (f"、IP {v['ip']}" if v.get("ip") else "")
+            for i, v in sorted(new.items())))
+        return {str(i): dict(self.store.tags[i], ip=self.store.tags[i].get("ip")) for i in sorted(new)}
+
+    def adopt_ips(self, kind="tag", ids=None) -> dict:
+        """いま報告が来ている取得元の IP を、予定の IP として保存する（事前登録の近道。RPi をつないだあとに「いまの取得元を予定にする」）。
+        kind = "tag" か "ref"、ids = 対象の id（None なら、設定にあって報告が来ているものすべて）。報告が来ていない・設定にない（未登録の）ノードは飛ばす。
+        1 つも対象がなければ ValueError。{id: ip} を返す"""
+        if kind not in ("tag", "ref"):
+            raise ValueError("kind は tag か ref にしてください")  # ja: 校正ページに出すエラー文
+        if ids is not None and (not isinstance(ids, list) or any(isinstance(i, bool) or not isinstance(i, int) for i in ids)):
+            raise ValueError("ids は id の配列にしてください")  # ja: 校正ページに出すエラー文
+        with self.lock:
+            now = self.now()
+            typ = P.NODE_TAG if kind == "tag" else P.NODE_REF
+            cfg = {t["id"]: t for t in self.cfg["tags"]} if kind == "tag" else {r["id"]: r for r in self._cfg_refs()}
+            found = {}
+            for i in (sorted(cfg) if ids is None else ids):
+                info = self.registry.info((typ, i), now) if i in cfg else None
+                if info and info["ip"]:
+                    found[i] = info["ip"]
+        if not found:
+            raise ValueError("取得元が分かる（報告が来ている）登録済みのノードがありません")  # ja: 校正ページに出すエラー文
+        if kind == "tag":
+            self.set_tags([dict(id=i, antenna_z=cfg[i]["antenna_z"], ip=ip) for i, ip in found.items()])
+        else:
+            values = [dict(r, ip=found[r["id"]]) if r["id"] in found else dict(r) for r in cfg.values()]
+            self.calib_set_references(values)
+        return {str(i): ip for i, ip in found.items()}
 
     def tags_revert(self, ids=None):
         """入力した Tag の高さを戻す。ids = 戻す Tag の id（None ならすべて）。設定ファイルにある Tag は設定の高さ・名前に、
@@ -595,7 +767,7 @@ class Live:
             for tid in targets:
                 del self.store.tags[tid]
                 if tid in orig:
-                    self._put_cfg_tag(tid, dict(robot=orig[tid].get("robot", ""), antenna_z=orig[tid]["antenna_z"]))
+                    self._put_cfg_tag(tid, dict(robot=orig[tid].get("robot", ""), antenna_z=orig[tid]["antenna_z"], ip=orig[tid].get("ip")))
                     self.srv.set_tag(tid, orig[tid]["antenna_z"])
                 else:
                     self.cfg["tags"] = [t for t in self.cfg["tags"] if t["id"] != tid]
@@ -703,7 +875,7 @@ class Live:
             for rc in self._cfg_refs():
                 rn = s.nodes.get((P.NODE_REF, rc["id"]))
                 tab = s.bias_by_ref.get(rc["id"], {})
-                refs.append(dict(id=rc["id"], pos=rc["pos"], online=bool(rn and now - rn.last_server_t < 1.0),
+                refs.append(dict(id=rc["id"], pos=rc["pos"], ip=rc.get("ip"), online=bool(rn and now - rn.last_server_t < 1.0),
                                  pairs=len(tab), ready=sum(1 for b in tab.values() if b[1] >= min_bias),
                                  reports=rn.reports if rn else 0))
             bias = []
@@ -1059,10 +1231,14 @@ class Live:
         self.note("自動校正用の観測を捨てました")  # ja: 校正ページのデバッグ欄に出す文
 
     def calib_set_references(self, values) -> list:
-        """基準点の一覧（[{id, pos}]）を入れ替える。位置が変わった（または新しい）基準点の学習済みバイアスは捨て、
+        """基準点の一覧（[{id, pos, ip?}]）を入れ替える。ip（取得元 IP の予定）を書かなければ、いまのまま。位置が変わった（または新しい）基準点の学習済みバイアスは捨て、
         同じものは残す。測位は作り直さない。設定ファイルは書き換えず、calibration.json に保存して次の起動でも使う"""
         new = C.clean_references(values)
         with self.lock:
+            cur_ip = {r["id"]: r.get("ip") for r in self._cfg_refs()}
+            for r in new:                              # ip を書かなかった基準点は、取得元 IP の予定をそのまま残す
+                if "ip" not in r and cur_ip.get(r["id"]):
+                    r["ip"] = cur_ip[r["id"]]
             self._set_cfg_refs(new)
             self.srv.set_references(new)
             self.static.cancel()
@@ -1243,6 +1419,8 @@ def calib_action(live: Live, name: str, body: dict) -> dict:
     if name == "tags_revert":
         live.tags_revert(body.get("ids"))
         return {}
+    if name == "adopt_ips":
+        return dict(adopted=live.adopt_ips(body.get("kind", "tag"), body.get("ids")))
     if name == "static_start":
         return dict(label=live.static_start(body.get("tag"), body.get("label", "P"), body.get("x"), body.get("y"),
                                             body.get("duration", 30.0), body.get("settle", 3.0)))
@@ -1349,6 +1527,14 @@ def make_handler(live: Live):
                 except (ValueError, TypeError, AttributeError, OSError) as e:
                     return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
                 return self._send(200, json.dumps({"ok": True, "league": name}).encode(), "application/json")
+            if self.path == "/api/dummy":          # {"on": true}。ダミー（動くロボットの偽の位置）を入れる・切る
+                try:
+                    st = live.set_dummy(self._json_body().get("on"))
+                except DummyUnavailable as e:
+                    return self._send(409, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                except (ValueError, TypeError, AttributeError) as e:
+                    return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                return self._send(200, json.dumps({"ok": True, "dummy": st}).encode(), "application/json")
             if self.path == "/api/reset_baseline":
                 live.reset_baseline()
                 return self._send(200, b'{"ok":true}', "application/json")

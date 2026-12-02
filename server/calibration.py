@@ -11,6 +11,7 @@ HTTP や時計に依存しない（実機なしでテストできるように li
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import os
@@ -34,6 +35,19 @@ def _finite(v) -> float:
     if not math.isfinite(v):
         raise ValueError("数値ではありません")  # ja: 校正ページに出す文
     return v
+
+
+def clean_ip(v):
+    """取得元 IP の予定（Tag・基準点の RPi の IP アドレス）を検査して整える。空（None・""）は None（予定なし）。
+    IPv4・IPv6 のどちらも受け付ける（前後の空白は取る）。おかしければ ValueError"""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, bool) or not isinstance(v, str):
+        raise ValueError("IP は 192.168.1.10 のような文字列にしてください")  # ja: 校正ページに出す文
+    try:
+        return str(ipaddress.ip_address(v.strip()))
+    except ValueError:
+        raise ValueError(f"IP「{v.strip()[:40]}」は 192.168.1.10 のような IP アドレスではありません") from None  # ja: 校正ページに出す文
 
 
 # ---------------------------------------------------------------------------
@@ -155,9 +169,10 @@ TAG_Z_MAX = 3.0          # Tag のアンテナ高さの上限 [m]。ロボット
 
 
 def clean_tags(values) -> dict:
-    """Tag の設定 [{id, antenna_z, robot?}] を検査して整える → {id: {robot, antenna_z}}。
+    """Tag の設定 [{id, antenna_z, robot?, ip?}] を検査して整える → {id: {robot, antenna_z, ip?}}。
     id は 0〜255（報告の node_id は 1 バイト）で重複なし、高さは 0〜3 m（0.1mm に丸める）、ロボット名は印字できる文字で 32 文字まで。
-    おかしければ ValueError"""
+    ip は取得元 IP の予定（事前に登録しておく。空なら予定なし）。**書いたときだけ**結果に入る（ip が None なら「予定を消す」）。
+    別の Tag と同じ IP は不可（1 台の RPi は 1 つの Tag）。おかしければ ValueError"""
     if not isinstance(values, list) or not values:
         raise ValueError("Tag は {id, antenna_z} の配列にしてください（1 つ以上）")  # ja: 校正ページに出す文
     out = {}
@@ -181,11 +196,23 @@ def clean_tags(values) -> dict:
             raise ValueError(f"Tag {tid} の高さは 0〜{TAG_Z_MAX:g} m にしてください（床からアンテナまで）")  # ja: 校正ページに出す文
         robot = " ".join("".join(c if c.isprintable() else " " for c in str(v.get("robot") or "")).split())[:32]
         out[tid] = dict(robot=robot, antenna_z=round(z, 4))
+        if "ip" in v:
+            try:
+                out[tid]["ip"] = clean_ip(v["ip"])
+            except ValueError as e:
+                raise ValueError(f"Tag {tid}: {e}") from None
+    used = {}
+    for tid, t in out.items():
+        if t.get("ip"):
+            if t["ip"] in used:
+                raise ValueError(f"Tag {used[t['ip']]} と Tag {tid} が同じ IP（{t['ip']}）です。1 台の RPi は 1 つの Tag です")  # ja: 校正ページに出す文
+            used[t["ip"]] = tid
     return out
 
 
 def clean_references(values, max_refs=8) -> list[dict]:
-    """基準点の一覧 [{id, pos: [x, y, z]}] を検査して整える（id は 1〜255 で重複なし、1〜max_refs 個）"""
+    """基準点の一覧 [{id, pos: [x, y, z], ip?}] を検査して整える（id は 1〜255 で重複なし、1〜max_refs 個）。
+    ip は取得元 IP の予定（書いたときだけ結果に入る。Tag と同じ検査。基準点どうしで同じ IP は不可）"""
     if not isinstance(values, list) or not values:
         raise ValueError("基準点は {id, pos: [x, y, z]} の配列にしてください（1 つ以上）")  # ja: 校正ページに出す文
     if len(values) > max_refs:
@@ -206,7 +233,16 @@ def clean_references(values, max_refs=8) -> list[dict]:
         p = [round(_finite(c), 4) for c in pos]
         if any(abs(c) > 1000 for c in p):
             raise ValueError("基準点の位置が範囲外です")  # ja: 校正ページに出す文
-        out.append(dict(id=rid, pos=p))
+        r = dict(id=rid, pos=p)
+        if "ip" in v:
+            try:
+                r["ip"] = clean_ip(v["ip"])
+            except ValueError as e:
+                raise ValueError(f"基準点 {rid}: {e}") from None  # ja: 校正ページに出す文
+        out.append(r)
+    ips = [r["ip"] for r in out if r.get("ip")]
+    if len(ips) != len(set(ips)):
+        raise ValueError("基準点どうしで同じ IP が使われています")  # ja: 校正ページに出す文
     return out
 
 

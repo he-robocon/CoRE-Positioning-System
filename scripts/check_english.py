@@ -40,6 +40,7 @@ TARGETS = [
     ("server/publish.py", "py"),
     ("server/calibration.py", "py"),
     ("server/registry.py", "py"),
+    ("server/dummy.py", "py"),
     ("server/desktop_app.py", "py"),
     ("server/bench.py", "py"),
     ("fieldtest/*.py", "py"),

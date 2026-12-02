@@ -297,9 +297,9 @@ a.card:hover { border-color: var(--orange); }
     <!-- ============ TAGS ============ -->
     <section class="tab" id="tab-tags">
       <div class="sec-head"><h1>Tag</h1>
-        <div class="lead">Tag の高さとロボット名を入れます。設定にない Tag は「未登録」で出て、高さを入れるまで測位しません。</div></div>
+        <div class="lead">Tag の高さ・ロボット名・取得元 IP の予定を入れます。IP は、RPi をつなぐ前に登録して保存しておけます。設定にない Tag は「未登録」で出て、高さを入れるまで測位しません。</div></div>
       <div class="panel">
-        <h2>Tag <small>取得元と高さ</small><span class="right" id="tgSaved"></span></h2>
+        <h2>Tag <small>高さ・取得元 IP の予定</small><span class="right" id="tgSaved"></span></h2>
         <div class="note"><b>高さ</b>は、床から Tag のアンテナまでの高さ [m]（巻尺で測った値）です。UWB の測位は高さを推定できないので、正しい高さを入れないと位置がずれます。</div>
         <div class="stat" id="tgStat"></div>
         <div class="scroll" id="tgList"></div>
@@ -308,18 +308,25 @@ a.card:hover { border-color: var(--orange); }
           <label class="f">ID<input class="num" id="tgAddId" type="number" step="1" min="0" max="255" required style="width:70px"></label>
           <label class="f">ロボット名<input class="txt" id="tgAddName" maxlength="32" placeholder="RED 1" style="text-transform:none;width:130px"></label>
           <label class="f">高さ [m]<input class="num" id="tgAddZ" type="number" step="0.001" min="0" max="3" required></label>
+          <label class="f">予定の IP（任意）<input class="txt" id="tgAddIp" maxlength="45" placeholder="192.168.1.10" style="text-transform:none;width:150px"></label>
           <button class="btn" type="submit" style="align-self:flex-end">Tag を追加</button>
           <button class="btn danger" type="button" id="tgRevertAll" style="display:none;align-self:flex-end">入力した高さをすべて戻す</button>
         </form>
+        <div class="row" style="margin-top:8px"><button class="btn ghost" type="button" id="tgAdopt" title="報告が来ている登録済みの Tag の取得元を、予定の IP として保存します">いまの取得元をすべて予定にする</button>
+          <span class="dim">RPi をつないで報告が来たら、これで IP の予定をまとめて保存できます</span></div>
         <details><summary>くわしく</summary>
           <div class="note">Tag（RPi）が報告を送ってくると、取得元の IP・ポート・初めて見た時刻・報告の数などが集まります。高さを入れて「登録」を押すと、その場で測位が始まります。
             入れた高さは <b>calibration.json</b> に保存して次の起動でも使います（リーグごと）。server.yaml は書き換えません。<br>
+            <b>予定の IP</b> は、その Tag の RPi の IP アドレスです（IPv4 / IPv6）。報告が来る前に入れて保存でき、calibration.json に残ります（リーグごと）。
+            報告が来ると、実際の取得元と照らして「一致」「予定と違う」を出します（違う IP から報告が来たときは、デバッグのイベントにも残り、ライブ画面の状態が WARNING になります）。
+            測位には使いません（違う IP の報告も、そのまま使います）。1 台の RPi は 1 つの Tag なので、別の Tag と同じ IP は入れられません。
+            ダミーの間の取得元は、予定の IP（なければ 10.42.1.<id>）になります。<br>
             「Tag を追加」は、まだ報告が来ていない Tag を先に登録するときに使います。ID は Tag の設定（uwb-tagd.conf の node_id）と同じにします。
             ロボット名に「赤」「red」または「青」「blue」が入っていると、ライブ画面で赤・青の色になります。</div>
         </details>
       </div>
       <div class="panel">
-        <h2>基準点ノード <small>取得元</small></h2>
+        <h2>基準点ノード <small>取得元 IP の予定</small></h2>
         <div class="scroll" id="tgRefs"></div>
         <div class="note" id="tgBad"></div>
       </div>
@@ -573,6 +580,8 @@ function renderOverview() {
   if (!c.reference.online) al.push(alertHtml("warn", "基準点ノードがオフラインです。基準点補正が学習できません。", "#reference"));
   if (c.reference.correction === false) al.push(alertHtml("warn", "基準点補正が OFF です（比べるための設定です）。", "#reference"));
   if (unreg.length) al.push(alertHtml("warn", `Tag ${unreg.map((t) => t.id).join("・")} が未登録です。高さを入れるまで測位しません。`, "#tags"));
+  const badIp = tg ? tg.tags.filter((t) => t.ip_status === "mismatch") : [];
+  if (badIp.length) al.push(alertHtml("warn", `Tag ${badIp.map((t) => t.id).join("・")} が、予定と違う IP から報告しています。別の RPi が同じ id を使っていませんか？`, "#tags"));
   $("ovAlerts").innerHTML = al.length ? al.join("") : `<div class="alert ok"><span>確認が必要なことはありません。</span></div>`;
 
   const leagues = (L && L.leagues) || [];
@@ -1113,6 +1122,13 @@ const dirtyTag = {};      // 打ちかけの名前・高さ（適用するまで
 const tagVal = (t, f) => (dirtyTag[t.id + ":" + f] !== undefined ? dirtyTag[t.id + ":" + f] : f === "z" ? (t.z === null ? "" : t.z) : t.robot);
 const STATUS_PILL = { TRACKING: ["ok", "測位中"], STALE: ["warn", "途切れた"], ACQUIRING: ["warn", "測位の準備中"], "NO DATA": ["", "報告なし"], UNREGISTERED: ["err", "未登録"] };
 const srcCell = (t) => t.ip ? `${esc(t.ip)}<small class="dim">:${t.port}</small>` + (t.multi_source ? ` <span class="pill err" title="同じ id が別の IP からも同時に来ています。2 台が同じ node_id になっていないか確認してください">重複</span>` : "") : `<span class="dim">-</span>`;
+const ipVal = (t) => (dirtyTag[t.id + ":ip"] !== undefined ? dirtyTag[t.id + ":ip"] : t.expected_ip || "");
+const ipInput = (t) => `<input class="txt tip" data-f="ip" maxlength="45" value="${esc(ipVal(t))}" placeholder="192.168.1.10" style="text-transform:none;width:130px">` +
+  (t.registered && t.ip && t.ip !== t.expected_ip && !tagsData.dummy ? ` <button type="button" class="btn small ghost tgadopt" title="いまの取得元（${esc(t.ip)}）を予定の IP にする">← 取得元</button>` : "");
+const IP_BADGE = { match: ["ok", "一致", "予定の IP から報告が来ています"], mismatch: ["err", "予定と違う", "予定の IP とは違う IP から報告が来ています。別の RPi が同じ id を使っていませんか？"],
+                   waiting: ["", "未接続", "予定の IP の RPi からの報告を、まだ受けていません"] };
+const ipBadge = (t) => { const b = IP_BADGE[t.ip_status]; return b ? ` <span class="pill ${b[0]}" title="${b[2]}">${b[1]}</span>` : ""; };
+const dirtyRefIp = {};      // 基準点の IP の打ちかけ
 function renderTags() {
   const d = tagsData, tags = d.tags;
   const reg = tags.filter((t) => t.registered), unreg = tags.filter((t) => !t.registered), seen = tags.filter((t) => t.reports > 0);
@@ -1122,39 +1138,61 @@ function renderTags() {
     ["登録済みの Tag", `${reg.length} 台`],
     ["報告が来ている", `${live_.length} 台（これまでに ${seen.length} 台）`],
     ["未登録", unreg.length ? `<span class="bad">${unreg.length} 台（Tag ${unreg.map((t) => t.id).join(", ")}）</span>` : "0 台"],
+    ["IP の予定", `${reg.filter((t) => t.expected_ip).length} / ${reg.length} 台に登録済み` + (tags.some((t) => t.ip_status === "mismatch") ? ` <span class="bad">（違う IP から ${tags.filter((t) => t.ip_status === "mismatch").length} 台）</span>` : "")],
     ["IP の重複", tags.some((t) => t.multi_source) ? `<span class="bad">あり</span>` : "なし"],
   ].map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join("");
   const list = $("tgList");
-  if (!busy(list)) list.innerHTML = tags.length ? `<table><tr><th>ID</th><th>ロボット名</th><th>高さ [m]</th><th>設定ファイルの高さ</th><th>取得元</th><th>初めて見た</th><th>最後の報告</th><th>報告 [Hz]</th><th>UDP 損失</th><th>NLOS</th><th>状態</th><th></th></tr>` +
+  if (!busy(list)) list.innerHTML = tags.length ? `<table><tr><th>ID</th><th>ロボット名</th><th>高さ [m]</th><th>設定ファイルの高さ</th><th>予定の IP</th><th>取得元</th><th>最後の報告</th><th>報告 [Hz]</th><th>UDP 損失</th><th>状態</th><th></th></tr>` +
     tags.map((t) => {
       const [cls, label] = STATUS_PILL[t.status] || ["", t.status];
-      const changed = ["z", "robot"].some((f) => dirtyTag[t.id + ":" + f] !== undefined);
+      const changed = ["z", "robot", "ip"].some((f) => dirtyTag[t.id + ":" + f] !== undefined);
       const entered = t.z_source === "entered";
       return `<tr data-id="${t.id}" data-reg="${t.registered ? 1 : 0}"><td>#${t.id}</td>` +
         `<td><input class="txt tn" data-f="robot" maxlength="32" value="${esc(tagVal(t, "robot"))}" placeholder="RED 1" style="text-transform:none;width:120px"></td>` +
         `<td><input class="num tz" data-f="z" type="number" step="0.001" min="0" max="${d.z_max}" value="${esc(tagVal(t, "z"))}" placeholder="${t.registered ? "" : "必須"}"></td>` +
         `<td class="${t.z_config === null || t.z_config === undefined ? "dim" : entered && t.z !== t.z_config ? "warnc" : ""}">${t.z_config === null || t.z_config === undefined ? "-" : t.z_config.toFixed(3)}</td>` +
-        `<td>${srcCell(t)}</td><td class="${t.first_seen ? "" : "dim"}">${t.first_seen || "-"}</td>` +
+        `<td>${ipInput(t)}</td><td>${srcCell(t)}${ipBadge(t)}</td>` +
         `<td class="${t.age === null ? "dim" : t.age < 2 ? "good" : "warnc"}">${t.age === null ? "-" : t.age < 2 ? "いま" : num(t.age, 0) + " 秒前"}</td>` +
         `<td>${t.reports ? num(t.report_hz, 1) : "-"}</td><td class="${t.udp_loss > 2 ? "warnc" : ""}">${t.reports ? num(t.udp_loss, 1) + " %" : "-"}</td>` +
-        `<td class="${t.nlos > 30 ? "warnc" : ""}">${t.reports ? num(t.nlos, 0) + " %" : "-"}</td>` +
         `<td><span class="pill ${cls}">${label}</span></td>` +
         `<td><button class="btn small tgapply">${t.registered ? "適用" : "登録"}</button> ` +
         `<button class="btn small ghost tgrevert" ${entered ? "" : "disabled"} title="${t.z_config === null || t.z_config === undefined ? "登録を消す" : "設定ファイルの値に戻す"}">戻す</button>${changed ? ` <span class="warnc" title="まだ適用していません">●</span>` : ""}</td></tr>`;
     }).join("") + `</table>` : `<div class="empty">Tag からの報告も、設定にある Tag もありません</div>`;
   const multi = tags.filter((t) => t.multi_source);
-  $("tgNote").innerHTML = (unreg.length ? `<div class="warnc">未登録の Tag は、高さが分かるまで測位をしません。高さを入れて「登録」を押してください。</div>` : "") +
+  $("tgNote").innerHTML = (d.dummy ? `<div class="warnc">ダミーを表示中です。取得元・位置・報告は偽です（IP と高さの予定は、本物の設定として保存されます）。</div>` : "") + (unreg.length ? `<div class="warnc">未登録の Tag は、高さが分かるまで測位をしません。高さを入れて「登録」を押してください。</div>` : "") +
     multi.map((t) => `<div class="bad">Tag ${t.id}: ${t.sources.filter((x) => x.age <= 10).map((x) => esc(x.ip)).join(" と ")} の両方から、同じ id で報告が来ています。RPi の node_id を確認してください。</div>`).join("") +
-    `<div>高さは「適用」を押すまで反映されません。高さを変えた Tag は、測位をやり直します（位置が出るまで 1 秒ほどかかります）。</div>`;
+    `<div>高さと IP は「適用」を押すまで反映されません。高さを変えた Tag は、測位をやり直します（位置が出るまで 1 秒ほどかかります）。IP の予定は、測位には影響しません。</div>`;
   $("tgRevertAll").style.display = tags.some((t) => t.z_source === "entered") ? "" : "none";
   const idIn = $("tgAddId"); if (!idIn.value && document.activeElement !== idIn) idIn.value = Math.min(255, Math.max(0, ...tags.map((t) => t.id)) + 1);
-  $("tgRefs").innerHTML = d.refs.length ? `<table><tr><th>ID</th><th>設定</th><th>取得元</th><th>初めて見た</th><th>最後の報告</th><th>報告 [Hz]</th><th>UDP 損失</th><th>状態</th></tr>` +
-    d.refs.map((r) => `<tr><td>#${r.id}</td><td>${r.registered ? "基準点" : `<span class="warnc">設定にない</span>`}</td><td>${srcCell(r)}</td>` +
-      `<td class="${r.first_seen ? "" : "dim"}">${r.first_seen || "-"}</td><td class="${r.age === null ? "dim" : r.age < 2 ? "good" : "warnc"}">${r.age === null ? "-" : r.age < 2 ? "いま" : num(r.age, 0) + " 秒前"}</td>` +
+  const refIp = (r) => dirtyRefIp[r.id] !== undefined ? dirtyRefIp[r.id] : r.expected_ip || "";
+  $("tgRefs").innerHTML = d.refs.length ? `<table><tr><th>ID</th><th>設定</th><th>予定の IP</th><th>取得元</th><th>最後の報告</th><th>報告 [Hz]</th><th>UDP 損失</th><th>状態</th><th></th></tr>` +
+    d.refs.map((r) => `<tr data-rid="${r.id}"><td>#${r.id}</td><td>${r.registered ? "基準点" : `<span class="warnc">設定にない</span>`}</td>` +
+      `<td>${r.registered ? `<input class="txt rip" maxlength="45" value="${esc(refIp(r))}" placeholder="192.168.1.20" style="text-transform:none;width:130px">` +
+        (r.ip && r.ip !== r.expected_ip && !d.dummy ? ` <button type="button" class="btn small ghost rpadopt" title="いまの取得元（${esc(r.ip)}）を予定の IP にする">← 取得元</button>` : "") : `<span class="dim">-</span>`}</td>` +
+      `<td>${srcCell(r)}${ipBadge(r)}</td><td class="${r.age === null ? "dim" : r.age < 2 ? "good" : "warnc"}">${r.age === null ? "-" : r.age < 2 ? "いま" : num(r.age, 0) + " 秒前"}</td>` +
       `<td>${r.reports ? num(r.report_hz, 1) : "-"}</td><td>${r.reports ? num(r.udp_loss, 1) + " %" : "-"}</td>` +
-      `<td>${r.online ? `<span class="pill ok">オンライン</span>` : `<span class="pill warn">オフライン</span>`}</td></tr>`).join("") + `</table>` : `<div class="empty">基準点ノードがありません</div>`;
+      `<td>${r.online ? `<span class="pill ok">オンライン</span>` : `<span class="pill warn">オフライン</span>`}</td>` +
+      `<td>${r.registered ? `<button class="btn small rpapply">適用</button>${dirtyRefIp[r.id] !== undefined ? ` <span class="warnc" title="まだ適用していません">●</span>` : ""}` : ""}</td></tr>`).join("") + `</table>` : `<div class="empty">基準点ノードがありません</div>`;
   $("tgBad").innerHTML = d.bad_sources.length ? `<span class="warnc">報告として読めないパケットを受けました: ` + d.bad_sources.map((b) => `${esc(b.ip)}（${b.count} 個）`).join("、") + `。ポート 47100 に別のものが送っていませんか？</span>` : "";
 }
+$("tgRefs").addEventListener("input", (e) => {
+  const tr = e.target.closest("tr[data-rid]"); if (tr && e.target.classList.contains("rip")) dirtyRefIp[tr.dataset.rid] = e.target.value;
+});
+$("tgRefs").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-rid]"); if (!tr) return;
+  const rid = Number(tr.dataset.rid);
+  if (e.target.classList.contains("rpapply")) {
+    const ip = tr.querySelector("input.rip").value.trim(), r = tagsData.refs.find((x) => x.id === rid);
+    if (r && ip === (r.expected_ip || "")) { delete dirtyRefIp[rid]; return toast("変わっていません"); }
+    const cur = calib.reference.refs.find((x) => x.id === rid);
+    if (!cur) return toast("この基準点は設定にありません", true);
+    api("references", { values: calib.reference.refs.map((x) => (x.id === rid ? { id: x.id, pos: x.pos, ip } : { id: x.id, pos: x.pos })) }).then((j) => {
+      if (j) { delete dirtyRefIp[rid]; document.activeElement.blur(); toast(ip ? `基準点 ${rid} の予定の IP を保存しました` : `基準点 ${rid} の予定の IP を消しました`); }
+    });
+  } else if (e.target.classList.contains("rpadopt")) {
+    api("adopt_ips", { kind: "ref", ids: [rid] }).then((j) => { if (j) { delete dirtyRefIp[rid]; toast(`基準点 ${rid} の予定の IP を、いまの取得元にしました`); } });
+  }
+});
 $("tgList").addEventListener("input", (e) => {
   const tr = e.target.closest("tr[data-id]"); if (!tr || !e.target.dataset.f) return;
   dirtyTag[tr.dataset.id + ":" + e.target.dataset.f] = e.target.value;
@@ -1163,27 +1201,32 @@ $("tgList").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-id]"); if (!tr) return;
   const id = Number(tr.dataset.id), t = tagsData.tags.find((x) => x.id === id);
   if (e.target.classList.contains("tgapply")) {
-    const z = tr.querySelector("input.tz").value, robot = tr.querySelector("input.tn").value;
+    const z = tr.querySelector("input.tz").value, robot = tr.querySelector("input.tn").value, ip = tr.querySelector("input.tip").value.trim();
     if (z === "" || !isFinite(Number(z))) return toast(`Tag ${id} の高さを入れてください`, true);
     if (Number(z) < 0 || Number(z) > tagsData.z_max) return toast(`高さは 0〜${tagsData.z_max} m にしてください`, true);
-    if (t && t.registered && Math.abs(Number(z) - t.z) < 0.0005 && robot === t.robot) { ["z", "robot"].forEach((f) => delete dirtyTag[id + ":" + f]); return toast("変わっていません"); }
+    if (t && t.registered && Math.abs(Number(z) - t.z) < 0.0005 && robot === t.robot && ip === (t.expected_ip || "")) { ["z", "robot", "ip"].forEach((f) => delete dirtyTag[id + ":" + f]); return toast("変わっていません"); }
     if (t && t.registered && Math.abs(Number(z) - t.z) >= 0.0005 && !confirm(`Tag ${id} の高さを ${t.z.toFixed(3)} m から ${Number(z).toFixed(3)} m に変えますか？\n\nこの Tag の測位をやり直します。`)) return;
-    api("tags", { values: [{ id, antenna_z: Number(z), robot }] }).then((j) => {
-      if (j) { ["z", "robot"].forEach((f) => delete dirtyTag[id + ":" + f]); document.activeElement.blur(); toast(t && t.registered ? `Tag ${id} を変えました` : `Tag ${id} を登録しました。測位を始めます`); }
+    api("tags", { values: [{ id, antenna_z: Number(z), robot, ip }] }).then((j) => {
+      if (j) { ["z", "robot", "ip"].forEach((f) => delete dirtyTag[id + ":" + f]); document.activeElement.blur(); toast(t && t.registered ? `Tag ${id} を変えました` : `Tag ${id} を登録しました。測位を始めます`); }
     });
+  } else if (e.target.classList.contains("tgadopt")) {
+    api("adopt_ips", { kind: "tag", ids: [id] }).then((j) => { if (j) { delete dirtyTag[id + ":ip"]; toast(`Tag ${id} の予定の IP を、いまの取得元（${j.adopted[id]}）にしました`); } });
   } else if (e.target.classList.contains("tgrevert")) {
     const hasCfg = t && t.z_config !== null && t.z_config !== undefined;
     if (!confirm(hasCfg ? `Tag ${id} を設定ファイルの値（${t.z_config.toFixed(3)} m）に戻しますか？` : `Tag ${id} の登録を消しますか？\n\n報告が来ていれば、また未登録として出ます。`)) return;
-    api("tags_revert", { ids: [id] }).then((j) => { if (j) { ["z", "robot"].forEach((f) => delete dirtyTag[id + ":" + f]); toast(hasCfg ? `Tag ${id} を戻しました` : `Tag ${id} の登録を消しました`); } });
+    api("tags_revert", { ids: [id] }).then((j) => { if (j) { ["z", "robot", "ip"].forEach((f) => delete dirtyTag[id + ":" + f]); toast(hasCfg ? `Tag ${id} を戻しました` : `Tag ${id} の登録を消しました`); } });
   }
 });
 $("tgAddForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const id = Number($("tgAddId").value);
   if (tagsData.tags.some((t) => t.registered && t.id === id)) return toast(`Tag ${id} はすでにあります（高さを変えるなら、上の表で）`, true);
-  api("tags", { values: [{ id, antenna_z: Number($("tgAddZ").value), robot: $("tgAddName").value }] }).then((j) => {
-    if (j) { toast(`Tag ${id} を登録しました`); $("tgAddId").value = ""; $("tgAddZ").value = ""; $("tgAddName").value = ""; }
+  api("tags", { values: [{ id, antenna_z: Number($("tgAddZ").value), robot: $("tgAddName").value, ip: $("tgAddIp").value.trim() }] }).then((j) => {
+    if (j) { toast(`Tag ${id} を登録しました`); $("tgAddId").value = ""; $("tgAddZ").value = ""; $("tgAddName").value = ""; $("tgAddIp").value = ""; }
   });
+});
+$("tgAdopt").addEventListener("click", () => {
+  api("adopt_ips", { kind: "tag" }).then((j) => j && toast(`${Object.keys(j.adopted).length} 台の予定の IP を、いまの取得元にしました`));
 });
 $("tgRevertAll").addEventListener("click", () => {
   if (confirm("入力した Tag の高さをすべて戻しますか？\n\n設定ファイルにある Tag は設定の値に、設定にない Tag は登録が消えます。")) api("tags_revert", {}).then((j) => j && toast("戻しました"));

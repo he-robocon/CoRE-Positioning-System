@@ -3,6 +3,15 @@
 CoRE（ロボット競技）用の UWB 位置測位システム。ダウンリンク TDoA ＋ 基準点補正、位置の計算は測位サーバ。
 設計の要点は `docs/ARCHITECTURE.md`、作業の仕様書は `docs/tasks/`、実機の状況は `fieldtest/BRINGUP_CHECKLIST.md`。
 
+## このフォルダの位置づけ（2026-12-02）
+このフォルダ（CoRE-Positioning-System-repo）は、リポジトリを 3 つに分ける**前**の、一体のリポジトリ。隣に分割後の
+`CoRE-Positioning-Aggregator`（集約部門: server・simulator・fieldtest）・`CoRE-Positioning-RPi`・`CoRE-Positioning-Anchor` がある。
+2 つは別々に進んでいる。**設定ページ（Anchor の台数などの変更。`docs/SETUP_API.md`）・取得元 IP の事前登録・全体の試験（`scripts/run_system.py`）・英語化・負荷試験・ダミー（`server/dummy.py`。Aggregator から移した）はこのフォルダ**にあり、
+**審判システムへの橋渡し（`server/aref_bridge.py`、MQTT）は Aggregator にだけ**ある（`index.html`・`calibration.html`・`live_server.py` は 500〜1000 行ほど違う）。
+アプリメニューの「CoRE 測位」は、このフォルダの `server/install-launcher.sh` が入れる項目（`core-positioning-setup.desktop`。ウィンドウの識別名は `core-positioning-setup`）。
+Aggregator の項目（`core-positioning-aggregator.desktop`）は、2026-12-02 にこの PC のメニューから外した（Aggregator のフォルダは残してある。戻すなら Aggregator の `server/install-launcher.sh`。両方入れると同じ名前が 2 つ並ぶ）。
+どちらを今後の本流にするかは未定（変更を Aggregator に移すときは、両側の画面・`live_server.py` の差を合わせる必要がある）。
+
 ## 構成
 | ディレクトリ | 言語 | 内容 |
 |---|---|---|
@@ -41,7 +50,7 @@ python3 scripts/check_english.py           # 端末に出る文字列に日本�
 bash rpi-tagd/setup/test_setup.sh          # RPi のセットアップスクリプト（setup.sh / set-role.sh）。実機・root 不要
 python3 server/live_server.py --replay simulator/out/raw.log   # ダッシュボードを実機なしで見る
 server/desktop_app.py                      # PC のデスクトップアプリ（サーバを裏で起動し、専用ウィンドウでダッシュボード。閉じると止まる）。手順は server/README.md
-server/install-launcher.sh                 # アプリメニューに「CoRE 測位」を入れる（desktop_app.py を端末なしで起動）
+server/install-launcher.sh                 # アプリメニューに「CoRE 測位（設定ページ版）」を入れる（desktop_app.py を端末なしで起動）
 server/start-server.sh                     # 端末でサーバを起動（依存・ポート確認、ブラウザを開く）
 (cd tab5-anchor && idf.py set-target esp32p4 && idf.py build)  # ESP-IDF v5.4.4 環境で（v5.4.2 では画面ありが通らない）
 ```
@@ -59,7 +68,8 @@ Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。
   Anchor の台数は 3〜12 台、設定にない Anchor の電波は測位にもダッシュボードにも使わない
 - **Tag の高さと取得元**（2026-11-28）: Tag の高さ（`antenna_z`）・ロボット名は、校正ページの Tag タブから入れる（`POST /api/calib/tags`。`calibration.json` の `tags`、リーグごと、server.yaml の値の上書き）。
   設定にない Tag が報告してきたら「未登録」として台帳（`server/registry.py`、`GET /api/tags`）に出て、高さを入れるまで測位しない（高さは推定できないので、推測で測位しない）。
-  取得元の IP・ポートは UDP の送り元をサーバが覚える（報告の形式は変えていない）。台帳はメモリ上だけ
+  取得元の IP・ポートは UDP の送り元をサーバが覚える（報告の形式は変えていない）。台帳はメモリ上だけ。
+  **取得元 IP の予定**（2026-12-02）: 設定ページから Tag・基準点の IP を事前に登録・保存できる（`tags[id].ip`・`references[].ip`、リーグごとの `calibration*.json`）。実際の取得元と照らして一致・不一致を出すだけで、測位には使わない（違う IP の報告も使う）
 - Anchor 座標・アンテナ遅延の校正は Anchor 同士の DS-TWR（サーバが Anchor パケットから外部計算）
 - 位置の出力は 20Hz（測定と同じ。2026-11-28、5Hz から）。配信に速度と進行方向（`vx, vy, speed_mps, heading_deg`）を足した。進行方向は動きの向きで、機体の向きではない（`docs/API.md`）
 - **リーグ（CoRE-1 / CoRE-2）はダッシュボードのボタンで切り替える**（2026-11-28。`simulator/config/leagues.yaml`、`uwbsim/league.py`、サーバの `Live.switch_league`・`POST /api/league`）。
