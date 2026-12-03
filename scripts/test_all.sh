@@ -81,6 +81,9 @@ ok "server launcher"
 echo "== desktop app (desktop_app.py; opens a real window if a display is available)"; bash server/test_desktop.sh simulator/out/raw.log >/tmp/t_desktop.log 2>&1 || { tail -40 /tmp/t_desktop.log; exit 1; }
 ok "desktop app"
 
+echo "== desktop app starts the bridge to the referee system (--aref-mqtt; mosquitto if installed)"; python3 server/test_desktop_aref.py >/tmp/t_desktop_aref.log 2>&1 || { tail -40 /tmp/t_desktop_aref.log; exit 1; }
+ok "desktop app + bridge"
+
 echo "== calibration page (admin screen)"; python3 server/test_calib.py >/tmp/t_calib.log 2>&1 || { tail -40 /tmp/t_calib.log; exit 1; }
 ok "calibration page"
 

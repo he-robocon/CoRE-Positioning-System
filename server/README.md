@@ -23,6 +23,9 @@ pip install numpy pyyaml
 - キー操作: F5 / Ctrl+R 再読み込み、Alt+←/→ 戻る・進む（ダッシュボード ⇔ 設定ページ）、Ctrl+プラス/マイナス/0 拡大縮小、F11 全画面、
   Ctrl+Q 終了。CSV などの保存は「ダウンロード」フォルダに入り、ウィンドウのタイトルに保存先が出る
 - 端末がないので、サーバの出力は `logs/desktop_server.log` に残る。起動できないときは、理由がダイアログに出る
+- **審判システムへの橋渡しも一緒に起動する**（`--aref-mqtt HOST[:PORT]`。下の「審判システムへ位置を送る」）: サーバへ `--pub-udp 127.0.0.1:47101` を渡し、`aref_bridge.py` を別のプロセスで起動して、ウィンドウを閉じると一緒に止める。
+  メニューの項目に入れるには `./install-launcher.sh --aref-mqtt localhost:21883`（付けずに入れ直すと橋渡しなしに戻る）。橋渡しの出力は `logs/desktop_bridge.log`。
+  橋渡しが起動できない・審判システムのブローカーにつながらない・使用中のポートがあるときは、測位は止めず、理由を警告のダイアログで知らせる
 - **会場シミュレータとの連携**（隣のフォルダ `CoRE-Venue-Sim`）: 設定ページの Anchor の画面の「会場シミュレータを開く」（ダッシュボードの **VENUE SIM**）で、いまの設定が読み込まれた状態で起動する。
   3D で置き方を考えて「案としてサーバに送る」と、設定ページの Anchor の画面に案が出る。**案は測位に使われない**。「Anchor を編集欄に読み込む」→ 差を確かめて「適用」を押したとき、はじめて変わる。
   フォルダが別の場所なら、サーバを起動する前に環境変数 `CORE_VENUE_SIM` で指定する。形は `../docs/VENUE_LINK.md`
@@ -177,7 +180,14 @@ python3 server/aref_bridge.py --udp 47101 --mqtt <審判 PC の IP> --live-only
 - **審判システムで出撃したロボットの位置だけ**を送る（審判システムの `game/playerView` を読むだけ。審判システムは変えない）。
   Tag のロボット名（校正ページの Tag タブ）を、出撃登録のチームコード（例 `TKG`。CoRE-1 で同じチームが複数台なら `TKG/Attacker`）に合わせておく。
   出撃の情報が来ないあいだは何も送らない
-- デスクトップアプリ・`start-server.sh` で起動しているときは、サーバへ `-- --pub-udp 127.0.0.1:47101` を渡す（`desktop_app.py -- --pub-udp 127.0.0.1:47101`）
+- **セッティング開始から試合終了まで**送る（審判システムの `game/playerView` の `gamePhase` を読む。同じ購読で、審判システムへは何も返さない）:
+  `Setting`・`Ready`・`Running`（一時停止中も）で送り、`Standby`（セッティングの前）・`Finished`（試合終了）・状態がわからないときは送らない。
+  `Finished` になったら、出していた `position/red|blue|all` を 1 回だけ空にして止まる（retain された最後の位置が残らない）。次のラウンドの `Setting` でまた送る。
+  状態の変化はログ（`game phase: Setting (sending positions)`）に出る。リハーサルで状態を見ずに送るときは、橋渡しを直接起動して `--phases any`
+- **ブローカーのポートに注意**: 既定は `localhost:1883` だが、審判システムのブローカーは `.env` の `MQTT_REF_PORT` で決まる（この PC は 21883。1883 は別の mosquitto が使っている）。
+  違うブローカーへ出しても、エラーは出ない（操縦者画面が読むブローカーには何も届かない）。`logs/desktop_bridge.log`（または橋渡しの標準エラー）の `sortie: Red1=…` が出ていれば、審判システムのブローカーを読めている
+- **デスクトップアプリで起動するとき**: `desktop_app.py --aref-mqtt localhost:21883`（サーバへの `--pub-udp` も橋渡しの起動もアプリがやる。ダッシュボードの DUMMY ボタンの偽の位置まで送るリハーサルは `--aref-dummy` を足す。付けなければ LIVE の位置だけ）。
+  `start-server.sh` で起動しているときは、サーバへ `-- --pub-udp 127.0.0.1:47101` を渡して、橋渡しは別に起動する
 - 実機なしの全体の試験: `./scripts/run_system.py demo --aref-mqtt <ブローカー>`（サーバと橋渡しを一緒に起動する。疑似の Tag は `RED 1` などの名前なので、枠の名前で対応づける。全部送るなら `--aref-all`）
 - 動くロボットの偽の位置（本番では使わない）: 橋渡しの `--dummy`、またはダッシュボードの DUMMY ボタン（`--live-only` の橋渡しはダミーを送らない。
   DUMMY ボタンの偽の位置を審判システムの操縦者画面まで通して試すときは、`--live-only` の代わりに `--with-dummy`。Tag の名前がチームコードでも、ダミーは出撃の枠に対応づく）
@@ -238,6 +248,7 @@ registry.py       ノードの台帳（Tag・基準点の RPi の取得元 IP・
 web/fonts/        Montserrat（SIL OFL）
 test_live.py      テスト
 test_desktop.sh   デスクトップアプリの試験（画面があれば実ウィンドウも）
+test_desktop_aref.py  デスクトップアプリの橋渡しの起動（--aref-mqtt。mosquitto があれば DUMMY ボタンの位置が position/red に届くまで通しで）
 ```
 
 ## マーカー（実機試験の区切り）

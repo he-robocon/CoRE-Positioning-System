@@ -682,6 +682,7 @@ class Live:
                 mode="DUMMY" if dummy is not None else self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
                 ip_filter=self.ip_filter, ip_rejected=self.ip_rejected,      # IP フィルタ（予定の IP から来た Tag の報告だけを使う）の設定と、使わなかった報告の数
                 dummy=self._dummy_state(now),                                # ダミー（動くロボットの偽の位置）の状態。何も接続されていないときだけ入れられる
+                pub_udp=[f"{h}:{p}" for h, p in (self.pub.udp_targets if self.pub else [])],   # 位置を UDP で渡している宛先（デスクトップアプリが、つないだサーバが橋渡しへ送っているか確かめる）
                 league=self.league_info(),                                   # いまのリーグ（CoRE-1 / CoRE-2）
                 leagues=[dict(id=i, label=LG.label(self.leagues, i)) for i in LG.ids(self.leagues)],   # 切り替えの候補
                 field=list(self.field),                                      # 図の大きさ [m]

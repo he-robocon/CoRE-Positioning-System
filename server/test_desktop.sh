@@ -104,6 +104,26 @@ grep -q "with space" "$f" && fail "シンボリックリンクのパスが書か
 APPS_DIR=$apps ./install-launcher.sh --check >/dev/null || fail "シンボリックリンク経由の項目が壊れている"
 APPS_DIR=$apps ./install-launcher.sh --remove >/dev/null
 
+# 7b. 審判システムへの橋渡し（--aref-mqtt）: 起動項目の Exec に引数が入り、机の上の試験の項目にも入る。--check も通る。入れ直すと橋渡しなしに戻る
+APPS_DIR=$apps ./install-launcher.sh --aref-mqtt localhost:21883 --aref-dummy >"$tmp/o" || fail "--aref-mqtt つきで入れられない"
+grep -q "^Exec=$(pwd)/desktop_app.py --aref-mqtt localhost:21883 --aref-dummy\$" "$f" || fail "Exec に橋渡しの引数が入っていない"
+grep -q "^Exec=$(pwd)/desktop_app.py --aref-mqtt localhost:21883 --aref-dummy -c .*desk_server.yaml\$" "$f" || fail "机の上の試験の項目に橋渡しの引数が入っていない"
+grep -q "desktop_bridge.log" "$tmp/o" || fail "橋渡しのログの場所を案内しない"
+if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$f" || fail "橋渡しつきの起動アイコンの形式が正しくない"; fi
+APPS_DIR=$apps ./install-launcher.sh --check >/dev/null || fail "橋渡しつきの項目を --check が通さない"
+desk_yaml=$(sed -n 's/^Exec=.* -c \([^ ]*\).*$/\1/p' "$f")
+[ -f "$desk_yaml" ] || fail "橋渡しつきでも、机の上の試験の設定ファイルが取り出せる: $desk_yaml"
+APPS_DIR=$apps ./install-launcher.sh --aref-mqtt 192.168.3.100 >/dev/null || fail "ダミーなしで入れられない"
+grep -q "^Exec=$(pwd)/desktop_app.py --aref-mqtt 192.168.3.100\$" "$f" || fail "ダミーなしの Exec が違う"
+grep -q "aref-dummy" "$f" && fail "--aref-dummy を付けていないのに入っている"
+APPS_DIR=$apps ./install-launcher.sh >/dev/null || fail "入れ直せない"
+grep -q "aref" "$f" && fail "付けずに入れ直したのに、橋渡しの引数が残っている"
+APPS_DIR=$apps ./install-launcher.sh --aref-mqtt 'bad host' >/dev/null 2>&1 && fail "不正な --aref-mqtt で入れられてしまった"
+APPS_DIR=$apps ./install-launcher.sh --aref-mqtt 'x;rm' >/dev/null 2>&1 && fail "Exec 行を壊す文字を含む --aref-mqtt で入れられてしまった"
+APPS_DIR=$apps ./install-launcher.sh --aref-dummy >/dev/null 2>&1 && fail "--aref-mqtt なしの --aref-dummy で入れられてしまった"
+APPS_DIR=$apps ./install-launcher.sh --bogus >/dev/null 2>&1 && fail "知らないオプションで入れられてしまった"
+APPS_DIR=$apps ./install-launcher.sh --remove >/dev/null
+
 # 8. 実際のウィンドウ（画面と WebKitGTK があるときだけ）: 表示・confirm()・CSV の保存
 if { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } \
    && python3 -c 'import gi; gi.require_version("Gtk","3.0"); gi.require_version("WebKit2","4.1"); from gi.repository import Gtk, WebKit2; assert Gtk.init_check()[0]' 2>/dev/null; then

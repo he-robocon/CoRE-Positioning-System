@@ -95,7 +95,8 @@ python3 server/examples/robots_client.py udp  47101
 この配信 API の UDP を受けて、**審判システムには手を入れずに**そのトピックへ直接出す別プロセスが `server/aref_bridge.py`。測位サーバにも手を入れていない。
 ```bash
 python3 server/live_server.py --pub-udp 127.0.0.1:47101                      # 測位サーバ（実機）
-python3 server/aref_bridge.py --udp 47101 --mqtt 192.168.3.100 --live-only    # 審判 PC のブローカー（既定ポート 1883。審判システムの `.env` の `MQTT_REF_PORT` が違えば `192.168.3.100:21883` のように）へ。出撃したロボットだけ送る
+python3 server/aref_bridge.py --udp 47101 --mqtt 192.168.3.100 --live-only    # 審判 PC のブローカー（既定ポート 1883。**審判システムの `.env` の `MQTT_REF_PORT` が違えば `192.168.3.100:21883` のように**）へ。出撃したロボットだけ、セッティング開始から試合終了まで送る
+server/desktop_app.py --aref-mqtt 192.168.3.100:21883                         # 上の 2 つをデスクトップアプリがまとめて起動する（閉じると一緒に止まる。メニューの項目は `server/install-launcher.sh --aref-mqtt ...`）
 python3 server/aref_bridge.py --udp 47101 --dry-run                           # 送る内容を見るだけ（ブローカー不要。出撃の絞り込みなし）
 ./scripts/run_system.py demo --aref-mqtt 192.168.3.100                        # 実機なしの全体を動かして、橋渡しも起動する
 ```
@@ -107,6 +108,17 @@ python3 server/aref_bridge.py --udp 47101 --dry-run                           # 
   - **出撃の情報がまだ来ない・5 秒（`--sortie-stale`）途切れたら、何も送らない**（審判システムが止まった・つながっていないときに、古い出撃で送り続けない）。出撃が 0 件でも何も送らない
   - `--id-map 12=Red5`（Tag の ID → 枠）で決めた Tag も、その枠が出撃しているときだけ送る
   - `--select all` で出撃に関係なく全部送る（試験用。ロボット名 `RED 1` → `Red1` の対応は `--match slot`、`--select all` の既定）。`--dry-run` は購読しないので `--select all` になる
+- **試合の状態で送る・送らない**（既定。`--phases Setting,Ready,Running,Paused`。2026-12-03）: 同じ `game/playerView` の `gamePhase` を読んで、
+  **セッティング開始（`Setting`）から送り始め、試合終了（`Finished`）で送るのをやめる**。購読を足さず、審判システムへ何も返さない（出撃枠を読むのと同じ 1 つの購読）
+  - 審判システムの状態は `Standby → Setting → Ready → Running → Finished →`（次のラウンドの）`Standby` と進む（審判システムの README「Game Phase 詳細定義」）。
+    ラウンドごとに `Setting` で再開し、`Finished` で止まる。`Standby`（セッティングの前）も送らない
+  - 一時停止は `isPaused`（状態は `Running` のまま）なので、止めずに送る
+  - `gamePhase` がない・空・`game/playerView` が 5 秒途切れたときは、状態がわからないので送らない
+  - `views`（既定）は、送らない状態になった最初のフレームで、出していた `position/red`・`blue`・`all` を**1 回だけ空にする**（retain された最後の位置が残って、後から開いた画面に終わった試合の位置が出ないように）。
+    そのあとは何も出さない。出す前（Standby など）に空は出さない。`raw` は retain がないので止めるだけ（審判システムが 3 秒で表示から外す）
+  - 状態が変わるたびにログへ `game phase: Setting (sending positions)` のように出る。`--stats-every` の行にも `game phase …` が出る
+  - `--phases any` で状態を見ずに送る（リハーサル用。`desktop_app.py --aref-dummy` は既定のままなので、審判システムが Standby のあいだ画面に出したいときは、橋渡しを直接起動して `--phases any`）。
+    送る状態を変えるなら `--phases Running` のように（`Standby,Setting,Ready,Running,Paused,Finished` から。大文字小文字は審判システムと同じく区別する）。`--select all`・`--dry-run` は `game/playerView` を読まないので、状態では絞らない
 - **送り先（`--publish`）**:
   - `views`（既定）: `position/red`・`position/blue`・`position/all` へ直接出す（retain 付き・QoS 0。操縦者画面が後から開いても最新が見える）。
     中身は `{"field":{"width":12.0,"height":8.0},"positions":[{"id":"Red1","x":2.291,"y":5.731}],"updatedAt":"…Z"}`（審判システムの README「4.11」の形）。
@@ -123,6 +135,8 @@ python3 server/aref_bridge.py --udp 47101 --dry-run                           # 
   - **`theta`（機体の向き）は送らない**。`heading_deg` は進行方向で、機体の向きではないため（上の「向き」）
   - 座標は変換しない。配信 API の座標系（原点は左下の赤サイド側・x が長辺・y が短辺・m）は、審判システムの「原点は左下・x が右・y が上」と同じ
 - **PC が別のとき（本番はこの構成）**: 橋渡しは**測位サーバの PC で動かす**（サーバとは `127.0.0.1` の UDP でつなぐ）。審判 PC には何も入れず、その MQTT ブローカー（TCP 1883）へ LAN 越しにつなぐ（`--mqtt <審判 PC の IP>`）。
+  - **ポートは審判システムの `.env` の `MQTT_REF_PORT`**（既定 1883。同じ PC で別の mosquitto が 1883 を使っていると 21883 などにする）。違うブローカーへ出しても橋渡しはエラーを出さず、操縦者画面には何も届かない
+    （審判システムのブローカーは `game/playerView` が流れているので、`mosquitto_sub -h <IP> -p <ポート> -t game/playerView -C 1` で見えるかで合っているか分かる。橋渡しのログに `sortie: Red1=…` が出ても分かる）
   - 審判 PC のブローカーが LAN から 1883 で受けられること（ファイアウォール・ブローカーの listen の設定）を、先に `mosquitto_sub -h <審判 PC の IP> -t 'game/playerView' -C 1` で確かめる。つながらない間は橋渡しが「cannot connect」を出して捨て、つながったら自動で始める
   - **両方の PC の時計をそろえる**（NTP。`chronyc tracking` などで確認）。操縦者画面は `updatedAt`（測位サーバ PC の時計）を、画面の PC の時計と比べて「途絶」を判定する（5 秒）。ずれが大きいと、動いていても途絶に見える・止まっても途絶に見えない
 - `--live-only`: `mode` が `LIVE` のフレームだけ送る。ログの再生・ダミーを本番の審判システムへ流さないために、本番では付ける（`views` は retain されるので特に）
@@ -140,6 +154,8 @@ python3 server/aref_bridge.py --udp 47101 --dry-run                           # 
 赤・青 各 5 台の位置が流れる。出撃の絞り込みは、本物の mosquitto に `game/playerView` を出して、出撃した枠（2 台）の位置だけが流れることを確かめた。
 `position/red`・`position/blue` は、後から購読した相手に retain された最新の自同盟の位置だけが届くことまで、本物の mosquitto で確かめた（`test_aref_bridge.py`）。
 （審判システムの実物の `game/playerView` では未確認。形は審判システムの README「4.6」・`robotStatus[]` による。）
+試合の状態（2026-12-03）: 偽ブローカーと本物の mosquitto に `game/playerView` を出して、`Standby` は送らない → `Setting` から送る → `Ready`・`Running`・一時停止中も送る →
+`Finished` で 1 回だけ空にして止まる（後から購読した画面にも空が届く）→ 次のラウンドの `Setting` でまた送る、までを確かめた（`test_aref_bridge.py`）。状態の名前・遷移は審判システムのソース（`GamePhase`・`aggregator_server/src/states`）で読んだ。審判システムの実機では未確認。
 
 **まだ確かめていないこと**:
 - 審判システムの実物の画面（`shogun_console` の `/player_view/red|blue`、`pilot_monitor`）で、実際に地図に出るか（購読する側のコードは読んで、形を合わせてある）。

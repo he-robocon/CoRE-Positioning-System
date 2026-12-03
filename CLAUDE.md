@@ -45,6 +45,7 @@ python3 simulator/test_league.py          # リーグ（CoRE-1 / CoRE-2）の設
 python3 server/test_league.py simulator/out/raw.log   # リーグの切り替え（サーバ・校正ファイル・ロゴ・3D の部品）
 python3 server/test_publish.py simulator/out/raw.log   # 配信 API（UDP・WebSocket・HTTP。形式は docs/API.md）
 python3 server/test_aref_bridge.py simulator/out/raw.log   # 審判システムへの橋渡し（偽ブローカー・mosquitto。審判システムなし）
+python3 server/test_desktop_aref.py                # デスクトップアプリが橋渡しも起動する（--aref-mqtt。mosquitto があれば DUMMY ボタンの位置が position/red に届くまで通しで）
 ./scripts/run_system.py demo --aref-mqtt <ブローカー>   # 実機なしの全体を動かして、審判システムの MQTT へ位置も送る
 python3 fieldtest/test_fieldtest.py
 ./scripts/run_system.py demo --open        # 実機なしで全体（疑似の電波 → uwb-tagd × 11 → サーバ → 画面・API）を動かす。手順は docs/OPERATION.md
@@ -87,10 +88,17 @@ Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。
   審判システムの集計サーバが `position/raw` から同じトピックを出すようになったら二重になるので `--publish raw`（`position/raw` だけ）にする。別プロセスで、審判システムが止まっても測位は変わらない。`theta` は送らない。測位サーバの本体に MQTT を入れない（「UDP のみ」の例外はこの橋渡しだけ）。
   **審判システムへの影響を最小限にする**（ユーザーの希望。2026-12-02）ため、既定は**審判システムで出撃したロボットの位置だけ**を送る: 審判システムの `game/playerView` を**読むだけ**（購読はこの 1 つだけ。返信なし）で出撃枠を知り、
   Tag のロボット名とチームコード（`teamName`）が同じものだけを、その枠の ID で送る（`--select sortie` / `--match team`。CoRE-1 で同じチームが複数台なら `TKG/Attacker`）。出撃の情報が来ない・5 秒途切れたら何も送らない。審判システムのコードは変えない
+  **試合の状態で送る・送らない**（2026-12-03、ユーザーの希望）: 同じ `game/playerView` の `gamePhase` も読み、**セッティング開始（`Setting`）から位置を返し、試合終了（`Finished`）で返さない**（`--phases`。既定は Setting・Ready・Running・Paused）。
+  `Standby`（セッティングの前）・状態がわからないとき（`gamePhase` がない・5 秒途切れた）も送らない。一時停止は `isPaused`（状態は Running のまま）なので送り続ける。
+  `views` は、送らない状態になった最初のフレームで出していた `position/red|blue|all` を 1 回だけ空にする（retain された最後の位置を残さない。これは「返さない」の解釈としてこちらで決めた）。`raw` は止めるだけ。
+  `--phases any`・`--select all`・`--dry-run` は状態で絞らない（リハーサル・試験用）。購読は増えない（出撃枠と同じ `game/playerView` の 1 つ）
   測位サーバのダッシュボードの DUMMY ボタンとの整合（2026-12-02）: ダミーは Tag の名前がチームコードでも出る（`Live._dummy_by_name`）。橋渡しは `--live-only` ではダミーを送らず、`--with-dummy` で LIVE と DUMMY だけ送る（ログの再生は送らない）。
   ダミーのフレームは、チームコードでも `RED 1` でも出撃枠に対応づける（LIVE はチームコードだけ）。
   測位サーバの PC と審判システムの PC は別（ユーザーに聞いた。2026-12-02）。橋渡しは測位サーバの PC で動かし、審判 PC のブローカー（1883）へ LAN 越しにつなぐ。両方の PC の時計をそろえる（`updatedAt` の途絶判定のため。`docs/API.md`）。
   CoRE-1 のフィールドの大きさが、こちら（CAD の 27.6 × 18.4 m）と審判システム（24 × 15 m）で違う（`docs/API.md` の最後）
+  **デスクトップアプリからの起動**（2026-12-03）: `desktop_app.py --aref-mqtt HOST[:PORT]`（メニューの項目は `install-launcher.sh --aref-mqtt ...` で入れ直す）が、サーバへ `--pub-udp 127.0.0.1:47101` を渡し、橋渡しを別プロセスで起動し、閉じると一緒に止める。
+  既定は `--live-only`（ダミーは送らない）、`--aref-dummy` のときだけ `--with-dummy`（審判画面のリハーサル用。本番では付けない）。橋渡しが起動できない・ブローカーにつながらない・UDP ポートが使用中でも測位は止めず、警告のダイアログで知らせる（橋渡しの出力は `server/logs/desktop_bridge.log`）。
+  **この PC の審判システムのブローカーは TCP 21883**（審判システムの `.env` の `MQTT_REF_PORT`。1883 は別の mosquitto で、橋渡しの既定 `localhost:1883` は別のブローカーへ出てしまい、エラーも出ない。2026-12-03 に、DUMMY が審判画面に出ない原因として見つかった）
 - 位置の出力は 20Hz（測定と同じ。2026-11-28、5Hz から）。配信に速度と進行方向（`vx, vy, speed_mps, heading_deg`）を足した。進行方向は動きの向きで、機体の向きではない（`docs/API.md`）
 - **リーグ（CoRE-1 / CoRE-2）はダッシュボードのボタンで切り替える**（2026-11-28。`simulator/config/leagues.yaml`、`uwbsim/league.py`、サーバの `Live.switch_league`・`POST /api/league`）。
   切り替わるのはフィールドの形・Anchor と基準点の座標・Tag の一覧・校正の保存先（`calibration.core-1.json` など、リーグごとに別のファイル）。既定は CoRE-2。

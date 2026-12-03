@@ -696,7 +696,7 @@ for k in range(10):
     send(frame([robot(1, "TKG"), robot(2, "KSU")], seq=k))
     time.sleep(0.03)
 check(wait_for(lambda: "game/playerView" in broker.subs, 5) and len(broker.published()) == 0, "既定で game/playerView を購読し、出撃が来るまでは送らない")
-broker.deliver("game/playerView", {"robotStatus": [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"}]})
+broker.deliver("game/playerView", {"gamePhase": "Running", "robotStatus": [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"}]})
 time.sleep(0.3)
 for k in range(30):
     send(frame([robot(1, "TKG"), robot(2, "KSU")], seq=100 + k))
@@ -790,6 +790,194 @@ r = subprocess.run([sys.executable, os.path.join(HERE, "aref_bridge.py"), "--udp
 check(r.returncode == 2, "--field が不正なら起動しない")
 
 # ---------------------------------------------------------------------------
+print("[試合の状態: セッティング開始から位置を送り、試合終了で送らない（game/playerView の gamePhase）]")
+check(B.DEFAULT_SEND_PHASES == frozenset({"Setting", "Ready", "Running", "Paused"}),
+      f"既定で送る状態は Setting・Ready・Running（と、README の表にある一時停止）。Standby・Finished は送らない（{sorted(B.DEFAULT_SEND_PHASES)}）")
+check(B.parse_phases("Setting,Ready") == frozenset({"Setting", "Ready"}) and B.parse_phases(" Running , Finished ") == frozenset({"Running", "Finished"}),
+      "--phases は , 区切り（空白は無視）")
+check(B.parse_phases("any") is None, "--phases any は、状態では絞らない（None）")
+for bad in ("", "Setting,Foo", "setting", "Setting,,Ready"):
+    try:
+        B.parse_phases(bad)
+        bad_ok = False
+    except ValueError:
+        bad_ok = True
+    check(bad_ok, f"--phases {bad!r} は不正（Standby / Setting / Ready / Running / Paused / Finished か any。大文字小文字は審判システムと同じく区別する）")
+
+now = [0.0]
+tr = B.SortieTracker(stale_s=5.0, clock=lambda: now[0])
+check(tr.phase() is None, "状態の情報が来る前は「わからない」")
+tr.on_message("game/playerView", json.dumps({"gamePhase": "Setting", "robotStatus": []}).encode())
+check(tr.phase() == "Setting", "playerView の gamePhase を読む")
+now[0] = 4.9
+check(tr.phase() == "Setting", "4.9 秒まではそのまま")
+now[0] = 5.1
+check(tr.phase() is None, "5 秒来なければ「わからない」に戻る（古い状態で送り続けない）")
+tr.on_message("game/playerView", json.dumps({"robotStatus": [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"}]}).encode())
+check(tr.phase() is None and set(tr.slots()) == {"Red1"}, "gamePhase のない playerView は、状態は「わからない」（出撃枠は読める）")
+tr.on_message("game/playerView", json.dumps({"gamePhase": "", "robotStatus": []}).encode())
+check(tr.phase() is None, "gamePhase が空（審判システムの GamePhase.None）も「わからない」")
+
+
+class PhaseRig:
+    """偽ブローカー + 橋渡し（出撃は Red1=TKG だけ。TKG と KSU の Tag が位置を出している）。
+    phase() で game/playerView を出し（状態を指定）、feed() でフレームを流して、broker.published() で届いたものを見る"""
+    RB = [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"}]
+
+    def __init__(self, mode, phases):
+        self.broker = FakeBroker()
+        self.up = free_port(socket.SOCK_DGRAM)
+        self.tracker = B.SortieTracker(stale_s=5.0)
+        self.pubr = B.MqttPublisher("127.0.0.1", self.broker.port, "test-bridge", keepalive=30, connect_timeout=0.5, send_timeout=0.5,
+                                    backoff=(0.1, 0.2, 0.3), subscribe=[B.PLAYER_VIEW_TOPIC], on_message=self.tracker.on_message)
+        self.br = B.Bridge(B.open_udp_listener(f"127.0.0.1:{self.up}"), self.pubr, rate_hz=50.0, sortie=self.tracker, match="team",
+                           mode=mode, phases=phases)
+        self.stop = threading.Event()
+        self.th = threading.Thread(target=self.br.run, args=(self.stop,), daemon=True)
+        self.th.start()
+        self.send = udp_to(self.up)
+        self.seq = 0
+        wait_for(lambda: B.PLAYER_VIEW_TOPIC in self.broker.subs, 3)
+
+    def phase(self, p, **kw):
+        """審判システムが game/playerView を出したまね。p が None なら gamePhase を付けない"""
+        pv = {"robotStatus": self.RB, **kw}
+        if p is not None:
+            pv["gamePhase"] = p
+        u = self.tracker.updates
+        self.broker.deliver(B.PLAYER_VIEW_TOPIC, pv)
+        wait_for(lambda: self.tracker.updates > u, 3)
+
+    def feed(self, n=10):
+        for _ in range(n):
+            self.seq += 1
+            self.send(frame([robot(1, "TKG", x=1.0), robot(2, "KSU", x=2.0)], seq=self.seq))
+            time.sleep(0.02)
+        time.sleep(0.15)                                   # 橋渡しが送り終わるのを待つ
+
+    def count(self):
+        return len(self.broker.published())
+
+    def new(self, n):
+        return self.broker.published()[n:]
+
+    def red_ids(self, n):
+        """n 件目より後の position/red の中身の ID（最後のもの）"""
+        reds = [m for t, _, m in self.new(n) if t == "position/red"]
+        return [p["id"] for p in reds[-1]["positions"]] if reds else None
+
+    def close(self):
+        self.stop.set()
+        self.th.join(3)
+        self.pubr.close()
+        self.broker.close()
+
+
+VIEW_TOPICS = {"position/red", "position/blue", "position/all"}
+rig = PhaseRig("views", B.DEFAULT_SEND_PHASES)
+rig.phase("Standby")
+rig.feed(10)
+check(rig.count() == 0, "Standby（セッティングの前）は、出撃の枠が読めていても何も送らない（まだ何も出していないので、地図を空にする必要もない）")
+rig.phase("Setting")
+rig.feed(10)
+check(rig.count() > 0 and {t for t, _, _ in rig.new(0)} == VIEW_TOPICS and rig.red_ids(0) == ["Red1"],
+      f"Setting になったら（セッティング開始）、出撃した TKG（Red1）の位置を送り始める（{rig.count()} 件）")
+for ph, kw, label in (("Ready", {}, "Ready（開始の直前）"), ("Running", {}, "Running（試合中）"), ("Running", {"isPaused": True}, "試合の一時停止中（isPaused）")):
+    n = rig.count()
+    rig.phase(ph, **kw)
+    rig.feed(8)
+    check(rig.count() > n and rig.red_ids(n) == ["Red1"], f"{label}も送り続ける")
+n = rig.count()
+rig.phase("Finished")
+rig.feed(10)
+new = rig.new(n)
+check(len(new) == 3 and {t for t, _, _ in new} == VIEW_TOPICS and all(m["positions"] == [] for _, _, m in new) and all(fl == 1 for _, fl, _ in new),
+      f"Finished（試合終了）になったら、位置は送らず、出ていた分を 1 回だけ空にして地図から消す（retain 付き。{len(new)} 件: {[(t, m['positions']) for t, _, m in new]}）")
+n = rig.count()
+rig.feed(20)
+check(rig.count() == n, "Finished のあいだは、フレームが来続けても何も送らない（空も繰り返さない）")
+rig.phase("Standby")
+rig.feed(10)
+check(rig.count() == n, "次のラウンドの Standby も送らない")
+rig.phase("Setting")
+rig.feed(10)
+check(rig.count() > n and rig.red_ids(n) == ["Red1"], "次のラウンドの Setting で、また送り始める")
+n = rig.count()
+rig.phase(None)
+rig.feed(10)
+new = rig.new(n)
+check(len(new) == 3 and all(m["positions"] == [] for _, _, m in new),
+      f"gamePhase が読めない playerView は、状態がわからないので送らない（出ていた分は 1 回だけ空にする。{len(new)} 件）")
+rig.close()
+
+rig = PhaseRig("raw", B.DEFAULT_SEND_PHASES)
+rig.phase("Finished")
+rig.feed(10)
+check(rig.count() == 0, "position/raw: Finished では何も送らない")
+rig.phase("Running")
+rig.feed(10)
+check(rig.count() > 0 and {t for t, _, _ in rig.new(0)} == {"position/raw"}, "position/raw: Running で送り始める")
+n = rig.count()
+rig.phase("Finished")
+rig.feed(10)
+check(rig.count() == n, "position/raw: Finished で止める（retain のないトピックなので空は出さない。審判システムが 3 秒で表示から外す）")
+rig.close()
+
+rig = PhaseRig("raw", frozenset({"Running"}))
+rig.phase("Setting")
+rig.feed(8)
+check(rig.count() == 0, "--phases Running のように指定すれば、Setting は送らない（送る状態を変えられる）")
+rig.phase("Running")
+rig.feed(8)
+check(rig.count() > 0, "…Running になったら送る")
+rig.close()
+
+
+def cli_phase_run(extra, pvs):
+    """橋渡しのコマンドを起動し、game/playerView を 1 つずつ出して（そのたびにフレームを流して）、段階ごとに増えた position/raw の件数と、ログを返す"""
+    br_ = FakeBroker()
+    up_ = free_port(socket.SOCK_DGRAM)
+    pr_ = subprocess.Popen([sys.executable, os.path.join(HERE, "aref_bridge.py"), "--udp", str(up_), "--mqtt", f"127.0.0.1:{br_.port}",
+                            "--publish", "raw", "--rate", "20", "--stats-every", "0"] + extra,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    snd_ = udp_to(up_)
+    wait_for(lambda: "game/playerView" in br_.subs, 5)
+    counts, seq_ = [], 0
+    for pv_ in pvs:
+        br_.deliver("game/playerView", pv_)
+        time.sleep(0.3)
+        n_ = len(br_.published())
+        for _ in range(15):
+            seq_ += 1
+            snd_(frame([robot(1, "TKG")], seq=seq_))
+            time.sleep(0.03)
+        time.sleep(0.2)
+        counts.append(len(br_.published()) - n_)
+    pr_.send_signal(2)
+    try:
+        out_, _ = pr_.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        pr_.kill()
+        out_, _ = pr_.communicate()
+    br_.close()
+    return counts, out_
+
+
+RED1 = [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"}]
+PVS = [{"gamePhase": p, "robotStatus": RED1} for p in ("Standby", "Setting", "Running", "Finished", "Standby", "Setting")]
+counts, out = cli_phase_run([], PVS)
+check([c > 0 for c in counts] == [False, True, True, False, False, True], f"コマンドの既定: Standby は送らず、Setting・Running で送り、Finished・次の Standby は送らず、次の Setting でまた送る（件数 {counts}）")
+check("game phase: Setting (sending positions)" in out and "game phase: Finished (not sending positions)" in out,
+      "状態の変化をログに出す（game phase: Setting (sending positions)）")
+counts, out = cli_phase_run(["--phases", "any"], [{"robotStatus": RED1}, {"gamePhase": "Standby", "robotStatus": RED1}, {"gamePhase": "Finished", "robotStatus": RED1}])
+check(all(c > 0 for c in counts), f"--phases any: 状態では絞らない（gamePhase がなくても、Standby・Finished でも出撃していれば送る。件数 {counts}）")
+counts, out = cli_phase_run(["--phases", "Running"], [{"gamePhase": "Setting", "robotStatus": RED1}, {"gamePhase": "Running", "robotStatus": RED1}])
+check([c > 0 for c in counts] == [False, True], f"--phases Running: Running のときだけ送る（件数 {counts}）")
+for bad_args in (["--phases", "Bogus"], ["--phases", ""]):
+    r = subprocess.run([sys.executable, os.path.join(HERE, "aref_bridge.py"), "--udp", "47101", "--dry-run"] + bad_args, capture_output=True, text=True, timeout=10)
+    check(r.returncode == 2 and "Standby" in r.stderr, f"{bad_args} は不正（使える値を表示して起動しない）")
+
+# ---------------------------------------------------------------------------
 print("[測位サーバのダミー（ダッシュボードの DUMMY ボタン）との整合]")
 pos = B.to_positions(frame([robot(1, "TKG"), robot(2, "RED 2"), robot(3, "NOPE")]), slots={"Red1": ("TKG", ""), "Red2": ("KSU", "")}, match="team", slot_fallback=True)
 check(sorted(p["id"] for p in pos) == ["Red1", "Red2"], "DUMMY のフレームは、チームコードの名前も RED 1 などの名前も枠に対応づける（出撃した枠だけ）")
@@ -876,7 +1064,7 @@ else:
             proc = subprocess.Popen([sys.executable, os.path.join(HERE, "aref_bridge.py"), "--udp", str(up), "--mqtt", f"127.0.0.1:{port}",
                                      "--publish", "raw", "--rate", "20", "--stats-every", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             send = udp_to(up)
-            pv = json.dumps({"robotStatus": [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"}]})
+            pv = json.dumps({"gamePhase": "Running", "robotStatus": [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"}]})
             for k in range(80):
                 if k % 10 == 0:                                    # 審判システムは 1 秒に 1 回以上出す（ここでは速めに）
                     subprocess.run(["mosquitto_pub", "-h", "127.0.0.1", "-p", str(port), "-t", "game/playerView", "-q", "1", "-m", pv], timeout=5)
@@ -893,22 +1081,39 @@ else:
             proc = subprocess.Popen([sys.executable, os.path.join(HERE, "aref_bridge.py"), "--udp", str(up), "--mqtt", f"127.0.0.1:{port}",
                                      "--rate", "20", "--stats-every", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             send = udp_to(up)
-            pv = json.dumps({"robotStatus": [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"},
-                                             {"allianceId": "Blue1", "teamName": "KSU", "NodeType": "Attacker"}]})
+            pv_slots = [{"allianceId": "Red1", "teamName": "TKG", "NodeType": "Attacker"},
+                        {"allianceId": "Blue1", "teamName": "KSU", "NodeType": "Attacker"}]
+            pv = json.dumps({"gamePhase": "Setting", "robotStatus": pv_slots})
             for k in range(50):
                 if k % 10 == 0:
                     subprocess.run(["mosquitto_pub", "-h", "127.0.0.1", "-p", str(port), "-t", "game/playerView", "-q", "1", "-m", pv], timeout=5)
                 send(frame([robot(1, "TKG", x=1.5), robot(8, "KSU", x=8.25), robot(3, "NOT-SORTIED", x=5.0)], seq=k))
                 time.sleep(0.03)
-            proc.send_signal(2)
-            proc.wait(5)
-            late = {}
-            for tp in ("position/red", "position/blue"):
-                o = subprocess.run(["mosquitto_sub", "-h", "127.0.0.1", "-p", str(port), "-t", tp, "-C", "1", "-W", "3"], capture_output=True, text=True).stdout
-                late[tp] = json.loads(o) if o.strip() else None
+
+            def late_views():
+                late_ = {}
+                for tp in ("position/red", "position/blue"):
+                    o = subprocess.run(["mosquitto_sub", "-h", "127.0.0.1", "-p", str(port), "-t", tp, "-C", "1", "-W", "3"], capture_output=True, text=True).stdout
+                    late_[tp] = json.loads(o) if o.strip() else None
+                return late_
+
+            late = late_views()
             check(late["position/red"] and [p["id"] for p in late["position/red"]["positions"]] == ["Red1"]
                   and late["position/blue"] and [p["id"] for p in late["position/blue"]["positions"]] == ["Blue1"],
-                  f"後から購読した赤・青の操縦者画面に、retain された最新の自同盟の出撃ロボットだけが届く（{late}）")
+                  f"セッティング開始（Setting）から、後から購読した赤・青の操縦者画面に、retain された最新の自同盟の出撃ロボットだけが届く（{late}）")
+            # 試合終了（Finished）: 位置を送るのをやめ、retain された最後の位置を空にする（後から開いた画面に、終わった試合の位置が出ない）
+            pv = json.dumps({"gamePhase": "Finished", "robotStatus": pv_slots})
+            for k in range(50, 80):
+                if k % 10 == 0:
+                    subprocess.run(["mosquitto_pub", "-h", "127.0.0.1", "-p", str(port), "-t", "game/playerView", "-q", "1", "-m", pv], timeout=5)
+                send(frame([robot(1, "TKG", x=1.5), robot(8, "KSU", x=8.25)], seq=k))
+                time.sleep(0.03)
+            late = late_views()
+            check(late["position/red"] is not None and late["position/red"]["positions"] == []
+                  and late["position/blue"] is not None and late["position/blue"]["positions"] == [],
+                  f"試合終了（Finished）のあとは、後から購読した赤・青の操縦者画面に位置が届かない（retain は空になる。{late}）")
+            proc.send_signal(2)
+            proc.wait(5)
         finally:
             mp.terminate()
 

@@ -22,6 +22,15 @@
   審判システムの設定・コードを変えずに済む。出撃を変えても（teamsetting の登録し直し）、次の playerView から自動で追従する。
   --select all で、出撃に関係なく全ロボットを送る（試験用）。
 
+試合の状態で送る・送らない（既定。--phases Setting,Ready,Running,Paused）:
+  同じ `game/playerView` の gamePhase を読んで、**セッティング開始（Setting）から送り始め、試合終了（Finished）で送るのをやめる**。
+  Standby（セッティングの前）・Finished（試合終了）・状態がわからないとき（gamePhase がない・playerView が 5 秒途切れた）は送らない。
+  審判システムの状態は Standby → Setting → Ready → Running → Finished → （次のラウンドの）Standby と進むので、ラウンドごとに Setting で再開し、Finished で止まる。
+  一時停止は isPaused（状態は Running のまま）なので、止めずに送る。
+  views（既定）では、送らない状態になった最初のフレームで、出していた position/red・blue・all を 1 回だけ空にする（retain された最後の位置が残らないように。そのあとは何も出さない）。
+  raw（position/raw）は retain がなく、審判システムが 3 秒で表示から外すので、止めるだけ。
+  --phases any で状態を見ずに送る（リハーサル用）。--select all・--dry-run は playerView を読まないので、状態では絞らない。
+
 審判システムと独立して動くための約束（これを守るように作ってある。test_aref_bridge.py が確かめる）:
   - 審判システムへ出すのは位置のトピック（views: position/red・blue・all、raw: position/raw）だけ。QoS 0。retain は views のときだけ（操縦者画面が後から開いても最新が見える）。
     購読するのは `game/playerView` の 1 つだけで、読んだ内容を審判システムに返すことはない（--select all なら購読もしない）
@@ -57,6 +66,10 @@ PLAYER_VIEW_TOPIC = "game/playerView"      # 出撃枠を読むトピック（�
 # 審判システムの AllianceID のうち、ロボットと陣地に使うもの（packages の allianceID.ts）
 ALLIANCE_IDS = frozenset([f"Red{i}" for i in range(1, 8)] + [f"Blue{i}" for i in range(1, 8)] + ["RedBase", "BlueBase"])
 SEND_QUALITIES = {"ok": 0, "degraded": 1}          # 数字が小さいほど良い。lost・acquiring は送らない
+# 審判システムの試合の状態（game/playerView の gamePhase）。Standby → Setting → Ready → Running → Finished（→ 次のラウンドの Standby）と進む。
+# 一時停止は isPaused で表され、状態は Running のまま。Paused は審判システムの README の表にだけあって列挙にはないが、あっても送り続けるために入れてある
+GAME_PHASES = ("Standby", "Setting", "Ready", "Running", "Paused", "Finished")
+DEFAULT_SEND_PHASES = frozenset({"Setting", "Ready", "Running", "Paused"})     # セッティング開始から試合終了まで。Standby（セッティングの前）と Finished（試合終了）は送らない
 
 
 def log(msg: str):
@@ -136,13 +149,24 @@ def to_positions(frame: dict, id_map: dict | None = None, send_degraded: bool = 
     return [v[1] for v in best.values()]
 
 
+def parse_phases(s: str) -> frozenset | None:
+    """--phases の値（`Setting,Ready,Running` のような , 区切り）→ 送る状態の集合。`any` なら None（状態では絞らない）。不正なら ValueError"""
+    if s.strip() == "any":
+        return None
+    names = [x.strip() for x in s.split(",")]
+    if any(x not in GAME_PHASES for x in names):
+        raise ValueError(f"--phases must be a comma-separated list of {', '.join(GAME_PHASES)} (case-sensitive), or 'any': {s!r}")
+    return frozenset(names)
+
+
 class SortieTracker:
-    """game/playerView から、いま出撃している枠を覚える。playerView が `stale_s` 秒来なければ「わからない」（None）に戻す
-    （審判システムが止まった・つながっていないときに、古い出撃で送り続けない）"""
+    """game/playerView から、いま出撃している枠と、試合の状態（gamePhase）を覚える。playerView が `stale_s` 秒来なければ「わからない」（None）に戻す
+    （審判システムが止まった・つながっていないときに、古い出撃・古い状態で送り続けない）"""
 
     def __init__(self, stale_s: float = 5.0, clock=time.monotonic):
         self.stale_s, self.clock = stale_s, clock
         self._slots: dict | None = None
+        self._phase: str | None = None
         self._at = -math.inf
         self.updates = 0
 
@@ -153,12 +177,18 @@ class SortieTracker:
             return
         if not isinstance(pv, dict) or not isinstance(pv.get("robotStatus"), list):
             return
+        gp = pv.get("gamePhase")
         self._slots, self._at = sortie_slots(pv), self.clock()
+        self._phase = gp if isinstance(gp, str) and gp else None          # 空（審判システムの GamePhase.None）も、ないのも「わからない」
         self.updates += 1
 
     def slots(self) -> dict | None:
         """出撃枠 {AllianceID: (チームコード, 種別)}。まだ・途切れているなら None"""
         return self._slots if self.clock() - self._at <= self.stale_s else None
+
+    def phase(self) -> str | None:
+        """試合の状態（Standby / Setting / Ready / Running / Finished）。まだ・途切れている・playerView に gamePhase がないなら None"""
+        return self._phase if self.clock() - self._at <= self.stale_s else None
 
 
 def iso_time(t: float) -> str:
@@ -451,10 +481,17 @@ class Bridge:
                  id_map: dict | None = None, send_degraded: bool = True, live_only: bool = False,
                  stats_every: float = 0.0, dry_run: bool = False, out=None, dummy: DummyFrames | None = None,
                  sortie: SortieTracker | None = None, match: str = "slot", mode: str = "raw", field: tuple | None = None,
-                 with_dummy: bool = False):
+                 with_dummy: bool = False, phases: frozenset | None = None):
         """dummy があるときは、UDP（sock）は使わず、ダミーのフレームを送る。
-        sortie があるときは、出撃している枠の位置だけを送る（出撃の情報がないあいだは何も送らない）。match は枠の決め方（"team" / "slot"）"""
+        sortie があるときは、出撃している枠の位置だけを送る（出撃の情報がないあいだは何も送らない）。match は枠の決め方（"team" / "slot"）。
+        phases（sortie が要る）を渡したときは、審判システムの試合の状態（game/playerView の gamePhase）がその中のときだけ送る
+        （状態がわからないときも送らない）。None なら状態では絞らない。views では、送らない状態になった最初のフレームで、出していた位置を 1 回だけ空にする"""
+        if phases is not None and sortie is None:
+            raise ValueError("phases needs sortie (the game phase is read from game/playerView)")
         self.sortie, self.match = sortie, match
+        self.phases = phases
+        self._last_phase = object()                           # まだ状態を見ていない（最初に見た状態をログに出すため、どの状態とも違うものにしておく）
+        self._sent = False                                    # views で位置を出して、まだ空にしていない（送らない状態になったら 1 回だけ空にする）
         self.with_dummy = with_dummy                          # live_only のとき、LIVE に加えて DUMMY（測位サーバのダミー）のフレームも送る（ログの再生は送らない）
         self.mode, self.field_override = mode, field          # mode: "raw"（position/raw へ）/ "views"（position/red・blue・all へ。retain 付き）
         self._last_slots: dict | None = None
@@ -500,6 +537,15 @@ class Bridge:
                     log("sortie: " + (", ".join(f"{a}={t[0]}" + (f"/{t[1]}" if t[1] else "") for a, t in sorted(slots.items())) or "(none registered)"))
             if slots is None:
                 return
+            if self.phases is not None:                       # 試合の状態で絞る: セッティング開始から送り、試合終了（Finished）・Standby では送らない
+                phase = self.sortie.phase()
+                sending = phase in self.phases
+                if phase != self._last_phase:
+                    self._last_phase = phase
+                    log(f"game phase: {phase or 'unknown'} ({'sending' if sending else 'not sending'} positions)")
+                if not sending:
+                    self._stop_sending(frame)
+                    return
         positions = to_positions(frame, self.id_map, self.send_degraded, slots, self.match, slot_fallback=is_dummy)
         for r in ([] if slots is not None and self.match == "team" else frame.get("robots", [])):     # 出撃で絞るときは、出撃していないのは普通なので警告しない
             if r.get("id") not in self.unmapped and r.get("id") not in self.id_map and alliance_id(r.get("name")) is None:
@@ -508,15 +554,8 @@ class Bridge:
                     f"(use --id-map {r.get('id')}=Red1 etc.)")
         t = float(frame.get("t") or time.time())
         if self.mode == "views":
-            f = frame.get("field") or {}
-            field = self.field_override or ((float(f["w"]), float(f["h"])) if isinstance(f.get("w"), (int, float)) and isinstance(f.get("h"), (int, float)) else None)
-            if field is None:
-                return                                         # フィールドの大きさが分からないと、地図の縮尺が決まらない
-            for topic, payload in build_views(positions, t, field).items():      # 空でも送る（出撃が変わった・見失ったロボットを地図から消すため）
-                if self.dry_run:
-                    print(f"{topic} {payload.decode()}", file=self.out, flush=True)
-                else:
-                    self.pub.publish(topic, payload, retain=True)
+            self._send_views(frame, positions, t)              # 空でも送る（出撃が変わった・見失ったロボットを地図から消すため）
+            self._sent = True
             return
         if not positions:
             return
@@ -525,6 +564,27 @@ class Bridge:
             print(payload.decode(), file=self.out, flush=True)
         else:
             self.pub.publish(self.topic, payload)
+
+    def _send_views(self, frame: dict, positions: list[dict], t: float) -> bool:
+        """position/red・blue・all へ出す（retain 付き）。全部出せたら True。フィールドの大きさが分からなければ出せない（False。地図の縮尺が決まらない）"""
+        f = frame.get("field") or {}
+        field = self.field_override or ((float(f["w"]), float(f["h"])) if isinstance(f.get("w"), (int, float)) and isinstance(f.get("h"), (int, float)) else None)
+        if field is None:
+            return False
+        ok = True
+        for topic, payload in build_views(positions, t, field).items():
+            if self.dry_run:
+                print(f"{topic} {payload.decode()}", file=self.out, flush=True)
+            else:
+                ok = self.pub.publish(topic, payload, retain=True) and ok
+        return ok
+
+    def _stop_sending(self, frame: dict):
+        """送らない状態（試合終了・セッティングの前など）。views で位置を出していたなら、position/red・blue・all を 1 回だけ空にする
+        （retain された最後の位置が残って、後から開いた画面に終わった試合の位置が出ないように）。出せなかったら次のフレームでもう一度。
+        position/raw は retain がなく、審判システムが 3 秒で表示から外すので、何もしない"""
+        if self.mode == "views" and self._sent and self._send_views(frame, [], float(frame.get("t") or time.time())):
+            self._sent = False
 
     def run(self, stop: threading.Event):
         next_tick = time.monotonic()
@@ -553,7 +613,8 @@ class Bridge:
                 sl = self.sortie.slots() if self.sortie is not None else None
                 log(f"{'DUMMY DATA, ' if self.dummy else ''}frames in {self.frames_in}, sent {self.pub.sent}, dropped {self.pub.dropped}, "
                     f"broker {'connected' if self.pub.connected else 'NOT connected'}"
-                    + ("" if self.sortie is None else f", sortie {'unknown' if sl is None else f'{len(sl)} slots'}"))
+                    + ("" if self.sortie is None else f", sortie {'unknown' if sl is None else f'{len(sl)} slots'}")
+                    + ("" if self.phases is None else f", game phase {self.sortie.phase() or 'unknown'}"))
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +662,10 @@ def main(argv=None) -> int:
     ap.add_argument("--match", choices=["team", "slot"], default=None,
                     help="how a tag is matched to a sortie slot. team (default with --select sortie): the tag's robot name equals the team code "
                          "(CoRE-1: 'TKG/Attacker' when one team sends several). slot: the robot name 'RED 1' -> Red1 (default with --select all)")
+    ap.add_argument("--phases", default=None, metavar="LIST",
+                    help="send positions only while the referee system's game phase (gamePhase in game/playerView) is one of these, comma-separated "
+                         f"(default {','.join(p for p in GAME_PHASES if p in DEFAULT_SEND_PHASES)}: from the start of the setting time until the match ends; "
+                         "nothing is sent in Standby or Finished, and while the phase is unknown). 'any' = do not look at the phase. Needs --select sortie")
     ap.add_argument("--sortie-topic", default=PLAYER_VIEW_TOPIC, help=f"topic to read the sortie from (default {PLAYER_VIEW_TOPIC}; read-only)")
     ap.add_argument("--sortie-stale", type=float, default=5.0, metavar="SEC",
                     help="treat the sortie as unknown after this many seconds without an update (default 5; the referee system sends at least once a second)")
@@ -630,6 +695,7 @@ def main(argv=None) -> int:
         if a.dummy and a.live_only:
             raise ValueError("--dummy and --live-only cannot be used together (dummy frames are never LIVE; this keeps dummy data out of a real match)")
         dummy = DummyFrames(a.dummy_robots, dropout_s=a.dummy_dropout) if a.dummy else None
+        phases = DEFAULT_SEND_PHASES if a.phases is None else parse_phases(a.phases)
     except ValueError as e:
         ap.error(str(e))
     sock = None
@@ -644,6 +710,10 @@ def main(argv=None) -> int:
         log("dry run does not connect to the broker, so it cannot read the sortie: printing every robot (--select all)")
     if a.dummy and select == "sortie" and a.match == "team":
         ap.error("--dummy robots are named 'RED 1' etc., so use --match slot (or --select all) with --dummy")
+    if select == "all":
+        if phases is not None and a.phases is not None:
+            ap.error("--phases needs --select sortie (the game phase is read from game/playerView, which --select all and --dry-run do not read)")
+        phases = None                                   # game/playerView を読まないので、状態はわからない。状態では絞らない
     field = None
     if a.field:
         try:
@@ -667,7 +737,7 @@ def main(argv=None) -> int:
         pub = _Null()
     br = Bridge(sock, pub, rate_hz=a.rate, topic=a.topic, id_map=id_map, send_degraded=not a.no_degraded,
                 live_only=a.live_only or a.with_dummy, with_dummy=a.with_dummy, stats_every=a.stats_every, dry_run=a.dry_run, dummy=dummy,
-                sortie=sortie, match=match, mode=a.publish, field=field)
+                sortie=sortie, match=match, mode=a.publish, field=field, phases=phases)
     stop = threading.Event()
     for sg in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sg, lambda *_: stop.set())
@@ -676,7 +746,8 @@ def main(argv=None) -> int:
     log(("DUMMY mode (no UDP input); " if a.dummy else f"listening on UDP {a.udp}; ")
         + ("dry run (printing payloads)" if a.dry_run else f"publishing to {host}:{port} topic "
                                                      + (f"{a.topic}" if a.publish == "raw" else "position/red, position/blue, position/all (retained)") + f" at <= {a.rate:g} Hz")
-        + (f"; sending only the robots sent out in {a.sortie_topic} (matched by {match}; read-only)" if sortie else "; sending every robot (--select all)"))
+        + (f"; sending only the robots sent out in {a.sortie_topic} (matched by {match}; read-only)" if sortie else "; sending every robot (--select all)")
+        + ("" if phases is None else f"; only while the game phase is {'/'.join(p for p in GAME_PHASES if p in phases)}"))
     try:
         br.run(stop)
     finally:
