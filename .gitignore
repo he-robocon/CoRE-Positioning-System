@@ -38,3 +38,7 @@ rpi-tagd/test/sim/
 tab5-anchor/test/test_cal
 # Claude Code のこの PC 用の設定（プレビューの起動設定。絶対パスが入っている）
 .claude/
+
+# 機械学習用に書き出したデータセット（fieldtest/export_dataset.py。docs/ML_PREP.md）
+/data/
+*.npz

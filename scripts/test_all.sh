@@ -50,6 +50,8 @@ ok "people occlusion"
 echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.log 2>&1 || { tail -40 /tmp/t_srv.log; exit 1; }
 echo "== logging"; python3 server/test_logging.py simulator/out/raw.log >/tmp/t_log.log 2>&1 || { tail -40 /tmp/t_log.log; exit 1; }
 python3 server/test_bias.py simulator/out/raw.log >/tmp/t_bias.log 2>&1 || { tail -40 /tmp/t_bias.log; exit 1; }
+echo "== analyze_session"; python3 fieldtest/test_analyze_session.py simulator/out/raw.log >/tmp/t_an.log 2>&1 || { tail -40 /tmp/t_an.log; exit 1; }
+echo "== export_dataset"; python3 fieldtest/test_export_dataset.py simulator/out/raw.log >/tmp/t_ds.log 2>&1 || { tail -40 /tmp/t_ds.log; exit 1; }
 ok server
 
 echo "== setup page backend (anchor count / ids / positions, solver settings, field size; saved per league)"; python3 server/test_setup.py simulator/out/raw.log >/tmp/t_setup_page.log 2>&1 || { tail -40 /tmp/t_setup_page.log; exit 1; }
