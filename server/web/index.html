@@ -43,6 +43,10 @@ a.chip:hover { background: #3A2606; }
 .status.ok { background: transparent; border-color: #1E5A38; color: var(--green-l); }
 .status.warn { background: var(--amber-d); border-color: var(--amber); color: var(--amber); }
 .status.err { background: var(--red); border-color: var(--red-l); color: #fff; }
+.aref { display: none; cursor: default; font-size: 13px; padding: 0 12px; height: 36px; }
+.aref.ok { border-color: #1E5A38; color: var(--green-l); }
+.aref.warn { border-color: var(--amber); color: var(--amber); }
+.aref.off { color: var(--muted, #888); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; flex: none; }
 .rec { display: none; align-items: center; gap: 6px; color: var(--red-l); font-weight: 700; letter-spacing: .12em; }
 .rec .dot { width: 8px; height: 8px; background: var(--red-l); animation: blink 1.2s infinite; }
@@ -199,6 +203,7 @@ footer .right { margin-left: auto; }
     <div class="hright">
       <button type="button" class="chip status" id="statusBtn" data-pop="statusPop" aria-expanded="false" aria-controls="statusPop"
         title="Overall status. Click for the details."><span class="dot"></span><span class="stText" id="stText">CONNECTING</span><span class="more" id="stMore"></span></button>
+      <div class="chip aref" id="arefChip" title="Referee system (CoRE_AutoRefereeSystem) status, seen through the bridge"><span class="dot"></span><span id="arefText"></span></div>
       <a class="chip" href="/setup" title="Setup: anchors, tags, field size, calibration and diagnostics">SETUP</a>
       <a class="chip" href="#" id="venueChip" title="Open the venue simulator (CoRE-Venue-Sim): plan the anchor layout in 3D with this setup loaded">VENUE SIM</a>
       <div class="pop" id="statusPop" role="dialog" aria-label="System status"></div>
@@ -598,6 +603,14 @@ function refStatus(r) {          // reference node: online or not, how many bias
   if (nb) return { id: "saved", txt: `REF OFFLINE · BIAS ${nb} SAVED`, cls: "ok" };
   return { id: "offline", txt: "REF OFFLINE · NO BIAS", cls: "warn" };
 }
+function arefStatus(a) {      // is the referee system alive? (a = st.aref, written by the bridge; null when the bridge is not used)
+  if (!a || !a.enabled) return null;
+  if (a.bridge !== "running") return { id: "bridge", txt: "BRIDGE OFF", cls: "off", issue: "Referee bridge not running" };
+  if (a.broker_connected === false && a.referee !== "unknown") return { id: "broker", txt: "BROKER LOST", cls: "warn", issue: "Referee broker not connected" };
+  if (a.referee === "alive") return { id: "alive", txt: "ALIVE" + (a.phase ? " · " + a.phase.toUpperCase() : ""), cls: "ok" };
+  if (a.referee === "down") return { id: "down", txt: "NO RESPONSE", cls: "warn", issue: "Referee system not responding" };
+  return { id: "unknown", txt: "UNKNOWN", cls: "off" };
+}
 function health(st) {
   const as = anchorSet(st), aOn = as.filter((a) => a.rate >= 5).length;
   const sys = [];                                    // problems shown in the SYSTEM panel (anchors, receivers, reference)
@@ -605,6 +618,8 @@ function health(st) {
   if (as.length && aOn === 0) sys.push({ sev: 2, key: "anchors:none", text: "No anchors online" });
   st.nodes.forEach((n) => { const i = nodeIssue(n); if (i) sys.push(i); });
   const ref = refStatus(st.reference);
+  const aref = arefStatus(st.aref);
+  if (aref && aref.issue) sys.push({ sev: 1, key: "aref:" + aref.id, text: aref.issue });
   if (ref.cls === "warn") sys.push({ sev: 1, key: "ref:" + ref.id, text: ref.txt });
   const seen = st.tags.filter((t) => t.status !== "NO DATA"), tTrack = seen.filter((t) => t.status === "TRACKING").length;
   const tagIssues = seen.filter((t) => t.status === "STALE").map((t) => ({ sev: 1, key: `T${t.id}:stale`, text: `T${t.id} stale` }));
@@ -612,7 +627,7 @@ function health(st) {
   const worstOf = (list) => list.reduce((m, i) => Math.max(m, i.sev), 0);
   const aCls = as.some((a) => a.moved) || (as.length && aOn === 0) ? 2 : aOn < as.length ? 1 : 0;
   const nodeIssues = st.nodes.map(nodeIssue);
-  const res = { as, aOn, aCls, ref, tTrack, tSeen: seen.length, sys, all, worst: worstOf(all), sysWorst: worstOf(sys),
+  const res = { as, aOn, aCls, ref, aref, tTrack, tSeen: seen.length, sys, all, worst: worstOf(all), sysWorst: worstOf(sys),
                 nodesOk: nodeIssues.filter((i) => !i).length, nodesCls: worstOf(nodeIssues.filter(Boolean)), sysKey: sys.map((i) => i.key).sort().join("|") };
   // dummy robots: nothing is connected on purpose, so the offline anchors are not problems; say that the data is made up instead
   if (st.mode === "DUMMY") return Object.assign(res, { sys: [], all: [{ sev: 1, key: "dummy", text: "DUMMY DATA (made up)" }], worst: 1, sysWorst: 0, aCls: 0, nodesCls: 0, sysKey: "dummy" });
@@ -671,6 +686,7 @@ function statusPopHtml(st, h) {
     + row("TAGS", `${h.tTrack} / ${h.tSeen} tracking`, h.tSeen === 0 ? "" : h.tTrack === h.tSeen ? "ok" : "warn")
     + row("RECEIVERS", st.nodes.length ? `${h.nodesOk} / ${st.nodes.length} fine` : "none connected", st.nodes.length ? SEV[h.nodesCls] : "")
     + row("REFERENCE", esc(h.ref.txt), h.ref.cls)
+    + (h.aref ? row("REFEREE SYS", esc(h.aref.txt), h.aref.cls === "off" ? "" : h.aref.cls) : "")
     + row("RECORDING", st.log ? esc(st.log) : "not recording", st.log ? "ok" : "");
   return s;
 }
@@ -681,6 +697,10 @@ function render() {
   $("mode").classList.toggle("dummy", st.mode === "DUMMY");
   renderDummy(st);
   renderLeagues();
+
+  const ac = $("arefChip");
+  ac.style.display = h.aref ? "flex" : "none";
+  if (h.aref) { ac.className = "chip aref " + h.aref.cls; ac.style.display = "flex"; $("arefText").textContent = "REFEREE " + h.aref.txt; }
 
   // header: one status pill (quiet when fine) and the glow line under the header
   const pill = $("statusBtn");

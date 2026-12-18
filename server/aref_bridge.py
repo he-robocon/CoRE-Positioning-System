@@ -190,6 +190,15 @@ class SortieTracker:
         """試合の状態（Standby / Setting / Ready / Running / Finished）。まだ・途切れている・playerView に gamePhase がないなら None"""
         return self._phase if self.clock() - self._at <= self.stale_s else None
 
+    def age(self) -> float | None:
+        """最後に playerView を受けてからの秒数。まだ 1 度も受けていなければ None"""
+        return None if self.updates == 0 else self.clock() - self._at
+
+    def alive(self) -> bool:
+        """審判システムが生きているか = playerView が `stale_s` 秒以内に来ている（審判システムは 1 秒に 1 回以上出している）"""
+        a = self.age()
+        return a is not None and a <= self.stale_s
+
 
 def iso_time(t: float) -> str:
     ms = int(round(t * 1000))
@@ -473,6 +482,35 @@ def open_udp_listener(target: str) -> socket.socket:
     return s
 
 
+STATUS_SCHEMA = 1
+
+
+def build_status(sortie: SortieTracker | None, pub, broker: str, now: float | None = None) -> dict:
+    """橋渡しの状態（測位サーバの画面に出す）。referee: alive（playerView が来ている）/ down（来ない）/ unknown（読んでいない = --select all・--dry-run）。
+    ブローカーにつながっていないときは playerView が来ないので down になるが、broker_connected で原因を区別できる"""
+    age = sortie.age() if sortie is not None else None
+    if sortie is None:
+        referee = "unknown"
+    else:
+        referee = "alive" if sortie.alive() else "down"
+    return dict(schema=STATUS_SCHEMA, t=round(time.time() if now is None else now, 2), pid=os.getpid(), broker=broker,
+                broker_connected=bool(getattr(pub, "connected", False)), referee=referee,
+                referee_age_s=None if age is None else round(age, 1),
+                phase=sortie.phase() if sortie is not None else None)
+
+
+def write_status(path: str, status: dict) -> bool:
+    """状態ファイルを書く（途中の内容を読まれないよう、一時ファイルに書いてから置き換える）。書けなくても橋渡しは止めない"""
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(status, f)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
 class Bridge:
     """UDP で受けたフレームのうち最新のものを、決めた周期で position/raw へ送る。
     周期の間に何フレーム来ても、送るのは最新の 1 つ。新しいフレームが来ていなければ送らない"""
@@ -481,14 +519,16 @@ class Bridge:
                  id_map: dict | None = None, send_degraded: bool = True, live_only: bool = False,
                  stats_every: float = 0.0, dry_run: bool = False, out=None, dummy: DummyFrames | None = None,
                  sortie: SortieTracker | None = None, match: str = "slot", mode: str = "raw", field: tuple | None = None,
-                 with_dummy: bool = False, phases: frozenset | None = None):
-        """dummy があるときは、UDP（sock）は使わず、ダミーのフレームを送る。
+                 with_dummy: bool = False, phases: frozenset | None = None, status_file: str | None = None, broker: str = ""):
+        """status_file を渡すと、1 秒ごとに橋渡しと審判システムの生存の状態をそのファイルへ書く（測位サーバの画面用。審判システムへは何も送らない）。
+        dummy があるときは、UDP（sock）は使わず、ダミーのフレームを送る。
         sortie があるときは、出撃している枠の位置だけを送る（出撃の情報がないあいだは何も送らない）。match は枠の決め方（"team" / "slot"）。
         phases（sortie が要る）を渡したときは、審判システムの試合の状態（game/playerView の gamePhase）がその中のときだけ送る
         （状態がわからないときも送らない）。None なら状態では絞らない。views では、送らない状態になった最初のフレームで、出していた位置を 1 回だけ空にする"""
         if phases is not None and sortie is None:
             raise ValueError("phases needs sortie (the game phase is read from game/playerView)")
         self.sortie, self.match = sortie, match
+        self.status_file, self.broker = status_file, broker
         self.phases = phases
         self._last_phase = object()                           # まだ状態を見ていない（最初に見た状態をログに出すため、どの状態とも違うものにしておく）
         self._sent = False                                    # views で位置を出して、まだ空にしていない（送らない状態になったら 1 回だけ空にする）
@@ -590,6 +630,7 @@ class Bridge:
         next_tick = time.monotonic()
         next_stats = time.monotonic() + self.stats_every
         latest, fresh = None, False
+        next_status = 0.0
         while not stop.is_set():
             wait = min(0.1, max(0.0, next_tick - time.monotonic()))
             if self.dummy is not None:
@@ -608,6 +649,9 @@ class Bridge:
                     fresh = False
                     self._publish(latest)
                 self.pub.tick()
+            if self.status_file and now >= next_status:
+                next_status = now + 1.0
+                write_status(self.status_file, build_status(self.sortie, self.pub, self.broker))
             if self.stats_every and now >= next_stats:
                 next_stats = now + self.stats_every
                 sl = self.sortie.slots() if self.sortie is not None else None
@@ -669,6 +713,9 @@ def main(argv=None) -> int:
     ap.add_argument("--sortie-topic", default=PLAYER_VIEW_TOPIC, help=f"topic to read the sortie from (default {PLAYER_VIEW_TOPIC}; read-only)")
     ap.add_argument("--sortie-stale", type=float, default=5.0, metavar="SEC",
                     help="treat the sortie as unknown after this many seconds without an update (default 5; the referee system sends at least once a second)")
+    ap.add_argument("--status-file", metavar="PATH",
+                    help="write the bridge's state (and whether the referee system is alive: game/playerView arriving) to this JSON file every second, "
+                         "for the positioning server's screen (live_server.py --aref-status PATH). Nothing is sent to the referee system")
     ap.add_argument("--no-degraded", action="store_true", help="do not send robots whose quality is 'degraded'")
     ap.add_argument("--with-dummy", action="store_true",
                     help="send LIVE frames and also the positioning server's DUMMY frames (the dashboard's DUMMY button: made-up robots), but never a log replay. "
@@ -737,7 +784,8 @@ def main(argv=None) -> int:
         pub = _Null()
     br = Bridge(sock, pub, rate_hz=a.rate, topic=a.topic, id_map=id_map, send_degraded=not a.no_degraded,
                 live_only=a.live_only or a.with_dummy, with_dummy=a.with_dummy, stats_every=a.stats_every, dry_run=a.dry_run, dummy=dummy,
-                sortie=sortie, match=match, mode=a.publish, field=field, phases=phases)
+                sortie=sortie, match=match, mode=a.publish, field=field, phases=phases,
+                status_file=a.status_file, broker=f"{host}:{port}")
     stop = threading.Event()
     for sg in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sg, lambda *_: stop.set())
@@ -751,6 +799,11 @@ def main(argv=None) -> int:
     try:
         br.run(stop)
     finally:
+        if a.status_file:
+            try:
+                os.remove(a.status_file)               # 止まったら状態ファイルを消す（サーバが「橋渡しなし」と判断できるように）
+            except OSError:
+                pass
         pub.close()
         if sock:
             sock.close()

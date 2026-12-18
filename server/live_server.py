@@ -72,6 +72,7 @@ from uwbsim import league as LG  # noqa: E402
 from uwbsim.heading import HeadingEstimator  # noqa: E402
 import calibration as C  # noqa: E402
 import publish as PUB  # noqa: E402
+import aref_status as ARS  # noqa: E402
 import registry as REG  # noqa: E402
 from dummy import DummyFrames  # noqa: E402
 import venue_link as VL  # noqa: E402
@@ -110,7 +111,8 @@ def ip_status(expected, info) -> str:
 class Live:
     def __init__(self, cfg: dict, log_dir: str | None, mode: str, bias_file: str | None = None,
                  bias_readonly: bool = False, calib_file: str | None = None, calib_readonly: bool = False,
-                 league: str | None = None):
+                 league: str | None = None, aref_status: str | None = None):
+        self.aref_status = aref_status        # 橋渡しの状態ファイル（--aref-status。審判システムの生存の表示用。なければ表示しない）
         self.pub = None                      # 配信（publish.Publisher）。main() が作る。なければ /ws・/api/robots は 503
         self.cfg_base = copy.deepcopy(cfg)   # server.yaml の設定（リーグの override を当てる前）。リーグを切り替えるたびにこれに当て直す
         self.leagues = LG.load()             # リーグ（CoRE-1 / CoRE-2）ごとの違い（simulator/config/leagues.yaml）
@@ -724,6 +726,7 @@ class Live:
                 mode="DUMMY" if dummy is not None else self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
                 ip_filter=self.ip_filter, ip_rejected=self.ip_rejected,      # IP フィルタ（予定の IP から来た Tag の報告だけを使う）の設定と、使わなかった報告の数
                 dummy=self._dummy_state(now),                                # ダミー（動くロボットの偽の位置）の状態。何も接続されていないときだけ入れられる
+                aref=ARS.read(self.aref_status),                            # 審判システムが生きているか（橋渡しの状態ファイル。aref_status.py）
                 pub_udp=[f"{h}:{p}" for h, p in (self.pub.udp_targets if self.pub else [])],   # 位置を UDP で渡している宛先（デスクトップアプリが、つないだサーバが橋渡しへ送っているか確かめる）
                 league=self.league_info(),                                   # いまのリーグ（CoRE-1 / CoRE-2）
                 leagues=[dict(id=i, label=LG.label(self.leagues, i)) for i in LG.ids(self.leagues)],   # 切り替えの候補
@@ -1805,6 +1808,8 @@ def main():
                          "Broadcast (e.g. 192.168.0.255:47101) and multicast (e.g. 239.255.47.101:47101) are fine. "
                          "Can also be set in distribution.udp of the config. "
                          "WebSocket (/ws) and HTTP (/api/robots) work without this option")
+    ap.add_argument("--aref-status", default=None, metavar="PATH",
+                    help="JSON file the referee-system bridge writes (aref_bridge.py --status-file PATH); shows on the dashboard whether the referee system is alive")
     ap.add_argument("--pub-hz", type=float, default=None, help="publishing rate [Hz] (default: distribution.hz of the config, else 5)")
     ap.add_argument("--no-pub", action="store_true", help="do not publish (/ws and /api/robots then answer 503)")
     ap.add_argument("--bias-file", default=None,
@@ -1826,10 +1831,11 @@ def main():
     if args.replay:
         # 再生: --bias-file / --calib-file を指定したときだけ読み込む（保存はしない）
         live = Live(cfg, None, mode, bias_file=args.bias_file or None, bias_readonly=True,
-                    calib_file=args.calib_file or None, calib_readonly=True, league=args.league)
+                    calib_file=args.calib_file or None, calib_readonly=True, league=args.league,
+                    aref_status=args.aref_status)
     else:
         live = Live(cfg, args.log_dir or None, mode, bias_file=bias_file or None, calib_file=calib_file or None,
-                    league=args.league)
+                    league=args.league, aref_status=args.aref_status)
     live.write_session(args)
     if args.replay:
         threading.Thread(target=replay_loop, args=(live, args.replay, args.speed, args.loop, args.start),

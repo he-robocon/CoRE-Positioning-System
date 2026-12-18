@@ -46,6 +46,7 @@ APP_ID = "core-positioning-setup"      # ウィンドウの識別名。CoRE-Posi
 LOG_DIR = os.path.join(HERE, "logs")
 SERVER_LOG = os.path.join(LOG_DIR, "desktop_server.log")
 BRIDGE_LOG = os.path.join(LOG_DIR, "desktop_bridge.log")
+AREF_STATUS = os.path.join(LOG_DIR, "aref_status.json")      # 橋渡しが書く状態（審判システムの生存）。サーバが読んで画面に出す
 AREF_BRIDGE = os.path.join(HERE, "aref_bridge.py")      # 審判システムへの橋渡し（別プロセス。--aref-mqtt のときだけ起動する）
 AREF_UDP_PORT = 47101                                    # サーバ → 橋渡しの UDP（同じ PC の中だけ。docs/API.md の例と同じ）
 
@@ -159,6 +160,7 @@ def server_cmd(args):
     if args.replay:
         cmd += ["--replay", os.path.abspath(args.replay)]
     if args.aref_mqtt:
+        cmd += ["--aref-status", AREF_STATUS]            # 審判システムが生きているかを画面に出す（橋渡しが書く状態ファイルを読む）
         cmd += ["--pub-udp", aref_udp_target(args)]      # 橋渡しへ位置を渡す宛先（自分で渡した --pub-udp は、このあとの args.extra でそのまま残る）
     cmd += args.extra
     return cmd
@@ -216,7 +218,7 @@ def aref_udp_target(args):
 def bridge_cmd(args):
     """橋渡しの起動コマンド。出撃したロボットだけ送る（既定）。
     既定は --live-only（ダミー・ログの再生は審判システムへ送らない）。--aref-dummy のときだけ、ダッシュボードの DUMMY ボタンの偽の位置も送る（リハーサル用）"""
-    cmd = [sys.executable, AREF_BRIDGE, "--udp", aref_udp_target(args), "--mqtt", args.aref_mqtt]
+    cmd = [sys.executable, AREF_BRIDGE, "--udp", aref_udp_target(args), "--mqtt", args.aref_mqtt, "--status-file", AREF_STATUS]
     cmd.append("--with-dummy" if args.aref_dummy else "--live-only")
     return cmd
 

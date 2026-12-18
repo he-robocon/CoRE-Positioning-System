@@ -102,6 +102,7 @@ ok "server self-calibration"
 echo "== distribution API (UDP / WebSocket / HTTP)"; python3 server/test_publish.py simulator/out/raw.log >/tmp/t_pub.log 2>&1 || { tail -40 /tmp/t_pub.log; exit 1; }
 ok "distribution API"
 echo "== bridge to the referee system (send-only MQTT; fake broker and mosquitto)"; python3 server/test_aref_bridge.py simulator/out/raw.log >/tmp/t_aref.log 2>&1 || { tail -40 /tmp/t_aref.log; exit 1; }
+echo "== referee system alive display (bridge status file -> dashboard)"; python3 server/test_aref_status.py >/tmp/t_aref_status.log 2>&1 || { tail -40 /tmp/t_aref_status.log; exit 1; }
 ok "bridge to the referee system"
 
 echo "== league switch (CoRE-1 / CoRE-2): config, field shape, server, per-league calibration files, logo"; python3 simulator/test_league.py >/tmp/t_lg1.log 2>&1 && python3 server/test_league.py simulator/out/raw.log >/tmp/t_lg2.log 2>&1 || { tail -40 /tmp/t_lg1.log /tmp/t_lg2.log; exit 1; }
