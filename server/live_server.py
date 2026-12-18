@@ -73,6 +73,7 @@ from uwbsim.heading import HeadingEstimator  # noqa: E402
 import calibration as C  # noqa: E402
 import publish as PUB  # noqa: E402
 import aref_status as ARS  # noqa: E402
+from signal_map import SignalMap  # noqa: E402
 import registry as REG  # noqa: E402
 from dummy import DummyFrames  # noqa: E402
 import venue_link as VL  # noqa: E402
@@ -218,6 +219,8 @@ class Live:
         if self.store.note:
             self.note(self.store.note)
         self.srv = Server(self.cfg)
+        self.sigmap = SignalMap()               # 受信電波強度のマップ（ダッシュボードのオーバーレイ。signal_map.py）
+        self._hook_srv()
         self.srv.collector = self.collector
         # フィールドの形（ゾーン・構造物。リーグごとの yaml）。ダッシュボードの図に使う（測位には使わない）。
         # 図の大きさ [m] はその形の大きさで始め、画面（POST /api/field）から変えられる（表示だけ。リーグを切り替えると戻る）
@@ -459,6 +462,19 @@ class Live:
         if key[0] == P.NODE_REF:
             return next((r.get("ip") for r in self._cfg_refs() if r["id"] == key[1]), None)
         return next((t.get("ip") for t in self.cfg["tags"] if t["id"] == key[1]), None)
+
+    def _hook_srv(self):
+        self.srv.rx_hook = self._on_rx
+
+    def _on_rx(self, key, ev):
+        """Tag が Anchor の電波を受けた（受信電力 rx_pwr）。そのときの Tag の位置（直近の出力）のマスへ積む。位置が古い・まだないときは使わない"""
+        if key[0] != P.NODE_TAG or ev.frame is None:
+            return
+        out = self.srv.outputs.get(key[1])
+        if not out or ev.server_t - out[-1][3] > 1.0:
+            return
+        self.sigmap.set_field(self.field)
+        self.sigmap.add(ev.frame.anchor_id, out[-1][1], out[-1][2], ev.rx_pwr)
 
     def _track_source(self, data: bytes, t: float, addr):
         """報告の送り元ノードと取得元（IP）を台帳に記録する。新しいノード・取得元の変化はイベントに出す（lock を持っているときに呼ぶ）"""
@@ -1142,6 +1158,7 @@ class Live:
         学習したときと違えば load_bias が断るので、そのときは捨てて False）"""
         state = self.srv.bias_state() if keep_bias else None
         self.srv = Server(self.cfg)
+        self._hook_srv()
         self.srv.collector = self.collector
         self.hist.clear()
         self.hist.append((self.now(), self._totals()))       # snapshot() が空の履歴を見ないように
@@ -1546,6 +1563,7 @@ def replay_loop(live: Live, path: str, speed: float, loop: bool, start: float = 
             return
         with live.lock:      # 最初から再生し直すときは、状態をリセットする
             live.srv = Server(live.cfg)
+            live._hook_srv()
             live.srv.collector = live.collector
             if live.bias_loaded is not None:
                 live.srv.load_bias(live.bias_loaded)
@@ -1706,6 +1724,15 @@ def make_handler(live: Live):
                 return self._venue("GET")
             if self.path == "/api/debug":
                 return self._send(200, json.dumps(live.debug_state()).encode(), "application/json")
+            if self.path.split("?")[0] == "/api/signal":      # 受信電波強度のマップ。?anchor=ID で Anchor を選ぶ（なければ全 Anchor の平均）
+                q = self.path.partition("?")[2]
+                a = dict(kv.split("=", 1) for kv in q.split("&") if "=" in kv)
+                try:
+                    aid = int(a["anchor"]) if a.get("anchor") not in (None, "", "all") else None
+                except ValueError:
+                    return self._send(400, b'{"ok":false,"error":"anchor must be an integer"}', "application/json")
+                live.sigmap.set_field(live.field)
+                return self._send(200, json.dumps(live.sigmap.export(aid)).encode(), "application/json")
             if self.path == "/api/tags":         # Tag・基準点ノードの台帳（取得元の IP・高さ・状態）
                 return self._send(200, json.dumps(live.tags_state()).encode(), "application/json")
             if self.path.startswith("/fonts/"):
@@ -1762,6 +1789,9 @@ def make_handler(live: Live):
                 except (ValueError, TypeError, AttributeError) as e:
                     return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
                 return self._send(200, json.dumps({"ok": True, "dummy": st}).encode(), "application/json")
+            if self.path == "/api/signal/reset":      # 電波強度のマップを消す（Anchor を動かした後など）
+                live.sigmap.reset()
+                return self._send(200, b'{"ok":true}', "application/json")
             if self.path == "/api/reset_baseline":
                 live.reset_baseline()
                 return self._send(200, b'{"ok":true}', "application/json")

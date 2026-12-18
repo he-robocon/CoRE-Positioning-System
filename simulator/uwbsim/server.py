@@ -253,6 +253,7 @@ class Server:
         # Anchor 間リンクの偏りの補正（2026-11-24 の机の上の試験で、Anchor 間の距離が数分で 10〜27cm 変わり、
         # TDoA のずれの主な原因だった。simulator/test_link_bias.py）
         self.link_corr = bool(s.get("link_correction", True))
+        self.rx_hook = None          # 受信 1 件ごとに rx_hook(ノード, RxEvent) を呼ぶ（電波強度のマップ用。見るだけで、測位には使わない）
         self.collector = None        # 自己校正の観測（selfcal.EpochCollector）。使うときだけ入れる
         # Anchor ごとの距離のオフセット f_k [m]（自己校正で求める。TDoA(i→j) から f_j − f_i を引く）。リンクの補正と一緒のときだけ使える
         # （f はリンクの補正をかけた TDoA に対して定義している）。基準点補正で学習する b_ij は、これを引いたあとの残り
@@ -405,6 +406,8 @@ class Server:
                 self.counters["bad"] += 1
                 continue
             self.counters["records"] += 1
+            if self.rx_hook is not None:
+                self.rx_hook(key, ev)
             self._anchor_monitor(ev.frame, ev.server_t)
             m = self.meas.process(ev)
             if m is not None:
