@@ -50,8 +50,10 @@ import json
 import math
 import os
 import socket
+import subprocess
 import sys
 import threading
+import traceback
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -136,16 +138,20 @@ class Live:
         self.ip_rejected = 0                             # IP フィルタで使わなかった報告の数
         self.dummy_since = (0.0, "")                     # ダミーを入れた時刻（サーバ起動からの秒, 時計の文字列）
         self.dummy_on = False                            # ダミー（動くロボットの偽の位置）を出しているか。何も接続されていないときだけ入れられる
+        self.feed_errors = 0                             # 処理に失敗した報告の数（生ログには残っている）
         self.log = None
         self.log_name = ""
         self.markers = []                                # [(server_t, label)]
         self.marker_file = None
+        self.points_file = None
+        self.events_file = None
         if log_dir:
             os.makedirs(log_dir, exist_ok=True)
             self.log_name = time.strftime("raw_%Y%m%d_%H%M%S.log")
             self.log = open(os.path.join(log_dir, self.log_name), "wb")
             self.marker_file = open(os.path.join(log_dir, self.log_name + ".markers.jsonl"), "a", encoding="utf-8")
             self.points_file = open(os.path.join(log_dir, self.log_name + ".points.jsonl"), "a", encoding="utf-8")
+            self.events_file = open(os.path.join(log_dir, self.log_name + ".events.jsonl"), "a", encoding="utf-8")
         # 校正・基準点補正の値の保存先（リーグごとに別のファイル。既定のリーグは今までと同じ名前: uwbsim/league.py の derived_path）
         self.calib_base, self.calib_readonly = calib_file, calib_readonly
         self.bias_base = bias_file
@@ -481,6 +487,9 @@ class Live:
         """UDP の報告を 1 つ入れる。addr = 送り元の (ip, port)（再生など、なければ None）"""
         t = self.now() if server_t is None else server_t
         with self.lock:
+            if self.log:        # 生ログは最初に書く（測位の計算で例外が出ても、IP フィルタで弾いた報告でも、受信は全部残す）
+                self.log.write(P.LOG_REC.pack(t, len(data)))
+                self.log.write(data)
             self._track_source(data, t, addr)
             if self.ip_filter and addr is not None:        # 予定の IP から来た Tag の報告だけを使う（台帳には記録する。IP の予定がない Tag は追跡しない）
                 key = P.peek_node(data)
@@ -498,9 +507,6 @@ class Live:
                     self.heading_now[k] = est.update(o[0], o[1], o[2])
             self.packets += 1
             self.bytes += len(data)
-            if self.log:
-                self.log.write(P.LOG_REC.pack(t, len(data)))
-                self.log.write(data)
             a = self.static.active
             if a is not None:        # 静止点の測定中: 測定する Tag の新しい出力を渡す
                 r = self.static.feed(a["tag"], self.srv.outputs.get(a["tag"], [])[before.get(a["tag"], 0):], t)
@@ -535,6 +541,42 @@ class Live:
         """デバッグ画面に出すイベント（校正の操作など）を記録する"""
         self.events.append((time.strftime("%H:%M:%S"), text))
         print(text, flush=True)
+        if self.events_file:
+            try:
+                self.events_file.write(json.dumps({"t": self.now(), "clock": time.strftime("%Y-%m-%d %H:%M:%S"), "text": text},
+                                                  ensure_ascii=False) + "\n")
+                self.events_file.flush()
+            except (OSError, ValueError):
+                pass
+
+    def flush_logs(self, sync: bool = False):
+        """ログを OS に書き出す（sync=True なら、ディスクまで。電源が落ちても残る）。例外は出さない"""
+        for f in (self.log, self.marker_file, self.points_file, self.events_file):
+            if f is None:
+                continue
+            try:
+                f.flush()
+                if sync:
+                    os.fsync(f.fileno())
+            except (OSError, ValueError) as e:
+                print(f"ERROR: cannot flush the log: {e}", file=sys.stderr, flush=True)
+
+    def write_session(self, args=None):
+        """ログと同じ名前の .session.json に、どの設定で取ったログかを残す（あとで再生・解析するため）"""
+        if not self.log_name:
+            return
+        try:
+            rev = subprocess.run(["git", "-C", HERE, "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                                 timeout=3).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            rev = ""
+        info = {"log": self.log_name, "started": time.strftime("%Y-%m-%d %H:%M:%S"), "league": self.league, "mode": self.mode,
+                "git": rev, "argv": sys.argv[1:], "calib_file": self.calib_base or ""}
+        try:
+            with open(os.path.join(os.path.dirname(self.log.name), self.log_name + ".session.json"), "w", encoding="utf-8") as f:
+                json.dump(info, f, ensure_ascii=False, indent=1)
+        except OSError as e:
+            print(f"ERROR: cannot write the session file: {e}", file=sys.stderr, flush=True)
 
     def _rates(self, now):
         """(今の集計, 約2秒前の集計, レートを出す関数 rate(今, 前))。lock を持っているときに呼ぶ"""
@@ -1468,7 +1510,14 @@ def udp_loop(live: Live, host: str, port: int):
     print(f"Listening on UDP {host}:{port}", flush=True)
     while True:
         data, addr = s.recvfrom(65535)
-        live.feed(data, addr=addr)
+        try:
+            live.feed(data, addr=addr)
+        except Exception:        # 1 つの報告の処理に失敗しても、受信は止めない（生ログには書いてある）
+            live.feed_errors += 1
+            if live.feed_errors <= 5 or live.feed_errors % 1000 == 0:
+                print(f"ERROR: failed to process a report (#{live.feed_errors}); the packet is in the raw log, receiving continues",
+                      file=sys.stderr, flush=True)
+                traceback.print_exc()
 
 
 def replay_loop(live: Live, path: str, speed: float, loop: bool, start: float = 0.0):
@@ -1781,6 +1830,7 @@ def main():
     else:
         live = Live(cfg, args.log_dir or None, mode, bias_file=bias_file or None, calib_file=calib_file or None,
                     league=args.league)
+    live.write_session(args)
     if args.replay:
         threading.Thread(target=replay_loop, args=(live, args.replay, args.speed, args.loop, args.start),
                          daemon=True).start()
@@ -1791,6 +1841,7 @@ def main():
         while True:
             live.sample()
             k += 1
+            live.flush_logs(sync=(k % 25 == 0))      # 0.2 秒ごとに OS へ、5 秒ごとにディスクまで（落ちても取りこぼすのは数秒）
             if k % 25 == 0:          # 5 秒ごとに、補正値が変わっていれば保存する
                 try:
                     live.save_bias()
@@ -1816,12 +1867,15 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        live.flush_logs(sync=True)
         if live.log:
             live.log.close()
         if live.marker_file:
             live.marker_file.close()
         if live.points_file:
             live.points_file.close()
+        if live.events_file:
+            live.events_file.close()
 
 
 if __name__ == "__main__":

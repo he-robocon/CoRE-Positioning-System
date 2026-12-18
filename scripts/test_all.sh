@@ -48,6 +48,7 @@ echo "== people occlusion model (anchor height vs people standing near anchors)"
 ok "people occlusion"
 
 echo "== server"; python3 server/test_live.py simulator/out/raw.log >/tmp/t_srv.log 2>&1 || { tail -40 /tmp/t_srv.log; exit 1; }
+echo "== logging"; python3 server/test_logging.py simulator/out/raw.log >/tmp/t_log.log 2>&1 || { tail -40 /tmp/t_log.log; exit 1; }
 python3 server/test_bias.py simulator/out/raw.log >/tmp/t_bias.log 2>&1 || { tail -40 /tmp/t_bias.log; exit 1; }
 ok server
 
