@@ -15,7 +15,7 @@ STALE_S = 3.0           # 状態ファイルがこれより古ければ、橋渡
 def read(path: str | None, now: float | None = None, stale_s: float = STALE_S) -> dict:
     """測位サーバの /api/state の `aref`。
     enabled: 橋渡しの状態ファイルを見ているか（--aref-status）/ bridge: running・stopped / referee: alive・down・unknown（橋渡しが読んでいない）・None（橋渡しが止まっている）"""
-    out = dict(enabled=bool(path), bridge="stopped", referee=None, broker=None, broker_connected=None, referee_age_s=None, phase=None)
+    out = dict(enabled=bool(path), bridge="stopped", referee=None, broker=None, broker_connected=None, referee_age_s=None, phase=None, sending=None)
     if not path:
         return out
     now = time.time() if now is None else now
@@ -31,5 +31,6 @@ def read(path: str | None, now: float | None = None, stale_s: float = STALE_S) -
                broker=st.get("broker") if isinstance(st.get("broker"), str) else None,
                broker_connected=st.get("broker_connected") if isinstance(st.get("broker_connected"), bool) else None,
                referee_age_s=st.get("referee_age_s") if isinstance(st.get("referee_age_s"), (int, float)) else None,
-               phase=st.get("phase") if isinstance(st.get("phase"), str) else None)
+               phase=st.get("phase") if isinstance(st.get("phase"), str) else None,
+               sending=st.get("sending") if isinstance(st.get("sending"), dict) else None)
     return out

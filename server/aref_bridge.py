@@ -485,7 +485,7 @@ def open_udp_listener(target: str) -> socket.socket:
 STATUS_SCHEMA = 1
 
 
-def build_status(sortie: SortieTracker | None, pub, broker: str, now: float | None = None) -> dict:
+def build_status(sortie: SortieTracker | None, pub, broker: str, now: float | None = None, sending: dict | None = None) -> dict:
     """橋渡しの状態（測位サーバの画面に出す）。referee: alive（playerView が来ている）/ down（来ない）/ unknown（読んでいない = --select all・--dry-run）。
     ブローカーにつながっていないときは playerView が来ないので down になるが、broker_connected で原因を区別できる"""
     age = sortie.age() if sortie is not None else None
@@ -496,7 +496,8 @@ def build_status(sortie: SortieTracker | None, pub, broker: str, now: float | No
     return dict(schema=STATUS_SCHEMA, t=round(time.time() if now is None else now, 2), pid=os.getpid(), broker=broker,
                 broker_connected=bool(getattr(pub, "connected", False)), referee=referee,
                 referee_age_s=None if age is None else round(age, 1),
-                phase=sortie.phase() if sortie is not None else None)
+                phase=sortie.phase() if sortie is not None else None,
+                sending=sending)
 
 
 def write_status(path: str, status: dict) -> bool:
@@ -529,6 +530,7 @@ class Bridge:
             raise ValueError("phases needs sortie (the game phase is read from game/playerView)")
         self.sortie, self.match = sortie, match
         self.status_file, self.broker = status_file, broker
+        self._send_state, self._send_robots, self._last_send = "idle", 0, None     # 画面に出す送信の状況（status_file の sending）
         self.phases = phases
         self._last_phase = object()                           # まだ状態を見ていない（最初に見た状態をログに出すため、どの状態とも違うものにしておく）
         self._sent = False                                    # views で位置を出して、まだ空にしていない（送らない状態になったら 1 回だけ空にする）
@@ -576,6 +578,7 @@ class Bridge:
                 else:
                     log("sortie: " + (", ".join(f"{a}={t[0]}" + (f"/{t[1]}" if t[1] else "") for a, t in sorted(slots.items())) or "(none registered)"))
             if slots is None:
+                self._send_state, self._send_robots = "waiting for sortie info", 0
                 return
             if self.phases is not None:                       # 試合の状態で絞る: セッティング開始から送り、試合終了（Finished）・Standby では送らない
                 phase = self.sortie.phase()
@@ -584,6 +587,7 @@ class Bridge:
                     self._last_phase = phase
                     log(f"game phase: {phase or 'unknown'} ({'sending' if sending else 'not sending'} positions)")
                 if not sending:
+                    self._send_state, self._send_robots = f"not sending (phase {phase or 'unknown'})", 0
                     self._stop_sending(frame)
                     return
         positions = to_positions(frame, self.id_map, self.send_degraded, slots, self.match, slot_fallback=is_dummy)
@@ -593,12 +597,15 @@ class Bridge:
                 log(f"robot id {r.get('id')} (name {r.get('name')!r}) has no AllianceID, so it is not sent "
                     f"(use --id-map {r.get('id')}=Red1 etc.)")
         t = float(frame.get("t") or time.time())
+        self._send_state, self._send_robots = ("sending" if positions else "no robots to send"), len(positions)
         if self.mode == "views":
             self._send_views(frame, positions, t)              # 空でも送る（出撃が変わった・見失ったロボットを地図から消すため）
             self._sent = True
+            self._last_send = time.monotonic()
             return
         if not positions:
             return
+        self._last_send = time.monotonic()
         payload = build_payload(positions, t)
         if self.dry_run:
             print(payload.decode(), file=self.out, flush=True)
@@ -618,6 +625,11 @@ class Bridge:
             else:
                 ok = self.pub.publish(topic, payload, retain=True) and ok
         return ok
+
+    def send_stats(self) -> dict:
+        """状態ファイルの sending: 何台分を送っているか・最後に送ってからの秒数・対応づけられなかったロボットの数"""
+        return dict(state=self._send_state, robots=self._send_robots, unmapped=len(self.unmapped), sent=self.pub.sent, dropped=self.pub.dropped,
+                    last_send_age_s=None if self._last_send is None else round(time.monotonic() - self._last_send, 1))
 
     def _stop_sending(self, frame: dict):
         """送らない状態（試合終了・セッティングの前など）。views で位置を出していたなら、position/red・blue・all を 1 回だけ空にする
@@ -651,7 +663,7 @@ class Bridge:
                 self.pub.tick()
             if self.status_file and now >= next_status:
                 next_status = now + 1.0
-                write_status(self.status_file, build_status(self.sortie, self.pub, self.broker))
+                write_status(self.status_file, build_status(self.sortie, self.pub, self.broker, sending=self.send_stats()))
             if self.stats_every and now >= next_stats:
                 next_stats = now + self.stats_every
                 sl = self.sortie.slots() if self.sortie is not None else None

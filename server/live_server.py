@@ -74,6 +74,9 @@ import calibration as C  # noqa: E402
 import publish as PUB  # noqa: E402
 import aref_status as ARS  # noqa: E402
 from signal_map import SignalMap  # noqa: E402
+import matches as MT  # noqa: E402
+import shutil  # noqa: E402
+import urllib.parse  # noqa: E402
 import registry as REG  # noqa: E402
 from dummy import DummyFrames  # noqa: E402
 import venue_link as VL  # noqa: E402
@@ -155,6 +158,13 @@ class Live:
             self.marker_file = open(os.path.join(log_dir, self.log_name + ".markers.jsonl"), "a", encoding="utf-8")
             self.points_file = open(os.path.join(log_dir, self.log_name + ".points.jsonl"), "a", encoding="utf-8")
             self.events_file = open(os.path.join(log_dir, self.log_name + ".events.jsonl"), "a", encoding="utf-8")
+        # 試合の区間の記録（生ログは起動から常に取り、そのどこが試合かの索引と、試合ごとの切り出し・レポート。matches.py）。ログ再生のサーバでは何もしない
+        self.matches = MT.MatchRecorder(os.path.join(log_dir, "matches") if log_dir else None, self.log.name if self.log else None,
+                                        self.now, lambda: self.log.tell() if self.log else 0, self.flush_logs, lambda: self.league, self._tag_name)
+        self.log_dir = log_dir
+        self.config_path = None                           # 起動に使った設定ファイル（main が入れる。試合の再生のサーバを起こすのに使う）
+        self.replays: list = []                           # 試合の再生のために起こしたサーバ（subprocess.Popen）
+        self._disk = (0.0, None)                          # (測った時刻, 空き容量)
         # 校正・基準点補正の値の保存先（リーグごとに別のファイル。既定のリーグは今までと同じ名前: uwbsim/league.py の derived_path）
         self.calib_base, self.calib_readonly = calib_file, calib_readonly
         self.bias_base = bias_file
@@ -463,6 +473,113 @@ class Live:
             return next((r.get("ip") for r in self._cfg_refs() if r["id"] == key[1]), None)
         return next((t.get("ip") for t in self.cfg["tags"] if t["id"] == key[1]), None)
 
+    def _tag_name(self, tid: int) -> str:
+        for t in self.cfg["tags"]:
+            if t["id"] == tid and t.get("robot"):
+                return str(t["robot"])
+        return f"T{tid}"
+
+    def match_tick(self):
+        """1 秒ごとに呼ぶ: ログの位置を控え、審判システムの試合の状態で試合の区間を自動で始める・終える"""
+        with self.lock:
+            self.matches.tick()
+            self.matches.auto(ARS.read(self.aref_status))
+
+    def disk_state(self) -> dict | None:
+        """ログの置き場の空き容量（10 秒に 1 回だけ測る）"""
+        if not self.log_dir:
+            return None
+        now = time.monotonic()
+        if now - self._disk[0] > 10.0 or self._disk[1] is None:
+            try:
+                du = shutil.disk_usage(self.log_dir)
+                log_bytes = os.path.getsize(self.log.name) if self.log else 0
+                self._disk = (now, dict(free_gb=round(du.free / 1e9, 1), log_mb=round(log_bytes / 1e6, 1)))
+            except OSError:
+                self._disk = (now, None)
+        return self._disk[1]
+
+    # ---- 試合の区間（matches.py）----
+    def match_start(self, label: str = ""):
+        with self.lock:
+            if not self.matches.enabled:
+                raise ValueError("matches are not recorded here (no log directory, or a replay)")
+            if self.matches.active is not None:
+                raise ValueError("a match is already being recorded")
+            return self.matches.start("manual", label)
+
+    def match_stop(self):
+        with self.lock:
+            m = self.matches.stop("stopped by hand")
+        if m is None:
+            raise ValueError("no match is being recorded")
+        return m
+
+    def match_replay(self, mid: str, host_ok: bool = True) -> dict:
+        """試合の区間だけを、別のサーバ（ログ再生。ダッシュボードつき）で再生する。起こしたサーバの port を返す。
+        いまの校正の値で測位し直すので、当時と少し違うことがある。同時に 2 つまで（古いものから止める）"""
+        with self.lock:
+            m = self.matches.get(mid)
+            path = self.matches.ensure_cut(mid) if m else None
+        if m is None:
+            raise KeyError(mid)
+        if not path:
+            raise ValueError("the raw log of this match is gone")
+        if not self.config_path:
+            raise ValueError("this server cannot start a replay")
+        self.replays = [p for p in self.replays if p.poll() is None]
+        while len(self.replays) >= 2:
+            self.replays.pop(0).terminate()
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        cmd = [sys.executable, os.path.join(HERE, "live_server.py"), "--config", self.config_path, "--league", str(m.get("league") or self.league),
+               "--replay", path, "--loop", "--no-pub", "--http-port", str(port)]
+        if self.calib_base:
+            cmd += ["--calib-file", self.calib_base]
+        if self.bias_base:
+            cmd += ["--bias-file", self.bias_base]
+        proc = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.replays.append(proc)
+        for _ in range(100):                                  # 待ち受けが始まるまで（最大 10 秒）
+            if proc.poll() is not None:
+                raise ValueError("the replay server exited on startup")
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                return dict(port=port, id=mid)
+            except OSError:
+                time.sleep(0.1)
+        raise ValueError("the replay server did not start in time")
+
+    # ---- 電波強度のマップの保存（logs/signal/<リーグ>/<名前>.json）----
+    def _signal_dir(self) -> str | None:
+        return os.path.join(self.log_dir, "signal", str(self.league)) if self.log_dir else None
+
+    def signal_saved_list(self) -> list:
+        d = self._signal_dir()
+        try:
+            return sorted(f[:-5] for f in os.listdir(d) if f.endswith(".json")) if d else []
+        except OSError:
+            return []
+
+    def signal_save(self, name: str) -> str:
+        d = self._signal_dir()
+        if not d:
+            raise ValueError("cannot save here (no log directory, or a replay)")
+        name = C.clean_preset_name(name)
+        os.makedirs(d, exist_ok=True)
+        self.sigmap.set_field(self.field)
+        with open(os.path.join(d, name + ".json"), "w", encoding="utf-8") as f:
+            json.dump(self.sigmap.dump(), f)
+        return name
+
+    def signal_saved_load(self, name: str):
+        d = self._signal_dir()
+        if not d:
+            raise OSError("no saved maps here")
+        with open(os.path.join(d, C.clean_preset_name(name) + ".json"), encoding="utf-8") as f:
+            return SignalMap.from_dump(json.load(f))
+
     def _hook_srv(self):
         self.srv.rx_hook = self._on_rx
 
@@ -473,6 +590,8 @@ class Live:
         out = self.srv.outputs.get(key[1])
         if not out or ev.server_t - out[-1][3] > 1.0:
             return
+        if self.matches.active is not None:
+            self.matches.on_rx(ev.frame.anchor_id, ev.rx_pwr)
         self.sigmap.set_field(self.field)
         self.sigmap.add(ev.frame.anchor_id, out[-1][1], out[-1][2], ev.rx_pwr)
 
@@ -519,6 +638,8 @@ class Live:
             for k, v in self.srv.outputs.items():
                 self.out_count[k] += len(v) - before.get(k, 0)
                 for o in v[before.get(k, 0):]:       # 新しい出力ごとに、向き・速度を更新
+                    if self.matches.active is not None:
+                        self.matches.on_output(k, o[3], o[1], o[2])
                     est = self.heading_est.get(k)
                     if est is None:
                         est = self.heading_est[k] = HeadingEstimator()
@@ -761,6 +882,7 @@ class Live:
                 solver=dict(ok_hz=round(rate(tot["ok"], ref["ok"]), 1),
                             reject_hz=round(rate(tot["reject"], ref["reject"]), 1)),
                 log=self.log_name,
+                match=self.matches.state(), disk=self.disk_state(),
                 markers=[dict(t=round(t, 1), label=l, ago=round(now - t, 1)) for t, l in self.markers[-5:]],
             )
 
@@ -1724,15 +1846,52 @@ def make_handler(live: Live):
                 return self._venue("GET")
             if self.path == "/api/debug":
                 return self._send(200, json.dumps(live.debug_state()).encode(), "application/json")
-            if self.path.split("?")[0] == "/api/signal":      # 受信電波強度のマップ。?anchor=ID で Anchor を選ぶ（なければ全 Anchor の平均）
+            if self.path.split("?")[0] in ("/api/signal", "/api/signal.csv", "/api/signal/saved"):   # 受信電波強度のマップ
+                route = self.path.split("?")[0]
                 q = self.path.partition("?")[2]
                 a = dict(kv.split("=", 1) for kv in q.split("&") if "=" in kv)
+                if route == "/api/signal/saved":
+                    return self._send(200, json.dumps(dict(saved=live.signal_saved_list())).encode(), "application/json")
                 try:
                     aid = int(a["anchor"]) if a.get("anchor") not in (None, "", "all") else None
-                except ValueError:
-                    return self._send(400, b'{"ok":false,"error":"anchor must be an integer"}', "application/json")
-                live.sigmap.set_field(live.field)
-                return self._send(200, json.dumps(live.sigmap.export(aid)).encode(), "application/json")
+                    smap = live.signal_saved_load(urllib.parse.unquote(a["saved"])) if a.get("saved") else live.sigmap
+                except ValueError as e:
+                    return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                except OSError:
+                    return self._send(404, b'{"ok":false,"error":"no such saved map"}', "application/json")
+                if smap is live.sigmap:
+                    live.sigmap.set_field(live.field)
+                e = smap.export(aid)
+                if route == "/api/signal.csv":      # x, y（マスの中心 [m]）, dBm。測ったマスだけ
+                    rows = ["x_m,y_m,dbm"] + [f"{(ix + .5) * e['cell']:.3f},{(iy + .5) * e['cell']:.3f},{v}"
+                                              for iy, row in enumerate(e["cells"]) for ix, v in enumerate(row) if v is not None]
+                    return self._send(200, ("\n".join(rows) + "\n").encode(), "text/csv")
+                e["weak"] = smap.weak_cells(aid)       # -90 dBm より弱いマスの数
+                e["weak_below_dbm"] = -90
+                return self._send(200, json.dumps(e).encode(), "application/json")
+            if self.path.startswith("/api/matches"):           # 試合の区間（一覧・レポート・切り出したログ）
+                parts = self.path.split("?")[0].strip("/").split("/")       # ["api", "matches", id, file]
+                if len(parts) == 2:
+                    with live.lock:
+                        return self._send(200, json.dumps(dict(matches=live.matches.list(), state=live.matches.state())).encode(), "application/json")
+                if len(parts) == 4:
+                    mid, fname = parts[2], parts[3]
+                    with live.lock:
+                        rpt = live.matches.report(mid) if fname.startswith("report") else None
+                        raw = live.matches.ensure_cut(mid) if fname == "raw.log" else None
+                    if fname.startswith("report"):
+                        if rpt is None:
+                            return self._send(404, b'{"ok":false,"error":"no report"}', "application/json")
+                        if fname == "report.json":
+                            return self._send(200, json.dumps(rpt).encode(), "application/json")
+                        if fname == "report.csv":
+                            return self._send(200, MT.report_csv(rpt).encode(), "text/csv")
+                        if fname == "report.html":
+                            return self._send(200, MT.report_html(rpt).encode(), "text/html; charset=utf-8")
+                    if fname == "raw.log" and raw:
+                        with open(raw, "rb") as f:
+                            return self._send(200, f.read(), "application/octet-stream")
+                return self._send(404, b'{"ok":false,"error":"not found"}', "application/json")
             if self.path == "/api/tags":         # Tag・基準点ノードの台帳（取得元の IP・高さ・状態）
                 return self._send(200, json.dumps(live.tags_state()).encode(), "application/json")
             if self.path.startswith("/fonts/"):
@@ -1789,9 +1948,30 @@ def make_handler(live: Live):
                 except (ValueError, TypeError, AttributeError) as e:
                     return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
                 return self._send(200, json.dumps({"ok": True, "dummy": st}).encode(), "application/json")
-            if self.path == "/api/signal/reset":      # 電波強度のマップを消す（Anchor を動かした後など）
-                live.sigmap.reset()
-                return self._send(200, b'{"ok":true}', "application/json")
+            if self.path in ("/api/match/start", "/api/match/stop"):       # 試合の区間を手で区切る
+                try:
+                    m = live.match_start(str(self._json_body().get("label", ""))) if self.path.endswith("start") else live.match_stop()
+                except (ValueError, TypeError, AttributeError) as e:
+                    return self._send(409, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                return self._send(200, json.dumps({"ok": True, "id": m["id"]}).encode(), "application/json")
+            if self.path == "/api/matches/replay":             # {"id": "m_..."}。その試合だけを別のサーバで再生する
+                try:
+                    r = live.match_replay(str(self._json_body().get("id", "")))
+                except KeyError:
+                    return self._send(404, b'{"ok":false,"error":"unknown match"}', "application/json")
+                except (ValueError, OSError, TypeError, AttributeError) as e:
+                    return self._send(409, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                return self._send(200, json.dumps(dict(ok=True, **r)).encode(), "application/json")
+            if self.path in ("/api/signal/reset", "/api/signal/save"):      # 電波強度のマップを消す（Anchor を動かした後など）・名前をつけて保存
+                try:
+                    body = self._json_body()
+                    if self.path.endswith("reset"):
+                        live.sigmap.reset()
+                        return self._send(200, b'{"ok":true}', "application/json")
+                    name = live.signal_save(str(body.get("name", "")))
+                except (ValueError, TypeError, AttributeError, OSError) as e:
+                    return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                return self._send(200, json.dumps({"ok": True, "name": name}).encode(), "application/json")
             if self.path == "/api/reset_baseline":
                 live.reset_baseline()
                 return self._send(200, b'{"ok":true}', "application/json")
@@ -1866,6 +2046,7 @@ def main():
     else:
         live = Live(cfg, args.log_dir or None, mode, bias_file=bias_file or None, calib_file=calib_file or None,
                     league=args.league, aref_status=args.aref_status)
+    live.config_path = os.path.abspath(args.config)
     live.write_session(args)
     if args.replay:
         threading.Thread(target=replay_loop, args=(live, args.replay, args.speed, args.loop, args.start),
@@ -1877,6 +2058,8 @@ def main():
         while True:
             live.sample()
             k += 1
+            if k % 5 == 0:
+                live.match_tick()
             live.flush_logs(sync=(k % 25 == 0))      # 0.2 秒ごとに OS へ、5 秒ごとにディスクまで（落ちても取りこぼすのは数秒）
             if k % 25 == 0:          # 5 秒ごとに、補正値が変わっていれば保存する
                 try:
@@ -1903,6 +2086,11 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        with live.lock:
+            live.matches.stop("server stopped")
+        for p in live.replays:
+            if p.poll() is None:
+                p.terminate()
         live.flush_logs(sync=True)
         if live.log:
             live.log.close()

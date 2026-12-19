@@ -63,7 +63,7 @@ if os.path.isfile(raw):
         check("anchors listed", len(d["anchors"]) >= 3)
         one = get(f"/api/signal?anchor={d['anchors'][0]}")
         check("per-Anchor request", one["anchor"] == d["anchors"][0])
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/signal/reset", method="POST", data=b"{}")
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/signal/reset", method="POST", data=b"{}", headers={"Content-Type": "application/json"})
         urllib.request.urlopen(req, timeout=3).read()
         check("reset via API", get("/api/signal")["samples"] < d["samples"])
         try:

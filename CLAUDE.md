@@ -46,6 +46,9 @@ python3 server/test_league.py simulator/out/raw.log   # リーグの切り替え
 python3 server/test_publish.py simulator/out/raw.log   # 配信 API（UDP・WebSocket・HTTP。形式は docs/API.md）
 python3 server/test_aref_bridge.py simulator/out/raw.log   # 審判システムへの橋渡し（偽ブローカー・mosquitto。審判システムなし）
 python3 server/test_desktop_aref.py                # デスクトップアプリが橋渡しも起動する（--aref-mqtt。mosquitto があれば DUMMY ボタンの位置が position/red に届くまで通しで）
+python3 server/test_aref_status.py               # 審判システムの生存表示（橋渡しの状態ファイル → ダッシュボード）
+python3 server/test_signal_map.py                # 受信電波強度のマップ（オーバーレイ・保存・CSV）
+python3 server/test_matches.py                   # 試合の区間の記録・切り出し・レポート・再生（UDP で流し込んで通しで）
 ./scripts/run_system.py demo --aref-mqtt <ブローカー>   # 実機なしの全体を動かして、審判システムの MQTT へ位置も送る
 python3 fieldtest/test_fieldtest.py
 ./scripts/run_system.py demo --open        # 実機なしで全体（疑似の電波 → uwb-tagd × 11 → サーバ → 画面・API）を動かす。手順は docs/OPERATION.md
@@ -99,6 +102,12 @@ Python の依存: numpy, pyyaml, matplotlib（`simulator/requirements.txt`）。
   **デスクトップアプリからの起動**（2026-12-03）: `desktop_app.py --aref-mqtt HOST[:PORT]`（メニューの項目は `install-launcher.sh --aref-mqtt ...` で入れ直す）が、サーバへ `--pub-udp 127.0.0.1:47101` を渡し、橋渡しを別プロセスで起動し、閉じると一緒に止める。
   既定は `--live-only`（ダミーは送らない）、`--aref-dummy` のときだけ `--with-dummy`（審判画面のリハーサル用。本番では付けない）。橋渡しが起動できない・ブローカーにつながらない・UDP ポートが使用中でも測位は止めず、警告のダイアログで知らせる（橋渡しの出力は `server/logs/desktop_bridge.log`）。
   **この PC の審判システムのブローカーは TCP 21883**（審判システムの `.env` の `MQTT_REF_PORT`。1883 は別の mosquitto で、橋渡しの既定 `localhost:1883` は別のブローカーへ出てしまい、エラーも出ない。2026-12-03 に、DUMMY が審判画面に出ない原因として見つかった）
+- **生ログと試合の区間**（2026-12-19）: 生ログ（`server/logs/raw_*.log`）は起動したときから**常に**取る（変えない）。そのうえで「試合のところ」に印をつける（`server/matches.py`）:
+  橋渡しの状態ファイルの `phase` が Setting・Ready・Running・Paused の間が試合（自動。審判システムなしなら、ダッシュボード下の MATCHES の START / STOP で手動）。
+  試合ごとに `logs/matches/<ID>/` へ、`match.json`・切り出した `raw.log`（5 秒前から。そのまま `--replay` できる）・`report.json` / `report.csv`（走行距離・最高速度・追跡の途切れ・Anchor ごとの受信電力。試合中に集計）。
+  MATCHES の REPLAY は、その区間だけを別のサーバ（ログ再生。同時に 2 つまで）で再生する。再生はいまの校正の値で測位し直すので当時と少し違う。通知や音は出さない（ユーザーの希望）
+- **受信電波強度のマップ**（2026-12-19。`server/signal_map.py`）: Tag が Anchor の電波を受けた受信電力を、そのときの Tag の位置のマス（0.25 m）に積む。ダッシュボードの SIGNAL で地図に重ねる（Anchor ごと・全 Anchor の平均）。名前をつけた保存・CSV・弱いマス（-90 dBm 未満）の数。測位には使わない
+- **READY チェック・ディスク・橋渡しの状況**（2026-12-19）: ダッシュボードの状態ピルを開くと、試合前に必要なものの一覧（READY / NOT READY）。ログの空き容量が 5 GB 未満で警告。橋渡しは何台分を送っているか・最後に送った時刻を状態ファイルに書く（`sending`）
 - 位置の出力は 20Hz（測定と同じ。2026-11-28、5Hz から）。配信に速度と進行方向（`vx, vy, speed_mps, heading_deg`）を足した。進行方向は動きの向きで、機体の向きではない（`docs/API.md`）
 - **リーグ（CoRE-1 / CoRE-2）はダッシュボードのボタンで切り替える**（2026-11-28。`simulator/config/leagues.yaml`、`uwbsim/league.py`、サーバの `Live.switch_league`・`POST /api/league`）。
   切り替わるのはフィールドの形・Anchor と基準点の座標・Tag の一覧・校正の保存先（`calibration.core-1.json` など、リーグごとに別のファイル）。既定は CoRE-2。

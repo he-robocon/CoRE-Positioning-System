@@ -95,9 +95,9 @@ main { display: grid; gap: 16px; padding: 16px 20px; min-height: 0;
 #viewBtn.on, #sigBtn.on { background: var(--orange); color: #1A1200; }
 #sigBtn { height: 24px; padding: 0 12px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--orange); background: transparent;
   color: var(--orange); font: 700 12px Montserrat, sans-serif; letter-spacing: .1em; cursor: pointer; align-self: center; }
-#sigAnchor, #sigReset { display: none; height: 24px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--border); background: var(--card);
+#sigAnchor, #sigReset, #sigSaved, #sigSave { display: none; height: 24px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--border); background: var(--card);
   color: var(--text); font: 600 12px Montserrat, sans-serif; align-self: center; cursor: pointer; }
-#sigReset { padding: 0 10px; }
+#sigReset, #sigSave { padding: 0 10px; }
 #field.d3 { cursor: grab; touch-action: none; } #field.d3:active { cursor: grabbing; }
 
 #tagsPanel { padding: 16px 18px; display: flex; flex-direction: column; }
@@ -166,6 +166,18 @@ footer .right { margin-left: auto; }
                font: 700 12px Montserrat; letter-spacing: .12em; cursor: pointer; }
 .mark button.ghost { background: transparent; color: var(--orange); border: 1px solid var(--orange); }
 #fMarks { color: var(--orange); }
+#matchPop { bottom: calc(100% + 10px); left: 0; width: 560px; }
+.mrow { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12px; font-weight: 600; }
+.mrow .sub { color: var(--muted); font-size: 11px; font-weight: 500; }
+.mrow .acts { display: flex; gap: 6px; }
+.mrow a, .mrow button, #matchToggle { height: 24px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--orange); background: transparent; color: var(--orange);
+  font: 700 11px Montserrat, sans-serif; letter-spacing: .08em; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+#matchToggle { background: var(--orange); color: #1A1200; height: 28px; }
+#matchToggle.stop { background: var(--red); border-color: var(--red-l); color: #fff; }
+#mList { max-height: 300px; overflow-y: auto; margin-top: 8px; }
+#fMatch { color: var(--red-l); font-weight: 700; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.sigtools { font-size: 12px; font-weight: 600; color: var(--muted); align-self: center; margin-left: 6px; }
+.sigtools a { color: var(--orange); }
 
 /* nothing may go off the right edge on smaller screens */
 @media (max-width: 1350px) { .title { display: none; } }
@@ -221,6 +233,9 @@ footer .right { margin-left: auto; }
         <button id="viewBtn" type="button" title="Switch between the 2D map and the 3D view (drag to rotate, wheel to zoom, double-click to reset)">3D</button>
         <button id="sigBtn" type="button" title="Overlay the received signal strength on the map: each Tag colours the spot it is standing on with the power it receives from the Anchors (dBm). Only places a robot has been to are coloured.">SIGNAL</button>
         <select id="sigAnchor" title="Which Anchor's signal to show (ALL = average of the Anchors heard there)"></select>
+        <select id="sigSaved" title="Show the live map or a saved one (compare before / after moving an Anchor)"></select>
+        <button id="sigSave" type="button" title="Save the current signal map under a name">SAVE</button>
+        <span class="sigtools" id="sigTools"></span>
         <button id="sigReset" type="button" title="Clear the signal map (after moving an Anchor, for example)">CLEAR</button></h2>
       <canvas id="field"></canvas>
       <div class="legend">
@@ -265,8 +280,18 @@ footer .right { margin-left: auto; }
         <p class="hint">MARK writes a label (P1, P2 ...) into the log. MOVE marks the time just before you lift the tag, so that stretch is left out of the evaluation (fieldtest/evaluate_points.py).</p>
       </div>
     </div>
+    <div class="menuWrap">
+      <button type="button" class="fbtn" id="matchBtn" data-pop="matchPop" aria-expanded="false" aria-controls="matchPop">MATCHES</button>
+      <div class="pop" id="matchPop" role="dialog" aria-label="Match recordings">
+        <div class="pop-title">MATCHES</div>
+        <div style="display:flex;align-items:center;gap:10px"><button type="button" id="matchToggle">START MATCH</button><span id="matchState" class="hint" style="margin:0"></span></div>
+        <div id="mList"></div>
+        <p class="hint">The raw log is always recorded from start-up. A match is marked automatically while the referee system is in Setting / Ready / Running (when the bridge is running), or by START / STOP. REPLAY plays just that match in a new window (it re-solves positions with the current calibration).</p>
+      </div>
+    </div>
     <button type="button" class="fbtn" id="dummyBtn" aria-pressed="false" title="Show made-up robots moving on the field (also in the distribution API). Only when nothing is connected.">DUMMY</button>
     <span class="rec" id="fRec"><span class="dot"></span>REC</span>
+    <span id="fMatch"></span>
     <span id="fMarks"></span>
     <span class="right" id="fClock"></span>
   </footer>
@@ -316,8 +341,11 @@ $("leagueBtns").addEventListener("click", (e) => {
 });
 
 /* ---- field canvas ---- */
+const postJson = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  .then((r) => r.json()).catch(() => ({ ok: false, error: "connection lost" }));
+
 /* ---- received signal strength overlay (server/signal_map.py): dBm per 0.25 m cell, filled where a Tag has been ---- */
-let sigOn = false, sigData = null, sigAnchor = "all", sigTimer = null;
+let sigOn = false, sigData = null, sigAnchor = "all", sigSaved = "", sigTimer = null;
 const SIG_LO = -95, SIG_HI = -55;      // weaker than LO = red, stronger than HI = green
 const sigColor = (dbm) => { const k = Math.min(1, Math.max(0, (dbm - SIG_LO) / (SIG_HI - SIG_LO))); return `hsl(${Math.round(k * 130)},85%,50%)`; };
 function drawSignal(g, P, s, FW, FH) {
@@ -340,7 +368,16 @@ function drawSignal(g, P, s, FW, FH) {
 }
 async function pollSignal() {
   if (!sigOn) return;
-  try { sigData = await fetch("/api/signal?anchor=" + sigAnchor).then((r) => r.json()); } catch (e) { return; }
+  try { sigData = await fetch("/api/signal?anchor=" + sigAnchor + (sigSaved ? "&saved=" + encodeURIComponent(sigSaved) : "")).then((r) => r.json()); } catch (e) { return; }
+  if (sigData.ok === false) { sigSaved = ""; return; }
+  const q = "/api/signal.csv?anchor=" + sigAnchor + (sigSaved ? "&saved=" + encodeURIComponent(sigSaved) : "");
+  $("sigTools").innerHTML = `${sigData.weak} weak cells (&lt; ${sigData.weak_below_dbm} dBm) · <a href="${q}" download="signal.csv">CSV</a>`;
+  fetch("/api/signal/saved").then((r) => r.json()).then((j) => {
+    const sv = $("sigSaved"), ids = ["", ...j.saved];
+    if (sv.options.length !== ids.length || [...sv.options].some((o, i) => o.value !== ids[i])) {
+      sv.innerHTML = ids.map((i) => `<option value="${esc(i)}">${i ? esc(i) : "LIVE"}</option>`).join(""); sv.value = sigSaved;
+    }
+  }).catch(() => {});
   const sel = $("sigAnchor"), ids = ["all", ...sigData.anchors.map(String)];
   if (sel.options.length !== ids.length || [...sel.options].some((o, i) => o.value !== ids[i])) {
     sel.innerHTML = ids.map((i) => `<option value="${i}">${i === "all" ? "ALL" : "A" + i}</option>`).join(""); sel.value = sigAnchor;
@@ -349,15 +386,21 @@ async function pollSignal() {
 }
 function setSignal(on) {
   sigOn = on; $("sigBtn").classList.toggle("on", on);
-  for (const id of ["sigAnchor", "sigReset"]) $(id).style.display = on ? "block" : "none";
+  for (const id of ["sigAnchor", "sigReset", "sigSaved", "sigSave"]) $(id).style.display = on ? "block" : "none";
   clearInterval(sigTimer); sigTimer = null;
   if (on) { pollSignal(); sigTimer = setInterval(pollSignal, 1000); } else drawField();
 }
 $("sigBtn").addEventListener("click", () => setSignal(!sigOn));
+$("sigSaved").addEventListener("change", (e) => { sigSaved = e.target.value; pollSignal(); });
+$("sigSave").addEventListener("click", async () => {
+  const name = prompt("Save the current signal map as (for example: before-move):"); if (!name) return;
+  const r = await postJson("/api/signal/save", { name });
+  if (!r.ok) alert("Cannot save: " + String(r.error || "error")); else pollSignal();
+});
 $("sigAnchor").addEventListener("change", (e) => { sigAnchor = e.target.value; pollSignal(); });
 $("sigReset").addEventListener("click", async () => {
   if (!confirm("Clear the signal map?")) return;
-  await fetch("/api/signal/reset", { method: "POST" }).catch(() => {}); pollSignal();
+  await postJson("/api/signal/reset", {}); pollSignal();
 });
 
 function drawField() {
@@ -656,6 +699,12 @@ function refStatus(r) {          // reference node: online or not, how many bias
   if (nb) return { id: "saved", txt: `REF OFFLINE · BIAS ${nb} SAVED`, cls: "ok" };
   return { id: "offline", txt: "REF OFFLINE · NO BIAS", cls: "warn" };
 }
+function bridgeText(b) {       // what the bridge is doing with the positions (docs/API.md)
+  let t = b.state === "sending" ? `sending ${b.robots} robots` : b.state;
+  if (b.last_send_age_s !== null && b.last_send_age_s !== undefined) t += ` · last sent ${b.last_send_age_s} s ago`;
+  if (b.unmapped) t += ` · ${b.unmapped} without a slot`;
+  return t;
+}
 function arefStatus(a) {      // is the referee system alive? (a = st.aref, written by the bridge; null when the bridge is not used)
   if (!a || !a.enabled) return null;
   if (a.bridge !== "running") return { id: "bridge", txt: "BRIDGE OFF", cls: "off", issue: "Referee bridge not running" };
@@ -673,6 +722,7 @@ function health(st) {
   const ref = refStatus(st.reference);
   const aref = arefStatus(st.aref);
   if (aref && aref.issue) sys.push({ sev: 1, key: "aref:" + aref.id, text: aref.issue });
+  if (st.disk && st.disk.free_gb < 5) sys.push({ sev: st.disk.free_gb < 1 ? 2 : 1, key: "disk", text: `Disk space low: ${st.disk.free_gb} GB free (the log stops when it is full)` });
   if (ref.cls === "warn") sys.push({ sev: 1, key: "ref:" + ref.id, text: ref.txt });
   const seen = st.tags.filter((t) => t.status !== "NO DATA"), tTrack = seen.filter((t) => t.status === "TRACKING").length;
   const tagIssues = seen.filter((t) => t.status === "STALE").map((t) => ({ sev: 1, key: `T${t.id}:stale`, text: `T${t.id} stale` }));
@@ -730,8 +780,23 @@ function setSysOpen(open) { sysOpen = open; $("sysPanel").classList.toggle("open
 $("sysHead").addEventListener("click", () => { sysManual = { open: !sysOpen, key: sysKey }; setSysOpen(!sysOpen); if (state) render(); });
 
 /* ---- panels ---- */
+function readyChecks(st, h) {          // before a match: everything that must be fine, in one list
+  const c = [];
+  c.push(["DATA", st.mode === "LIVE", st.mode === "LIVE" ? "live" : st.mode]);
+  c.push(["ANCHORS", h.as.length > 0 && h.aOn === h.as.length, `${h.aOn} / ${h.as.length} online`]);
+  c.push(["REFERENCE", h.ref.cls === "ok", h.ref.txt]);
+  c.push(["RECEIVERS", st.nodes.length > 0 && h.nodesCls === 0, st.nodes.length ? `${h.nodesOk} / ${st.nodes.length} fine` : "none connected"]);
+  c.push(["TAGS", h.tSeen > 0 && h.tTrack === h.tSeen, `${h.tTrack} / ${h.tSeen} tracking`]);
+  if (h.aref) c.push(["REFEREE SYS", h.aref.id === "alive", h.aref.txt]);
+  c.push(["RECORDING", !!st.log, st.log ? "raw log on" : "not recording"]);
+  if (st.disk) c.push(["DISK", st.disk.free_gb >= 5, `${st.disk.free_gb} GB free`]);
+  return c;
+}
 function statusPopHtml(st, h) {
   let s = "";
+  const rc = readyChecks(st, h), ready = rc.every((x) => x[1]);
+  s += `<div class="pop-title">READY CHECK · ${ready ? "READY" : "NOT READY"}</div>`
+    + rc.map((x) => `<div class="srow"><i class="${x[1] ? "ok" : "err"}"></i><span class="k">${x[0]}</span><span>${esc(x[2])}</span></div>`).join("");
   if (h.all.length) s += `<div class="pop-title">PROBLEMS</div><ul class="plist">${h.all.map((i) => `<li class="${SEV[i.sev]}"><i></i>${esc(i.text)}</li>`).join("")}</ul>`;
   const row = (k, v, cls) => `<div class="srow"><i class="${cls || ""}"></i><span class="k">${k}</span><span>${v}</span></div>`;
   s += `<div class="pop-title">STATUS</div>`
@@ -740,12 +805,56 @@ function statusPopHtml(st, h) {
     + row("RECEIVERS", st.nodes.length ? `${h.nodesOk} / ${st.nodes.length} fine` : "none connected", st.nodes.length ? SEV[h.nodesCls] : "")
     + row("REFERENCE", esc(h.ref.txt), h.ref.cls)
     + (h.aref ? row("REFEREE SYS", esc(h.aref.txt), h.aref.cls === "off" ? "" : h.aref.cls) : "")
+    + (st.aref && st.aref.sending ? row("BRIDGE", esc(bridgeText(st.aref.sending)), st.aref.sending.state === "sending" ? "ok" : "") : "")
+    + (st.disk ? row("LOG", `${st.disk.log_mb} MB · ${st.disk.free_gb} GB free`, st.disk.free_gb < 5 ? "warn" : "ok") : "")
     + row("RECORDING", st.log ? esc(st.log) : "not recording", st.log ? "ok" : "");
   return s;
 }
 
+/* ---- matches: the raw log is always recorded; this marks, replays and reports the match parts of it (server/matches.py) ---- */
+let matchPollAt = 0;
+const mClock = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+async function loadMatches() {
+  matchPollAt = Date.now();
+  const j = await fetch("/api/matches").then((r) => r.json()).catch(() => null);
+  if (!j) return;
+  $("mList").innerHTML = j.matches.length ? j.matches.map((m) => `<div class="mrow">
+      <div><b>${esc(m.id)}</b> ${esc(m.label || "")}<div class="sub">${esc(m.start)} · ${m.duration_s === null ? "?" : mClock(m.duration_s)} · ${esc(m.source)} · ${esc(m.league || "")}${m.status !== "done" ? " · " + esc(m.status) : ""}</div></div>
+      <div class="acts"><button type="button" data-replay="${esc(m.id)}">REPLAY</button>
+        ${m.has_report || m.status === "open" ? `<a href="/api/matches/${encodeURIComponent(m.id)}/report.html" target="_blank">REPORT</a>` : ""}
+        <a href="/api/matches/${encodeURIComponent(m.id)}/raw.log" download="${esc(m.id)}.raw.log">LOG</a></div></div>`).join("")
+    : `<p class="hint">No match yet.</p>`;
+}
+function renderMatch(st) {
+  const m = st.match || { enabled: false, active: null }, a = m.active;
+  $("matchBtn").style.display = m.enabled ? "" : "none";
+  $("fMatch").textContent = a ? `MATCH ${mClock(a.elapsed_s)} ${a.source.toUpperCase()}` : "";
+  const t = $("matchToggle");
+  t.textContent = a ? "STOP MATCH" : "START MATCH"; t.classList.toggle("stop", !!a);
+  t.disabled = !!a && a.source === "auto";
+  t.title = a && a.source === "auto" ? "This match follows the referee system and ends by itself" : "";
+  $("matchState").textContent = a ? `Recording ${a.id} (${a.source})` : "Not in a match";
+  if ($("matchPop").classList.contains("open") && Date.now() - matchPollAt > 3000) loadMatches();
+}
+$("matchBtn").addEventListener("click", () => setTimeout(loadMatches, 0));
+$("matchToggle").addEventListener("click", async () => {
+  const on = !(state && state.match && state.match.active);
+  const r = await postJson(on ? "/api/match/start" : "/api/match/stop", {});
+  if (!r.ok) alert(String(r.error || "error")); else loadMatches();
+});
+$("mList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-replay]"); if (!b) return;
+  const w = window.open("", "_blank"); b.disabled = true; b.textContent = "...";
+  const r = await postJson("/api/matches/replay", { id: b.dataset.replay });
+  b.disabled = false; b.textContent = "REPLAY";
+  if (!r.ok) { if (w) w.close(); alert("Cannot start the replay: " + String(r.error || "error")); return; }
+  const url = `${location.protocol}//${location.hostname}:${r.port}/`;
+  if (w) w.location = url; else prompt("Open this address:", url);
+});
+
 function render() {
   const st = state, h = health(st);
+  renderMatch(st);
   $("mode").textContent = st.mode;
   $("mode").classList.toggle("dummy", st.mode === "DUMMY");
   renderDummy(st);

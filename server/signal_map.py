@@ -55,6 +55,27 @@ class SignalMap:
             g[iy, ix] = rx_pwr_dbm if np.isnan(old) else (1 - EMA) * old + EMA * rx_pwr_dbm
             self.samples += 1
 
+    def dump(self) -> dict:
+        """保存用（Anchor ごとの全部）。測っていないマスは null"""
+        with self.lock:
+            return dict(version=1, cell=self.cell, field=[self.w, self.h], samples=self.samples,
+                        grids={str(i): [[None if np.isnan(v) else round(float(v), 1) for v in row] for row in g] for i, g in self._grids.items()})
+
+    @classmethod
+    def from_dump(cls, d: dict) -> "SignalMap":
+        m = cls(tuple(d["field"]), cell=float(d["cell"]))
+        if (m.nx, m.ny) != (len(next(iter(d["grids"].values()))[0]) if d["grids"] else m.nx, len(next(iter(d["grids"].values()))) if d["grids"] else m.ny):
+            raise ValueError("the saved map does not match its own size")
+        for i, rows in d["grids"].items():
+            m._grids[int(i)] = np.array([[np.nan if v is None else v for v in row] for row in rows], dtype=np.float32)
+        m.samples = int(d.get("samples", 0))
+        return m
+
+    def weak_cells(self, anchor_id: int | None = None, below_dbm: float = -90.0) -> int:
+        """below_dbm より弱いマスの数（測ったマスだけ）"""
+        e = self.export(anchor_id)
+        return sum(1 for row in e["cells"] for v in row if v is not None and v < below_dbm)
+
     def export(self, anchor_id: int | None = None) -> dict:
         """画面用。anchor_id なし = 全 Anchor の平均。cells は [ny][nx] の整数 dBm（測っていないマスは null）。y は下から上"""
         with self.lock:
