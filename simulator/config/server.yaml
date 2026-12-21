@@ -68,6 +68,7 @@ solver:
   nlos_sigma_scale: 4.0      # NLOSの疑いがある測定の雑音を何倍にするか
   gate_chi2: 9.0             # NIS（1自由度）のゲート。これを超えたら棄却
   accel_sigma: 6.0            # EKFのプロセス雑音（加速度 [m/s^2]）。速いロボット（5 m/s^2）に追従するよう 4 → 6（2026-11-24、simulator/test_motion.py）
+  max_speed_mps: 0.0          # 推定する速さの上限 [m/s]。0 は上限なし。加速度の想定（accel_sigma）は速度の変わりやすさ、これは速さそのものの上限（設定ページからも変えられる）
   output_hz: 20.0            # 位置の出力の周期 [Hz]。測定（20Hz）と同じ。以前は 5Hz（2026-11-28 に 20Hz へ。滑らかさのため。simulator/test_motion.py などは 5Hz の評価なので output_hz を指定して比べる）
   reinit_after_rejects: 25
   output_lag_s: 0.3          # 出力をこの時間だけ遅らせ、あとの測定も使ってなめらかにする（固定ラグの RTS スムーザ。0 で無効）。

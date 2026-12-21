@@ -149,6 +149,26 @@ def to_positions(frame: dict, id_map: dict | None = None, send_degraded: bool = 
     return [v[1] for v in best.values()]
 
 
+def sortie_tag_ids(frame: dict, id_map: dict | None, slots: dict, match: str = "slot", slot_fallback: bool = False) -> list:
+    return sorted(sortie_tag_map(frame, id_map, slots, match, slot_fallback))
+
+
+def sortie_tag_map(frame: dict, id_map: dict | None, slots: dict, match: str = "slot", slot_fallback: bool = False) -> dict:
+    """出撃している枠に当たる Tag の ID の一覧（測位サーバの画面で、出撃中のロボットだけを出すため）。
+    to_positions と同じ枠の決め方だが、追跡の品質・位置の有無では絞らない（追跡が途切れた出撃ロボットも画面から消さない）"""
+    id_map = id_map or {}
+    ids = {}
+    for r in frame.get("robots", []):
+        aid = id_map.get(r.get("id"))
+        if aid is None:
+            aid = team_slot(r.get("name"), slots) if match == "team" else alliance_id(r.get("name"))
+            if aid is None and slot_fallback:
+                aid = alliance_id(r.get("name"))
+        if aid is not None and aid in slots and isinstance(r.get("id"), int):
+            ids[r["id"]] = aid
+    return ids        # {Tag の ID: AllianceID}（画面でロボットの HP を Tag に結びつけるため）
+
+
 def parse_phases(s: str) -> frozenset | None:
     """--phases の値（`Setting,Ready,Running` のような , 区切り）→ 送る状態の集合。`any` なら None（状態では絞らない）。不正なら ValueError"""
     if s.strip() == "any":
@@ -159,6 +179,23 @@ def parse_phases(s: str) -> frozenset | None:
     return frozenset(names)
 
 
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) < 1e9 else None      # 未使用枠の Number.MAX_VALUE などは無効
+
+
+def game_summary(pv: dict) -> dict:
+    """game/playerView → 画面用の試合の情報（読むだけ）。teams: {red|blue: {vp 勝ち点, rp 資源ポイント}} / robots: {AllianceID: {hp, max_hp, alive}} / remaining_s: 残り時間"""
+    teams = {}
+    for t in pv.get("teamStatus", []) or []:
+        if isinstance(t, dict) and str(t.get("allianceId", "")).lower() in ("red", "blue"):
+            teams[str(t["allianceId"]).lower()] = dict(name=str(t.get("allianceName") or ""), vp=_num(t.get("victoryPoints")), rp=_num(t.get("resourcePoints")))
+    robots = {}
+    for r in pv.get("robotStatus", []) or []:
+        if isinstance(r, dict) and r.get("allianceId") in ALLIANCE_IDS:
+            robots[r["allianceId"]] = dict(hp=_num(r.get("currentHp")), max_hp=_num(r.get("maxHp")), alive=r.get("isAlive") if isinstance(r.get("isAlive"), bool) else None)
+    return dict(teams=teams, robots=robots, remaining_s=_num(pv.get("remainingTime")), paused=bool(pv.get("isPaused")))
+
+
 class SortieTracker:
     """game/playerView から、いま出撃している枠と、試合の状態（gamePhase）を覚える。playerView が `stale_s` 秒来なければ「わからない」（None）に戻す
     （審判システムが止まった・つながっていないときに、古い出撃・古い状態で送り続けない）"""
@@ -167,6 +204,7 @@ class SortieTracker:
         self.stale_s, self.clock = stale_s, clock
         self._slots: dict | None = None
         self._phase: str | None = None
+        self._game: dict | None = None
         self._at = -math.inf
         self.updates = 0
 
@@ -179,12 +217,17 @@ class SortieTracker:
             return
         gp = pv.get("gamePhase")
         self._slots, self._at = sortie_slots(pv), self.clock()
+        self._game = game_summary(pv)
         self._phase = gp if isinstance(gp, str) and gp else None          # 空（審判システムの GamePhase.None）も、ないのも「わからない」
         self.updates += 1
 
     def slots(self) -> dict | None:
         """出撃枠 {AllianceID: (チームコード, 種別)}。まだ・途切れているなら None"""
         return self._slots if self.clock() - self._at <= self.stale_s else None
+
+    def game(self) -> dict | None:
+        """画面に出す試合の情報（得点・HP・残り時間）。まだ・途切れているなら None"""
+        return self._game if self.clock() - self._at <= self.stale_s else None
 
     def phase(self) -> str | None:
         """試合の状態（Standby / Setting / Ready / Running / Finished）。まだ・途切れている・playerView に gamePhase がないなら None"""
@@ -497,6 +540,7 @@ def build_status(sortie: SortieTracker | None, pub, broker: str, now: float | No
                 broker_connected=bool(getattr(pub, "connected", False)), referee=referee,
                 referee_age_s=None if age is None else round(age, 1),
                 phase=sortie.phase() if sortie is not None else None,
+                game=sortie.game() if sortie is not None else None,
                 sending=sending)
 
 
@@ -530,7 +574,9 @@ class Bridge:
             raise ValueError("phases needs sortie (the game phase is read from game/playerView)")
         self.sortie, self.match = sortie, match
         self.status_file, self.broker = status_file, broker
-        self._send_state, self._send_robots, self._last_send = "idle", 0, None     # 画面に出す送信の状況（status_file の sending）
+        self._send_state, self._send_robots, self._last_send = "idle", 0, None
+        self._send_slots: dict | None = None
+        self._send_tags: list | None = None          # 出撃中の Tag の ID（画面で絞るため。status_file の sending.tags）。出撃で絞っていない・送らない状態のときは None
         self.phases = phases
         self._last_phase = object()                           # まだ状態を見ていない（最初に見た状態をログに出すため、どの状態とも違うものにしておく）
         self._sent = False                                    # views で位置を出して、まだ空にしていない（送らない状態になったら 1 回だけ空にする）
@@ -578,7 +624,7 @@ class Bridge:
                 else:
                     log("sortie: " + (", ".join(f"{a}={t[0]}" + (f"/{t[1]}" if t[1] else "") for a, t in sorted(slots.items())) or "(none registered)"))
             if slots is None:
-                self._send_state, self._send_robots = "waiting for sortie info", 0
+                self._send_state, self._send_robots, self._send_tags = "waiting for sortie info", 0, None
                 return
             if self.phases is not None:                       # 試合の状態で絞る: セッティング開始から送り、試合終了（Finished）・Standby では送らない
                 phase = self.sortie.phase()
@@ -587,7 +633,7 @@ class Bridge:
                     self._last_phase = phase
                     log(f"game phase: {phase or 'unknown'} ({'sending' if sending else 'not sending'} positions)")
                 if not sending:
-                    self._send_state, self._send_robots = f"not sending (phase {phase or 'unknown'})", 0
+                    self._send_state, self._send_robots, self._send_tags = f"not sending (phase {phase or 'unknown'})", 0, None
                     self._stop_sending(frame)
                     return
         positions = to_positions(frame, self.id_map, self.send_degraded, slots, self.match, slot_fallback=is_dummy)
@@ -598,6 +644,8 @@ class Bridge:
                     f"(use --id-map {r.get('id')}=Red1 etc.)")
         t = float(frame.get("t") or time.time())
         self._send_state, self._send_robots = ("sending" if positions else "no robots to send"), len(positions)
+        tmap = sortie_tag_map(frame, self.id_map, slots, self.match, slot_fallback=is_dummy) if slots is not None else None
+        self._send_tags, self._send_slots = (sorted(tmap), tmap) if tmap is not None else (None, None)
         if self.mode == "views":
             self._send_views(frame, positions, t)              # 空でも送る（出撃が変わった・見失ったロボットを地図から消すため）
             self._sent = True
@@ -628,7 +676,7 @@ class Bridge:
 
     def send_stats(self) -> dict:
         """状態ファイルの sending: 何台分を送っているか・最後に送ってからの秒数・対応づけられなかったロボットの数"""
-        return dict(state=self._send_state, robots=self._send_robots, unmapped=len(self.unmapped), sent=self.pub.sent, dropped=self.pub.dropped,
+        return dict(state=self._send_state, robots=self._send_robots, tags=self._send_tags, slots={str(k): v for k, v in (self._send_slots or {}).items()} if self._send_tags is not None else {}, unmapped=len(self.unmapped), sent=self.pub.sent, dropped=self.pub.dropped,
                     last_send_age_s=None if self._last_send is None else round(time.monotonic() - self._last_send, 1))
 
     def _stop_sending(self, frame: dict):

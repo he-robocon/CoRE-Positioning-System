@@ -69,6 +69,16 @@ UWB が測るのは位置だけなので、向きは**最近の動きの方向**
 - 受け取る側は、同じ `seq` の `part` を集めて 1 つにする（`examples/robots_client.py` の `iter_udp`）。一部が欠けたら、そのフレームは捨ててよい
 - マルチキャストで受けるときは、宛先のグループに参加する（`IP_ADD_MEMBERSHIP`）
 
+## 配信するロボットを指定する
+既定は全ロボット。指定したロボットだけにすると、UDP・WebSocket（`/ws`）・HTTP（`/api/robots`）のすべてで、`robots` にそのロボットだけが入る（指定のないロボットは出ない。合うものがなければ `robots` は空で、全ロボットには戻らない）。
+Tag の「使わない」（測位・画面からも外れる）とは別で、**配信だけ**を絞る。
+
+- 指定のしかた: ロボット名（`RKGR`）、チームコード（`TKG` と書くと `TKG/Attacker`・`TKG/Builder` など `/` の前が同じ全ロボット）、Tag の ID（`3`）。大文字小文字・前後の空白は無視
+- 起動時: 設定の `distribution.robots: [RKGR, FLBR]` か、`live_server.py --pub-robots RKGR,FLBR,3`（こちらが優先）
+- 実行中: `POST /api/distribution/robots` に `{"robots": ["RKGR", "TKG", 3]}`（`null` で全ロボットに戻る）。`GET` で、いまの指定（`null` は全ロボット）
+- 次のフレームから効く。`seq` は続く。`schema` は変わらない（`robots` の数が減るだけ）
+- 審判システムへの橋渡し（`aref_bridge.py`）は配信の UDP を読むので、絞ると橋渡しにも絞ったものだけが届く
+
 ## ダミー（動くロボットの偽の位置。本番では使わない）
 何も接続されていないとき（Anchor・Tag・基準点からの報告が 3 秒ない）、ダッシュボードの **DUMMY** ボタン（`POST /api/dummy {"on": true}` でも同じ）で、
 設定の Tag（`robot` の名前が RED 1〜・BLUE 1〜 なら名前どおりの動き、チームコードなどそれ以外の名前の Tag にも別の動きを 1 つずつ。使わない Tag は出ない）が動くダミーのロボットを出せる。画面・配信 API（`/ws`・`/api/robots`・UDP）にそのまま出て、**`mode` は `DUMMY`**。

@@ -31,6 +31,7 @@ DEFAULTS = dict(
     degraded_sigma_m=0.30,     # 位置の不確かさ（EKF の標準偏差）がこれ以上なら "degraded"
     degraded_rate_hz=3.0,      # 位置の更新レートがこれ未満なら "degraded"
     min_anchors=3,             # 受信できている Anchor がこれ未満なら、全ロボットを "degraded"
+    robots=None,               # 配信するロボット（名前・チームコード・Tag の ID の並び）。None は全ロボット
 )
 
 
@@ -64,13 +65,39 @@ def quality(row: dict, sysinfo: dict, cfg: dict | None = None) -> str:
     return "ok"
 
 
-def build_frame(state: dict, seq: int, unix: float, cfg: dict | None = None) -> dict:
+def parse_only(spec) -> frozenset | None:
+    """配信するロボットの指定 → 絞り込みの集合。None（または空）は「絞らない = 全ロボット」。
+    spec: ロボット名・チームコード・Tag の ID の並び（["RKGR", "TKG", 3]）か、カンマ区切りの 1 つの文字列。
+      名前は大文字小文字・前後の空白を無視。"TKG" のようにチームコードだけ書くと "TKG/Attacker" など / の前が同じ全ロボット。
+      数字だけのものは Tag の ID（"#3" の形で持つ）"""
+    if spec is None:
+        return None
+    items = spec.split(",") if isinstance(spec, str) else list(spec)
+    out = set()
+    for it in items:
+        t = str(it).strip()
+        if not t:
+            continue
+        out.add("#" + str(int(t)) if t.lstrip("-").isdigit() else t.lower())
+    return frozenset(out) or None
+
+
+def _wanted(row: dict, only: frozenset | None) -> bool:
+    if only is None:
+        return True
+    name = str(row.get("robot", "")).strip().lower()
+    return "#" + str(int(row["id"])) in only or name in only or name.split("/")[0] in only
+
+
+def build_frame(state: dict, seq: int, unix: float, cfg: dict | None = None, only: frozenset | None = None) -> dict:
     """1 回分の配信フレーム。座標は m（原点はフィールドの左下、x = 長辺、y = 短辺）。
     位置が 1 回も出ていないロボット（acquiring）は x, y が null。lost のロボットは最後の位置を持ち続け、
     age_ms が大きくなる（使うかどうかは受け取る側が決める）"""
     sysinfo = state["system"]
     robots = []
     for r in state["robots"]:
+        if not _wanted(r, only):         # 配信するロボットを指定しているとき（distribution.robots）、それ以外は出さない
+            continue
         q = quality(r, sysinfo, cfg)
         has_pos = r.get("x") is not None and q != "acquiring"
         m = (r.get("motion") or {}) if has_pos else {}
@@ -239,6 +266,7 @@ class Publisher:
                  unix=time.time):
         self.source = source
         self.cfg = _cfg(cfg)
+        self.only = parse_only(self.cfg.get("robots"))      # 配信するロボットの指定（None = 全ロボット）。set_only で実行中に変えられる
         self.unix = unix
         self.udp = make_udp_sender(udp_targets) if udp_targets else None
         self.udp_targets = list(udp_targets or [])
@@ -251,7 +279,7 @@ class Publisher:
 
     def step(self) -> dict:
         """フレームを 1 つ作って配る（周期のスレッドから呼ぶ。テストからも直接呼べる）"""
-        frame = build_frame(self.source(), self.seq, self.unix(), self.cfg)
+        frame = build_frame(self.source(), self.seq, self.unix(), self.cfg, self.only)
         data = json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         with self.cv:
             self.seq += 1
@@ -261,6 +289,14 @@ class Publisher:
             self.udp(encode_datagrams(frame))
         self.sent += 1
         return frame
+
+    def set_only(self, spec) -> None:
+        """配信するロボットを指定する（parse_only の形。None・空なら全ロボット）。次のフレームから効く"""
+        self.only = parse_only(spec)
+
+    def only_list(self) -> list | None:
+        """いまの指定（絞っていなければ None）。Tag の ID は "3" の形"""
+        return None if self.only is None else sorted(x[1:] if x.startswith("#") else x for x in self.only)
 
     def wait_next(self, last_seq: int, timeout: float):
         """last_seq より新しいフレームが出るまで待つ。(seq, JSON) か、時間切れなら None"""

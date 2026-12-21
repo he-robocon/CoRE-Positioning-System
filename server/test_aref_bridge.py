@@ -94,6 +94,18 @@ check([p["id"] for p in B.to_positions(fr, send_degraded=False)] == ["Red1", "Bl
 check(B.to_positions(fr, id_map={20: "Red5"})[-1] == {"id": "Red5", "x": 5.0, "y": 5.0}, "ID の対応を設定で足せる（Tag の ID → AllianceID）")
 check([p["id"] for p in B.to_positions(fr, id_map={1: "Blue5"})][0] == "Blue5", "設定の対応は名前からの対応より優先")
 dup = frame([robot(1, "RED 1", x=1.0, y=1.0, quality="degraded", age=50), robot(11, "RED 1", x=9.0, y=9.0, quality="ok", age=300)])
+slots_t = {"Red1": ("TKG", ""), "Blue1": ("ABC", "")}
+ids_fr = frame([robot(1, "TKG", quality="lost"), robot(2, "ABC"), robot(3, "ZZZ"), robot(4, "RED 1")])
+check(B.sortie_tag_ids(ids_fr, None, slots_t, "team") == [1, 2], "出撃中の Tag の ID: チームコードが同じものだけ（追跡が途切れた Tag も含む）")
+check(B.sortie_tag_ids(ids_fr, {3: "Red1"}, slots_t, "team") == [1, 2, 3], "ID の対応（id_map）で出撃枠に当たる Tag も含む")
+check(B.sortie_tag_ids(ids_fr, None, slots_t, "slot") == [4], "match=slot ではロボット名 RED 1 → Red1 で決める")
+check(B.sortie_tag_map(ids_fr, {3: "Red1"}, slots_t, "team").get(3) == "Red1", "Tag の ID → 出撃枠の対応（画面で HP を Tag に結びつける）")
+_gs = B.game_summary({"teamStatus": [{"allianceId": "Red", "victoryPoints": 3, "resourcePoints": 50}],
+                      "robotStatus": [{"allianceId": "Red1", "currentHp": 80, "maxHp": 100, "isAlive": True},
+                                      {"allianceId": "Red2", "currentHp": 1.7976931348623157e308, "maxHp": 1.7976931348623157e308}],
+                      "remainingTime": 120, "isPaused": False})
+check(_gs["teams"]["red"]["vp"] == 3 and _gs["robots"]["Red1"]["hp"] == 80 and _gs["remaining_s"] == 120, "試合の情報: 得点・HP・残り時間を読む")
+check(_gs["robots"]["Red2"]["hp"] is None, "試合の情報: 未使用枠の無効な HP（Number.MAX_VALUE）は None")
 check(B.to_positions(dup) == [{"id": "Red1", "x": 9.0, "y": 9.0}], "同じ ID に 2 台が当たったら、品質の良いほうを 1 つだけ送る")
 check(B.to_positions(frame([])) == [] and B.to_positions(frame([robot(1, "RED 1", quality="lost")])) == [],
       "送れるものがなければ空（送らない）")

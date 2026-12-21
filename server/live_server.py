@@ -49,6 +49,7 @@ import copy
 import json
 import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -83,6 +84,7 @@ import venue_link as VL  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 SUPERFRAME_HZ = 20.0
+IDLE_RADIUS_M = 0.5        # 試合開始後、この距離より動かなければ「同じ場所に停滞」とみなす（位置のゆれより十分大きく）
 
 
 DUMMY_IDLE_S = 3.0        # 報告が来なくなってから、この秒数たてば「何も接続されていない」とみなしてダミーを入れられる
@@ -136,6 +138,7 @@ class Live:
         self.packets = 0
         self.hist = collections.deque(maxlen=20)        # (t, 集計) 直近の履歴（レート計算用）
         self.trails = collections.defaultdict(lambda: collections.deque(maxlen=15))   # 約3秒分
+        self.idle_ref = {}     # Tag ごとの停滞の基準 (x, y, 基準にした時刻)。試合中だけ使う（試合が終わると消す）
         self.out_count = collections.Counter()           # Tag ごとの出力数（累計）
         # 向き（進行方向）と速度: 出力の位置から求める（uwbsim/heading.py）。Tag ごとの推定器と、最新の値
         self.heading_est: dict[int, HeadingEstimator] = {}
@@ -334,6 +337,34 @@ class Live:
         self.note(f"設定を読み込みました（{what}）。Anchor {len(self.cfg['anchors'])} 台、Tag {len(self.cfg['tags'])}。測位の状態は作り直し")  # ja: 校正ページのデバッグ欄に出す文
         return summary
 
+    def reload_settings(self) -> dict:
+        """設定を、ディスクから読み直す: 設定ファイル（server.yaml・leagues.yaml）と、校正ページの保存（calibration*.json）。
+        ファイルを手で書き換えたあと、サーバを止めずに反映するために使う。読めなければ ValueError で、いまの設定のまま（何も変えない）。
+        いまのリーグのまま、測位の状態は作り直す（追跡が一瞬途切れる）。基準点バイアスは Anchor・基準点の座標が同じなら残す。
+        配信するロボットの指定・試合の記録・ログは変えない"""
+        try:
+            cfg = self.cfg_base
+            if self.config_path:
+                with open(self.config_path, encoding="utf-8") as f:
+                    cfg = yaml.safe_load(f)
+            if not isinstance(cfg, dict):
+                raise ValueError("the config file must be a mapping")
+            leagues = LG.load()
+            LG.entry(leagues, self.league)
+        except (OSError, yaml.YAMLError, KeyError, TypeError) as e:
+            raise ValueError(f"cannot read the settings: {e}")
+        try:
+            self.save_bias()                 # 学習した基準点バイアスを残す（座標が同じなら、組み直した測位が読み込む）
+        except OSError as e:
+            self.note(f"基準点補正の値を保存できません: {e}")  # ja: 校正ページのデバッグ欄に出す文
+        with self.lock:
+            self.cfg_base, self.leagues = copy.deepcopy(cfg), leagues
+            self._setup_league(self.league)
+            self._after_setup()
+            res = dict(league=self.league, anchors=len(self.cfg["anchors"]), tags=len(self.cfg["tags"]))
+        self.note(f"設定を読み直しました（設定ファイル・校正ファイル）。Anchor {res['anchors']} 台、Tag {res['tags']}。測位の状態は作り直し")  # ja: 校正ページのデバッグ欄に出す文
+        return res
+
     def _preset_dir(self) -> str | None:
         """名前をつけた保存の置き場（校正ファイルと同じフォルダの presets/<リーグ>/）。校正ファイルを使わない起動では None"""
         if not self.calib_base:
@@ -462,6 +493,26 @@ class Live:
         if self._wall[0] != sec:
             self._wall = (sec, time.strftime("%H:%M:%S"))
         return self._wall[1]
+
+    def reset_tags(self, ids) -> list:
+        """選んだ Tag の測位をやり直す（推定をやり直し、軌跡・向き・速さ・停滞の記録も捨てる）。ほかの Tag・校正には触らない。
+        やり直した Tag の ID を返す。設定にない Tag の ID があれば ValueError（何もしない）。受信がまだ来ていない Tag は、何も変わらない"""
+        ids = [int(i) for i in ids]
+        with self.lock:
+            known = {t["id"] for t in self._tags_on()}
+            bad = [i for i in ids if i not in known]
+            if bad:
+                raise ValueError(f"unknown tag: {bad}")
+            for tid in ids:
+                self.srv.reset_tag(tid)
+                self.trails.pop(tid, None)
+                self.out_count.pop(tid, None)
+                self.heading_est.pop(tid, None)
+                self.heading_now.pop(tid, None)
+                self.idle_ref.pop(tid, None)
+        if ids:
+            self.note("Reset positioning of tag(s): " + ", ".join(str(i) for i in sorted(ids)))
+        return sorted(ids)
 
     def _tags_on(self) -> list:
         """実際に使う Tag（enabled が false でないもの）。測位・画面・配信はこれだけを出す。lock を持っているときに呼ぶ"""
@@ -823,6 +874,16 @@ class Live:
                         sig = math.sqrt(max(ekf.P[0, 0] + ekf.P[1, 1], 0.0))
                 elif ns is not None:
                     status = "ACQUIRING"
+                # 試合開始後の停滞時間: 基準の位置から IDLE_RADIUS_M 以上動いたら基準を取り直す。試合中でなければ 0
+                idle_s = 0.0
+                if self.matches.active is None or x is None or status != "TRACKING":
+                    if self.matches.active is None:
+                        self.idle_ref.pop(tid, None)
+                else:
+                    ref0 = self.idle_ref.get(tid)
+                    if ref0 is None or math.hypot(x - ref0[0], y - ref0[1]) > IDLE_RADIUS_M:
+                        ref0 = self.idle_ref[tid] = (x, y, now)
+                    idle_s = now - ref0[2]
                 tags.append(dict(
                     id=tid, robot=tc.get("robot", ""), team=team_of(tc.get("robot", "")),
                     z=float(tc.get("antenna_z", 0.0)),       # 3D 表示用。測った値ではなく、設定した Tag のアンテナ高さ
@@ -831,6 +892,8 @@ class Live:
                     rate=d["rate_hz"] if d is not None else round(rate(tot["tags"].get(tid, 0), ref["tags"].get(tid, 0)), 1),
                     age=None if age is None else round(age, 2), status=status,
                     trail=list(self.trails[tid]) if status == "TRACKING" else [],
+                    idle_s=round(idle_s, 1),
+                    dist=PUB._wanted(dict(id=tid, robot=tc.get("robot", "")), self.pub.only if self.pub else None),     # 配信の対象か（配信するロボットを指定しているとき、それ以外は False）
                     heading=(self.heading_now.get(tid) or {}).get("heading_deg") if status == "TRACKING" else None,
                     speed=(self.heading_now.get(tid) or {}).get("speed_mps") if status == "TRACKING" else None,
                 ))
@@ -862,6 +925,7 @@ class Live:
                 api_version=1,
                 mode="DUMMY" if dummy is not None else self.mode, t=round(now, 2), clock=time.strftime("%H:%M:%S"),
                 ip_filter=self.ip_filter, ip_rejected=self.ip_rejected,      # IP フィルタ（予定の IP から来た Tag の報告だけを使う）の設定と、使わなかった報告の数
+                dist_filter=bool(self.pub and self.pub.only is not None),    # 配信するロボットを指定しているか（True のとき tags[].dist が対象かどうか）
                 dummy=self._dummy_state(now),                                # ダミー（動くロボットの偽の位置）の状態。何も接続されていないときだけ入れられる
                 aref=ARS.read(self.aref_status),                            # 審判システムが生きているか（橋渡しの状態ファイル。aref_status.py）
                 pub_udp=[f"{h}:{p}" for h, p in (self.pub.udp_targets if self.pub else [])],   # 位置を UDP で渡している宛先（デスクトップアプリが、つないだサーバが橋渡しへ送っているか確かめる）
@@ -1387,6 +1451,11 @@ class Live:
             rows.append(dict(sp, value=self._solver_cast(sp, raw), default=self._solver_cast(sp, d_raw), changed=bool(raw != d_raw)))
         return rows
 
+    # 測位を作り直さずに、動いている推定器へそのまま渡せる設定（推定器が使うたびに読む値。ロボットの加速度の想定・TDoA の雑音・NLOS・外れ値のゲート）。
+    # 変えても追跡・推定・向き・軌跡・基準点バイアスは保たれる。出力の周期・なめらかさ・Anchor の外に許す幅・補正のスイッチは、推定器が起動時に
+    # 持つ値（または基準点バイアスの意味が変わる値）なので、今までどおり作り直す
+    HOT_SOLVER_KEYS = frozenset(["accel_sigma", "max_speed_mps", "meas_sigma_m", "nlos_sigma_scale", "nlos_db_threshold", "gate_chi2"])
+
     def calib_set_solver(self, values) -> list:
         """測位の設定を変える（設定ページから。一部だけでよい）。測位の状態は作り直すが、学習した基準点バイアスは残す。
         設定ファイルは書き換えず calibration.json に保存して次の起動でも使う。設定ファイルの値と同じにした項目は上書きから外す"""
@@ -1400,12 +1469,13 @@ class Live:
                     self.store.solver.pop(k, None)
                 else:
                     self.store.solver[k] = v
-            kept = self._rebuild_solver(keep_bias=True)
+            hot = set(new) <= self.HOT_SOLVER_KEYS     # 動いている推定器がそのまま使う設定だけなら、測位の状態を作り直さない（self.cfg["solver"] を推定器も読んでいる）
+            kept = True if hot else self._rebuild_solver(keep_bias=True)
             self.store.save()
             rows = self._solver_rows()
         if not kept:
             self._after_rebuild()
-        self.note("測位の設定を変えました（測位の状態は作り直し、" + ("基準点バイアスは残しました" if kept else "基準点バイアスは使えなくなったので消しました") +  # ja: 校正ページのデバッグ欄に出す文
+        self.note("測位の設定を変えました（" + ("測位の状態はそのまま" if hot else "測位の状態は作り直し、" + ("基準点バイアスは残しました" if kept else "基準点バイアスは使えなくなったので消しました")) +  # ja: 校正ページのデバッグ欄に出す文
                   "）: " + ", ".join(f"{k}={v:g}" if not isinstance(v, bool) else f"{k}={'ON' if v else 'OFF'}" for k, v in new.items()))
         return rows
 
@@ -1419,12 +1489,13 @@ class Live:
             for k in keys:
                 self.cfg["solver"][k] = copy.deepcopy(self.cfg_solver0[k])
                 self.store.solver.pop(k, None)
-            kept = self._rebuild_solver(keep_bias=True)
+            hot = bool(keys) and set(keys) <= self.HOT_SOLVER_KEYS
+            kept = True if hot else self._rebuild_solver(keep_bias=True)
             self.store.save()
             rows = self._solver_rows()
         if not kept:
             self._after_rebuild()
-        self.note("測位の設定を設定ファイルの値に戻しました: " + (", ".join(keys) if keys else "なし"))  # ja: 校正ページのデバッグ欄に出す文
+        self.note("測位の設定を設定ファイルの値に戻しました" + ("（測位の状態はそのまま）" if hot else "") + ": " + (", ".join(keys) if keys else "なし"))  # ja: 校正ページのデバッグ欄に出す文
         return rows
 
     def calib_set_field(self, w, h) -> list:
@@ -1824,6 +1895,19 @@ def make_handler(live: Live):
                     with open(p, "rb") as f:
                         return self._send(200, f.read(), "application/json")
                 return self._send(404, b'{"ok":false,"error":"no field CAD parts for this league"}', "application/json")
+            if self.path == "/api/team-alliances":     # チームコード → 同盟と赤/青サイド（web/teams/alliances.json。試合ごとにサイドが変わるので人が書き換える。なければ 404）
+                p = os.path.join(WEB, "teams", "alliances.json")
+                if os.path.isfile(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(), "application/json")
+                return self._send(404, b'{"ok":false,"error":"no alliances file"}', "application/json")
+            if self.path.startswith("/team-logo/"):     # チームのロゴ（web/teams/<チームコード>.png。ロボット名のチームコードと同じ名前。なければ 404 で、画面はロゴなしで描く）
+                m = re.fullmatch(r"/team-logo/([A-Za-z0-9_-]{1,24})\.png", self.path)
+                p = os.path.join(WEB, "teams", m.group(1).upper() + ".png") if m else ""
+                if p and os.path.isfile(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(), "image/png")
+                return self._send(404, b'{"ok":false,"error":"no logo for this team"}', "application/json")
             if self.path == "/core-logo.png":     # CoRE のロゴ（公式サイトの横長ロゴ。ダッシュボード・校正ページのヘッダー）
                 with open(os.path.join(WEB, "core-logo.png"), "rb") as f:
                     return self._send(200, f.read(), "image/png")
@@ -1905,6 +1989,10 @@ def make_handler(live: Live):
                 if live.pub is None:
                     return self._send(503, b'{"ok":false,"error":"distribution is off"}', "application/json")
                 return self._send(200, live.pub.data or b"{}", "application/json")
+            if self.path == "/api/distribution/robots":     # いまの指定（null は全ロボット）
+                if live.pub is None:
+                    return self._send(503, b'{"ok":false,"error":"distribution is off"}', "application/json")
+                return self._send(200, json.dumps({"robots": live.pub.only_list()}).encode(), "application/json")
             if self.path == "/ws":               # WebSocket: 配信フレームを新しく出るたびに送る
                 if live.pub is None:
                     return self._send(503, b"distribution is off", "text/plain")
@@ -1940,6 +2028,30 @@ def make_handler(live: Live):
                 except (ValueError, TypeError, AttributeError, OSError) as e:
                     return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
                 return self._send(200, json.dumps({"ok": True, "league": name}).encode(), "application/json")
+            if self.path == "/api/distribution/robots":     # {"robots": ["RKGR", "TKG", 3]} か {"robots": null}。配信するロボットを指定する（null は全ロボット）
+                if live.pub is None:
+                    return self._send(503, b'{"ok":false,"error":"distribution is off"}', "application/json")
+                try:
+                    live.pub.set_only(self._json_body().get("robots"))
+                except (ValueError, TypeError, AttributeError) as e:
+                    return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                live.note("Distribution: " + ("all robots" if live.pub.only is None else "only " + ", ".join(live.pub.only_list())))
+                return self._send(200, json.dumps({"ok": True, "robots": live.pub.only_list()}).encode(), "application/json")
+            if self.path == "/api/settings/reload":     # 設定ファイル・校正ファイルをディスクから読み直す（サーバを止めない）
+                try:
+                    res = live.reload_settings()
+                except (ValueError, OSError) as e:
+                    return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                return self._send(200, json.dumps(dict(ok=True, **res)).encode(), "application/json")
+            if self.path == "/api/tags/reset":     # {"tags": [1, 2]}。選んだ Tag の測位をやり直す（ほかの Tag・校正はそのまま）
+                try:
+                    ids = self._json_body().get("tags")
+                    if not isinstance(ids, list):
+                        raise ValueError("tags must be a list of tag IDs")
+                    done = live.reset_tags(ids)
+                except (ValueError, TypeError, AttributeError) as e:
+                    return self._send(400, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
+                return self._send(200, json.dumps({"ok": True, "reset": done}).encode(), "application/json")
             if self.path == "/api/dummy":          # {"on": true}。ダミー（動くロボットの偽の位置）を入れる・切る
                 try:
                     st = live.set_dummy(self._json_body().get("on"))
@@ -2020,6 +2132,9 @@ def main():
                          "WebSocket (/ws) and HTTP (/api/robots) work without this option")
     ap.add_argument("--aref-status", default=None, metavar="PATH",
                     help="JSON file the referee-system bridge writes (aref_bridge.py --status-file PATH); shows on the dashboard whether the referee system is alive")
+    ap.add_argument("--pub-robots", default=None, metavar="LIST",
+                    help="distribute only these robots (comma-separated robot names, team codes or tag IDs, e.g. RKGR,FLBR,3). "
+                         "Default: distribution.robots of the config, else all robots. Can be changed while running: POST /api/distribution/robots")
     ap.add_argument("--pub-hz", type=float, default=None, help="publishing rate [Hz] (default: distribution.hz of the config, else 5)")
     ap.add_argument("--no-pub", action="store_true", help="do not publish (/ws and /api/robots then answer 503)")
     ap.add_argument("--bias-file", default=None,
@@ -2073,11 +2188,13 @@ def main():
         dist = dict(cfg.get("distribution") or {})
         if args.pub_hz:
             dist["hz"] = args.pub_hz
+        if args.pub_robots is not None:
+            dist["robots"] = args.pub_robots
         targets = [PUB.parse_target(s) for s in (args.pub_udp if args.pub_udp is not None else dist.get("udp") or [])]
         live.pub = PUB.Publisher(live.robots_state, dist, targets)
         live.pub.start()
         print(f"Publishing: {dist.get('hz', PUB.DEFAULTS['hz']):g} Hz  WebSocket ws://localhost:{args.http_port}/ws  "
-              f"HTTP /api/robots  UDP {[f'{h}:{p}' for h, p in targets] or 'none'}", flush=True)
+              f"HTTP /api/robots  UDP {[f'{h}:{p}' for h, p in targets] or 'none'}  robots {live.pub.only_list() or 'all'}", flush=True)
     httpd =ThreadingHTTPServer((args.http_host, args.http_port), make_handler(live))
     httpd.daemon_threads = True
     print(f"Dashboard: http://localhost:{args.http_port}/   Calibration page: http://localhost:{args.http_port}/calibration", flush=True)

@@ -10,7 +10,7 @@
 :root {
   --bg: #0B0F17; --panel: #111722; --card: #161D29; --border: #2A3342; --text: #F2F5F9; --muted: #8D99AB;
   --dim: #5D6878; --orange: #F39C12; --green: #1E7A45; --green-l: #3DDC84; --amber: #FFB31A; --amber-d: #5A3C00;
-  --red: #9E2A35; --red-l: #FF5A5F; --blue: #5B7CFF; --field: #A9C1FF; --team-red: #FF5A5F; --team-blue: #5B9CFF;
+  --red: #9E2A35; --red-l: #FF5A5F; --blue: #5B7CFF; --field: #A9C1FF; --team-red: #ff6262; --team-blue: #4f7eff;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; background: var(--bg); color: var(--text); font-family: Montserrat, "Segoe UI", sans-serif; overflow: hidden; }
@@ -54,6 +54,15 @@ a.chip:hover { background: #3A2606; }
 #glow { background: var(--green-l); box-shadow: 0 0 18px var(--green-l); transition: background .3s, box-shadow .3s; }
 
 /* small pop-over windows (status, details, tools) */
+.tsel { margin-left: 12px; padding: 0 12px; vertical-align: middle; }
+.tagsel { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.tagsel[hidden] { display: none; }
+.tagsel .tnote { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.tagsel .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tagsel label { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; font-weight: 600; cursor: pointer; user-select: none; }
+.tagsel label.off { opacity: .45; }
+.tagsel.locked label { cursor: default; }
+.tagsel .acts { margin-top: 8px; display: flex; gap: 8px; }
 .pop { position: absolute; z-index: 30; display: none; background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
   padding: 14px 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, .55); min-width: 260px; max-width: min(420px, 92vw); font-size: 13px; }
 .pop.open { display: block; }
@@ -85,15 +94,22 @@ main { display: grid; gap: 16px; padding: 16px 20px; min-height: 0;
 .panel h2 { font-size: 20px; font-weight: 700; letter-spacing: .14em; display: flex; align-items: baseline; gap: 14px; }
 .panel h2 small { font-size: 13px; font-weight: 600; color: var(--orange); letter-spacing: .14em; }
 .panel h2 .right { margin-left: auto; color: var(--muted); font-size: 14px; font-weight: 600; }
+#fieldPanel h2 { flex-wrap: wrap; row-gap: 6px; }
+#fieldPanel h2 .sigtools { white-space: nowrap; }
 #fieldPanel { position: relative; padding: 16px 22px; display: flex; flex-direction: column; }
 #field { flex: 1; width: 100%; min-height: 0; }
+.mapscore{display:flex;align-items:center;justify-content:center;gap:18px;margin:0 0 6px;font:700 14px "JetBrains Mono",ui-monospace,monospace}
+.mapscore .t{padding:3px 12px;border-radius:8px;background:rgba(8,12,20,.88);border:1.5px solid}
+.mapscore .t small{font-weight:600;opacity:.75;margin-left:6px}
+.mapscore .clock{color:var(--text)}
+.mapcount{font:12px "JetBrains Mono",ui-monospace,monospace;color:var(--muted);margin:6px 2px 0}
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 11px; color: var(--muted); letter-spacing: .1em; font-weight: 600; }
 .legend span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .legend i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
 #viewBtn { height: 24px; padding: 0 12px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--orange); background: transparent;
   color: var(--orange); font: 700 12px Montserrat, sans-serif; letter-spacing: .1em; cursor: pointer; align-self: center; }
-#viewBtn.on, #sigBtn.on { background: var(--orange); color: #1A1200; }
-#sigBtn { height: 24px; padding: 0 12px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--orange); background: transparent;
+#viewBtn.on, #sigBtn.on, #tagBtn.on, #tagSelBtn.on { background: var(--orange); color: #1A1200; }
+#sigBtn, #tagBtn, #tagSelBtn { height: 24px; padding: 0 12px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--orange); background: transparent;
   color: var(--orange); font: 700 12px Montserrat, sans-serif; letter-spacing: .1em; cursor: pointer; align-self: center; }
 #sigAnchor, #sigReset, #sigSaved, #sigSave { display: none; height: 24px; margin-left: 4px; border-radius: 8px; border: 1px solid var(--border); background: var(--card);
   color: var(--text); font: 600 12px Montserrat, sans-serif; align-self: center; cursor: pointer; }
@@ -103,9 +119,17 @@ main { display: grid; gap: 16px; padding: 16px 20px; min-height: 0;
 #tagsPanel { padding: 16px 18px; display: flex; flex-direction: column; }
 #tags { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; overflow: auto; align-content: start; min-height: 0; }
 .tag { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
-       display: grid; grid-template-columns: 44px 1fr auto; grid-template-rows: auto auto; column-gap: 10px; align-items: center; }
+       display: grid; grid-template-columns: 44px 1fr auto; grid-template-rows: auto auto auto; column-gap: 10px; align-items: center; }
 .tag.stale { opacity: .55; }
-.badge { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 16px; grid-row: span 2; }
+.tag .rst { height: 24px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; cursor: pointer; }
+.tag .rst:hover { color: var(--text); border-color: var(--orange); }
+.tag.nodist { opacity: .5; filter: grayscale(1); }          /* not distributed (some robots are selected for the distribution) */
+.tag .acts { grid-column: 2 / span 2; margin-top: 6px; display: flex; gap: 6px; }
+.tag .send { height: 24px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--green-l); background: transparent; color: var(--green-l); font-size: 11px; font-weight: 700; letter-spacing: .08em; cursor: pointer; }
+.tag .send.off { border-color: var(--border); color: var(--muted); }
+.tag .send:disabled { opacity: .5; cursor: not-allowed; }
+.tag.nodist .send { filter: none; }
+.badge { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 16px; grid-row: span 3; }
 .tag .name { font-weight: 600; font-size: 15px; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tag .xy { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; grid-column: 2 / span 2; }
 .tag .xy b { color: var(--text); font-weight: 700; }
@@ -231,22 +255,27 @@ footer .right { margin-left: auto; }
     <section class="panel" id="fieldPanel">
       <h2>FIELD <small id="mapSize" title="Change the field size on the SETUP page">LIVE MAP</small>
         <button id="viewBtn" type="button" title="Switch between the 2D map and the 3D view (drag to rotate, wheel to zoom, double-click to reset)">3D</button>
+        <button id="tagBtn" type="button" title="Choose which tags to show on the map and in the list">TAGS</button>
         <button id="sigBtn" type="button" title="Overlay the received signal strength on the map: each Tag colours the spot it is standing on with the power it receives from the Anchors (dBm). Only places a robot has been to are coloured.">SIGNAL</button>
         <select id="sigAnchor" title="Which Anchor's signal to show (ALL = average of the Anchors heard there)"></select>
         <select id="sigSaved" title="Show the live map or a saved one (compare before / after moving an Anchor)"></select>
         <button id="sigSave" type="button" title="Save the current signal map under a name">SAVE</button>
         <span class="sigtools" id="sigTools"></span>
         <button id="sigReset" type="button" title="Clear the signal map (after moving an Anchor, for example)">CLEAR</button></h2>
+      <div class="mapscore" id="mapScore" hidden></div>
       <canvas id="field"></canvas>
+      <div class="mapcount" id="mapCount"></div>
       <div class="legend">
         <span><i style="background:var(--team-red)"></i>RED TAG</span>
         <span><i style="background:var(--team-blue)"></i>BLUE TAG</span>
+        <span title="During a match, a robot that stays in one place gets a darker colour and a STOPPED timer on its card: nothing for 5 s, darkest after 60 s."><i style="background:var(--team-red)"></i><i style="background:#6B2F36"></i>MOVING (green) / STOPPED (amber, darker + timer)</span>
         <span title="Green: receiving at about 20 Hz.  Amber: weak.  Dark: no signal."><i style="background:var(--green-l)"></i><i style="background:var(--amber)"></i><i style="background:#2A3342"></i>ANCHOR OK / WEAK / NO SIGNAL</span>
         <span><i style="background:#E8E8FF;border-radius:2px;transform:rotate(45deg)"></i>REFERENCE</span>
       </div>
     </section>
     <section class="panel" id="tagsPanel">
-      <h2>TAGS <span class="right" id="tagCount"></span></h2>
+      <h2>TAGS <button type="button" class="tsel" id="tagSelBtn" aria-expanded="false" aria-controls="tagSel" title="Choose which tags to show on the map and in this list">SELECT</button><button type="button" class="tsel" id="sendAllBtn" hidden title="Send every robot again (undo the selection)">SEND ALL</button><span class="right" id="tagCount"></span></h2>
+      <div id="tagSel" class="tagsel" hidden></div>
       <div id="tags"></div>
     </section>
     <section class="panel" id="sysPanel">
@@ -289,6 +318,7 @@ footer .right { margin-left: auto; }
         <p class="hint">The raw log is always recorded from start-up. A match is marked automatically while the referee system is in Setting / Ready / Running (when the bridge is running), or by START / STOP. REPLAY plays just that match in a new window (it re-solves positions with the current calibration).</p>
       </div>
     </div>
+    <button type="button" class="fbtn" id="reloadBtn" title="Read the settings again from the files on disk (the config file and the setup-page settings). Positioning restarts for every robot for a moment.">RELOAD SETTINGS</button>
     <button type="button" class="fbtn" id="dummyBtn" aria-pressed="false" title="Show made-up robots moving on the field (also in the distribution API). Only when nothing is connected.">DUMMY</button>
     <span class="rec" id="fRec"><span class="dot"></span>REC</span>
     <span id="fMatch"></span>
@@ -303,10 +333,74 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 const C = { red: css("--team-red"), blue: css("--team-blue"), green: css("--green-l"), amber: css("--amber"),
             redL: css("--red-l"), orange: css("--orange"), field: css("--field"), border: css("--border"), muted: css("--muted") };
 let state = null;
+/* alliance side colours (only during a match): web/teams/alliances.json maps a team code to its alliance and side (red / blue). Used when the robot name is a team code (no "RED"/"BLUE" in it) */
+let alliances = {};
+fetch("/api/team-alliances").then((r) => r.ok ? r.json() : {}).then((j) => { alliances = j || {}; }).catch(() => {});
+function applyAlliances(st) {
+  if (!(st.match && st.match.active)) return;      // only while a match is on (Setting / Ready / Running / Paused, or START MATCH). Otherwise the colours stay as they were
+  const sl = st.aref && st.aref.sending && st.aref.sending.slots || {};
+  for (const t of (st.tags || [])) {
+    if (t.team !== "neutral" && t.team) continue;
+    const aid = String(sl[String(t.id)] || ""), side = /^red/i.test(aid) ? "red" : /^blue/i.test(aid) ? "blue" : null;   // the referee system's slot (Red1 / Blue3) says which side this robot is on in this match
+    const a = alliances[teamCode(t)];
+    if (side) { t.team = side; if (a) t.alliance = a.alliance; }
+    else if (a) { t.team = a.side; t.alliance = a.alliance; }      // no slot (manual START MATCH): the sides written in alliances.json
+  }
+}
 
 function teamColor(t) { return t === "red" ? C.red : t === "blue" ? C.blue : "#C9D3E3"; }
+/* a robot that stays in one place after the match starts gets a darker icon: none for IDLE_GRACE_S, then darker up to IDLE_FULL_S (idle_s comes from the server; 0 outside a match) */
+const MOVING_MPS = 0.1;      // at or above this speed a robot is MOVING (green on its card), below it STOPPED (amber)
+const IDLE_GRACE_S = 5, IDLE_FULL_S = 60, IDLE_MAX_DARK = 0.7;
+function idleDark(t) { const s = (t && t.idle_s) || 0; return s <= IDLE_GRACE_S ? 0 : Math.min(1, (s - IDLE_GRACE_S) / (IDLE_FULL_S - IDLE_GRACE_S)) * IDLE_MAX_DARK; }
+function tagInk(t) { return idleDark(t) > 0.3 ? "#fff" : "#0B0F17"; }      // label colour that stays readable on a dark icon
+function tagColor(t) {
+  if (state && state.dist_filter && t.dist === false) return "#5B6373";      // not distributed: grey on the map too
+  const base = teamColor(t.team), d = idleDark(t);
+  if (d <= 0) return base;
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(base);
+  if (!m) return base;
+  const k = 1 - d;       // mix toward the dark background colour
+  return `rgb(${Math.round(parseInt(m[1], 16) * k + 11 * d)},${Math.round(parseInt(m[2], 16) * k + 15 * d)},${Math.round(parseInt(m[3], 16) * k + 23 * d)})`;
+}
 function rateColor(hz) { return hz >= 18 ? C.green : hz >= 5 ? C.amber : hz > 0 ? C.redL : "#2A3342"; }
 function chip(el, text, cls) { el.className = "chip " + (cls || ""); el.textContent = text; }
+/* ---- SEND ON / OFF button on each robot in the right list: which robots are sent to the distribution (UDP / WebSocket / HTTP, and so the referee-system bridge).
+   Several can be on at once. Every robot on = no restriction (all are sent). The last one on cannot be switched off. SEND ALL switches every robot on again ---- */
+function setDistribution(ids) {
+  const all = state.tags.map((t) => t.id), robots = ids.length >= all.length ? null : ids;
+  fetch("/api/distribution/robots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ robots }) })
+    .then((r) => r.json()).then((j) => { if (!j.ok) alert("Could not change the distribution: " + (j.error || "")); }).catch(() => {});
+}
+/* The list is redrawn many times a second, so a button can be replaced between the press and the release and a normal "click" is lost (the button seems dead).
+   So the buttons act on the press itself (pointerdown); a click with no pointer (keyboard) still works. */
+function onListButton(handler) {
+  const fire = (e) => { const b = e.target.closest && e.target.closest("#tags button[data-did], #tags button[data-rid]"); if (b && !b.disabled && state) { e.preventDefault(); handler(b); } };
+  document.addEventListener("pointerdown", (e) => { if (e.button === 0) fire(e); });
+  document.addEventListener("click", (e) => { if (e.detail === 0) fire(e); });
+}
+onListButton((b) => {
+  if (b.dataset.did !== undefined) {
+    const id = Number(b.dataset.did), on = new Set(state.tags.filter((t) => t.dist).map((t) => t.id));
+    if (on.has(id)) { if (on.size > 1) on.delete(id); } else on.add(id);
+    setDistribution([...on]);
+  } else resetTag(Number(b.dataset.rid));
+});
+$("sendAllBtn").addEventListener("click", () => { if (state) setDistribution(state.tags.map((t) => t.id)); });
+/* per-robot RESET POSITION button in the right list: restarts the positioning of that one robot only (no confirmation) */
+function resetTag(id) {
+  fetch("/api/tags/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tags: [id] }) })
+    .then((r) => r.json()).then((j) => { if (!j.ok) alert("Could not reset: " + (j.error || "")); else resetKept.set(id, Date.now()); }).catch(() => {});
+}
+/* ---- team logos: /team-logo/<CODE>.png (server/web/teams/). CODE = the robot name before "/" (CoRE-1: "TKG/Attacker"). No file -> no logo (cached) ---- */
+const logoCache = {};
+function teamCode(t) { return String((t && t.robot) || "").split("/")[0].trim().toUpperCase().replace(/[^A-Z0-9_-]/g, ""); }
+function teamLogo(t) {          // the loaded <img>, or null (not found / still loading)
+  const c = teamCode(t); if (!c) return null;
+  let e = logoCache[c];
+  if (!e) { e = logoCache[c] = { img: new Image(), ok: false }; e.img.onload = () => { e.ok = true; }; e.img.onerror = () => { e.ok = false; }; e.img.src = "/team-logo/" + c + ".png"; }
+  return e.ok ? e.img : null;
+}
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
 /* ---- league (CoRE-1 / CoRE-2) ---- */
@@ -358,7 +452,9 @@ function drawSignal(g, P, s, FW, FH) {
     g.fillStyle = sigColor(v); g.fillRect(x0, y0, c * s + .5, c * s + .5);
   }));
   g.restore();
-  // colour bar
+  drawSigBar(g);
+}
+function drawSigBar(g) {      // colour bar (screen corner; shared by the 2D map and the 3D view)
   const bx = 14, by = 14, bw = 150, bh = 10;
   g.save(); const gr = g.createLinearGradient(bx, 0, bx + bw, 0);
   for (let i = 0; i <= 10; i++) gr.addColorStop(i / 10, sigColor(SIG_LO + (SIG_HI - SIG_LO) * i / 10));
@@ -403,6 +499,120 @@ $("sigReset").addEventListener("click", async () => {
   await postJson("/api/signal/reset", {}); pollSignal();
 });
 
+/* ---- which tags to show: the operator picks them (kept in this browser); while the bridge is sending a match, only the sortie robots (sending.tags) ---- */
+let hiddenTags = new Set((() => { try { return JSON.parse(localStorage.getItem("hiddenTags") || "[]"); } catch (e) { return []; } })());
+const sortieTags = (st) => { const s = st && st.aref && st.aref.sending; return s && Array.isArray(s.tags) ? s.tags : null; };
+/* A robot that was in the sortie list and is then switched to SEND OFF drops out of the bridge's sortie list (it is no longer in the distribution),
+   but it must not vanish from the screen: it stays (grey) until the match ends (sending.tags goes away). */
+const sortieSeen = new Set();
+/* A robot whose positioning was just reset has no data until it is found again; it stays in the list (as acquiring) for up to 60 s or until it is tracked again */
+const resetKept = new Map();
+function keptAfterReset(t) { const at = resetKept.get(t.id); if (at === undefined) return false; if (t.status === "TRACKING" || Date.now() - at > 60000) { resetKept.delete(t.id); return false; } return true; }
+function trackSortie(st) { const so = sortieTags(st); if (!so) sortieSeen.clear(); else so.forEach((id) => sortieSeen.add(id)); }
+const visibleTags = (st) => { const so = sortieTags(st); return st.tags.filter((t) => so ? (so.includes(t.id) || (t.dist === false && sortieSeen.has(t.id))) : !hiddenTags.has(t.id)); };
+function saveHidden() { try { localStorage.setItem("hiddenTags", JSON.stringify([...hiddenTags])); } catch (e) { /* private mode */ } }
+function renderTagSel(st) {
+  const box = $("tagSel"), so = sortieTags(st);
+  box.classList.toggle("locked", !!so);
+  $("tagSelBtn").textContent = so ? "SORTIE ONLY" : hiddenTags.size ? `SELECT (${hiddenTags.size} hidden)` : "SELECT";
+  $("tagBtn").textContent = so ? "TAGS: SORTIE" : hiddenTags.size ? `TAGS (${st.tags.length - visibleTags(st).length} hidden)` : "TAGS";
+  if (box.hidden) return;
+  const list = st.tags.filter((t) => t.status !== "NO DATA" || hiddenTags.has(t.id));
+  const sig = JSON.stringify([!!so, so, [...hiddenTags], list.map((t) => [t.id, t.robot, t.team])]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = `<div class="tnote">${so ? "A match is on: only the robots sent out in the referee system are shown." : "Tick the tags to show on the map and in the list. Once a match starts, only the sortie robots are shown."}</div>`
+    + `<div class="chips">${list.map((t) => { const on = so ? so.includes(t.id) : !hiddenTags.has(t.id);
+        return `<label class="${on ? "" : "off"}" style="border-color:${on ? teamColor(t.team) : ""}"><input type="checkbox" data-tag="${t.id}" ${on ? "checked" : ""} ${so ? "disabled" : ""}>T${t.id} ${esc(t.robot || "")}</label>`; }).join("") || "<span class=\"tnote\">No tags yet.</span>"}</div>`
+    + (so ? "" : `<div class="acts"><button type="button" class="fbtn" data-all="1">SHOW ALL</button><button type="button" class="fbtn" data-all="0">HIDE ALL</button></div>`);
+}
+function toggleTagSel() { const b = $("tagSel"); b.hidden = !b.hidden; for (const id of ["tagSelBtn", "tagBtn"]) { $(id).setAttribute("aria-expanded", String(!b.hidden)); $(id).classList.toggle("on", !b.hidden); }
+  b.dataset.sig = ""; if (!b.hidden) b.scrollIntoView({ block: "nearest" }); if (state) render(); }
+$("tagSelBtn").addEventListener("click", toggleTagSel);
+$("tagBtn").addEventListener("click", toggleTagSel);
+$("tagSel").addEventListener("change", (e) => {
+  const id = e.target.dataset && e.target.dataset.tag; if (id === undefined || sortieTags(state)) return;
+  e.target.checked ? hiddenTags.delete(Number(id)) : hiddenTags.add(Number(id)); saveHidden(); render();
+});
+$("tagSel").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-all]"); if (!a || !state || sortieTags(state)) return;
+  hiddenTags = new Set(a.dataset.all === "1" ? [] : state.tags.map((t) => t.id)); saveHidden(); render();
+});
+
+/* ---- robot cards on the 2D map, like the referee system's map (components/map/FieldMap.tsx): the robot name in a small card under its dot,
+   moved up / down so cards do not cover each other or other dots, joined to the dot by a thin line. (No HP bar: positioning has no HP.) ---- */
+function layoutCards(markers, r, bounds) {
+  const hit = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+  const placed = [], out = new Map(), gap = 4;
+  const dots = markers.map((m) => ({ x: m.px - r * 1.1, y: m.py - r * 1.1, w: r * 2.2, h: r * 2.2 }));
+  for (const m of [...markers].sort((a, b) => a.py - b.py || a.id - b.id)) {
+    const { w, h } = m.size, x = clamp(m.px - w / 2, 2, bounds.w - w - 2);
+    const below = m.py + r * 1.5, above = m.py - r * 1.5 - h, cand = [below, above];
+    for (let k = 1; k <= 3; k++) { cand.push(below + (h + gap) * k, above - (h + gap) * k); }
+    const fits = (y) => y >= 2 && y + h <= bounds.h - 2 && !placed.some((p) => hit({ x, y, w, h }, p, gap)) && !dots.some((d) => hit({ x, y, w, h }, d, 2));
+    let y = cand.find(fits); if (y === undefined) y = clamp(below, 2, bounds.h - h - 2);
+    const rc = { x, y, w, h }; placed.push(rc); out.set(m.id, rc);
+  }
+  return out;
+}
+function drawCards(g, tags, P, w, h, noLogo) {
+  const r = 14, items = [];
+  g.save(); g.font = "700 12px Montserrat";
+  for (const t of tags) {
+    const [px, py] = P(t.x, t.y), name = t.robot || "T" + t.id, tracking = t.status === "TRACKING";
+    const moving = tracking && typeof t.speed === "number" && t.speed >= MOVING_MPS, stopped = tracking && typeof t.speed === "number" && !moving;
+    const sub = tracking ? (moving ? `MOVING ${t.speed.toFixed(1)} m/s` : stopped ? (idleDark(t) > 0 ? `STOPPED ${Math.round(t.idle_s)}s` : "STOPPED") : "") : t.status, subCol = moving ? C.green : C.amber, nw = g.measureText(name).width, hp = robotHp(t.id);
+    items.push({ id: t.id, t, px, py, name, sub, subCol, hp, logo: noLogo ? null : teamLogo(t), size: { w: Math.max(nw + (!noLogo && teamLogo(t) ? 40 : 0), sub ? 60 : 0, hp ? 76 : 0) + 16, h: (!noLogo && teamLogo(t) ? 38 : 22) + (sub ? 10 : 0) + (hp ? 24 : 0) } });
+  }
+  const rects = layoutCards(items, r, { w, h });
+  for (const m of items) {
+    const rc = rects.get(m.id), col = tagColor(m.t), dim = m.t.status !== "TRACKING";
+    g.globalAlpha = dim ? .55 : 1;
+    g.strokeStyle = col; g.lineWidth = 1; g.globalAlpha *= .5;       // thin line from the dot to its card
+    g.beginPath(); g.moveTo(m.px, m.py); g.lineTo(rc.x + rc.w / 2, rc.y + rc.h / 2); g.stroke();
+    g.globalAlpha = dim ? .55 : 1;
+    g.beginPath(); g.roundRect(rc.x, rc.y, rc.w, rc.h, 6); g.fillStyle = "rgba(8,12,20,.88)"; g.fill();
+    g.lineWidth = 1.5; g.strokeStyle = col; g.stroke();
+    g.fillStyle = "#fff"; g.textAlign = "center"; g.font = "700 12px Montserrat";
+    const lx = m.logo ? 18 : 0, dy = m.logo ? 8 : 0;      // the team logo (32 px) sits left of the name; the name moves right and down to line up with it
+    if (m.logo) g.drawImage(m.logo, rc.x + 6, rc.y + 3, 32, 32);
+    g.fillText(m.name, rc.x + rc.w / 2 + lx, rc.y + 15 + dy);
+    let yy = rc.y + 15 + dy;
+    if (m.sub) { g.fillStyle = m.subCol; g.font = "600 10px Montserrat"; g.fillText(m.sub, rc.x + rc.w / 2 + lx, rc.y + 27 + dy); yy += 10; }
+    if (m.hp) {       // HP bar from the referee system (game/playerView), same colours as its map card
+      const k = m.hp.max > 0 ? Math.min(Math.max(m.hp.hp / m.hp.max, 0), 1) : 0, bx = rc.x + 8, bw = rc.w - 16;
+      g.fillStyle = "rgba(255,255,255,.15)"; g.fillRect(bx, yy + 3, bw, 5);
+      if (m.hp.alive === false || m.hp.hp <= 0) { g.fillStyle = "#ff6666"; g.font = "800 10px Montserrat"; g.fillText("DOWN", rc.x + rc.w / 2, yy + 9); }
+      else { g.fillStyle = k > .5 ? "#00e676" : k > .25 ? "#ffa500" : "#ff4444"; g.fillRect(bx, yy + 3, bw * k, 5); }
+      if (!(m.hp.alive === false || m.hp.hp <= 0)) { g.fillStyle = "#fff"; g.font = "700 10px Montserrat"; g.fillText(`${Math.round(m.hp.hp)} / ${Math.round(m.hp.max)}`, rc.x + rc.w / 2, yy + 20); }   // HP as numbers under the bar
+    }
+  }
+  g.restore();
+}
+/* referee-system game info (read through the bridge's status file: aref.game / aref.sending.slots) */
+function robotHp(tid) {
+  const a = state && state.aref, sl = a && a.sending && a.sending.slots, gm = a && a.game;
+  const aid = sl && sl[String(tid)], r = aid && gm && gm.robots && gm.robots[aid];
+  return r && r.hp !== null && r.max_hp > 0 ? { hp: r.hp, max: r.max_hp, alive: r.alive } : null;
+}
+function updateMapScore() {
+  const el = $("mapScore"), gm = state && state.aref && state.aref.game, tm = gm && gm.teams;
+  if (!tm || !(tm.red || tm.blue)) { el.hidden = true; return; }
+  const box = (k, col) => { const x = tm[k]; if (!x) return "";
+    const f = (v) => v === null || v === undefined ? "-" : Math.round(v);
+    return `<span class="t" style="color:${col};border-color:${col}">${k.toUpperCase()} ${f(x.vp)}<small>VP</small> ${f(x.rp)}<small>RP</small></span>`; };
+  const rem = gm.remaining_s, clock = typeof rem === "number" ? `<span class="clock">${Math.floor(rem / 60)}:${String(Math.floor(rem % 60)).padStart(2, "0")}${gm.paused ? " ⏸" : ""}</span>` : "";
+  el.innerHTML = box("red", C.red) + clock + box("blue", C.blue); el.hidden = false;
+}
+function updateMapCount() {
+  updateMapScore();
+  const el = $("mapCount"); if (!el) return;
+  if (!state) { el.textContent = ""; return; }
+  const v = visibleTags(state).filter((t) => t.x !== null), stale = v.filter((t) => t.status !== "TRACKING").length;
+  el.textContent = `SHOWING: ${v.length} ROBOT${v.length === 1 ? "" : "S"}` + (stale ? ` · ${stale} NOT TRACKING` : "");
+}
+
 function drawField() {
   const cv = $("field"), dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth, h = cv.clientHeight;
@@ -410,6 +620,7 @@ function drawField() {
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
+  updateMapCount();
   if (view3d) { draw3D(cv, w, h, g); return; }
   // 図の大きさは設定の field（既定 12 x 8 m）。机の上の試験などで小さくしたときは、目盛りも細かくする
   const FW = state && state.field ? state.field[0] : 12, FH = state && state.field ? state.field[1] : 8;
@@ -477,23 +688,31 @@ function drawField() {
     g.fillStyle = r.online ? "#E8E8FF" : C.muted; g.fillText(refs.length > 1 ? "REF " + r.id : "REF", px + 14, py + 5);
   }
   // tags
-  for (const t of state.tags) {
+  for (const t of visibleTags(state)) {
     if (t.x === null) continue;
-    const col = teamColor(t.team), [px, py] = P(t.x, t.y);
+    const col = tagColor(t), [px, py] = P(t.x, t.y);
     if (t.trail.length > 1) {
       for (let i = 1; i < t.trail.length; i++) line([t.trail[i - 1], t.trail[i]], col, 3, (i / t.trail.length) * .6);
     }
-    if (t.sigma) { g.save(); g.globalAlpha = .18; g.fillStyle = col; g.beginPath(); g.arc(px, py, Math.max(t.sigma * s * 2, 16), 0, 7); g.fill(); g.restore(); }
     g.save(); g.globalAlpha = t.status === "TRACKING" ? 1 : .4;
     g.shadowColor = col; g.shadowBlur = 20; g.fillStyle = col; g.beginPath(); g.arc(px, py, 14, 0, 7); g.fill();
     g.shadowBlur = 0; g.lineWidth = 3; g.strokeStyle = "#0B0F17"; g.stroke();
-    g.fillStyle = "#0B0F17"; g.font = "700 12px Montserrat"; const lb = "T" + t.id; g.fillText(lb, px - g.measureText(lb).width / 2, py + 4);
+    g.fillStyle = tagInk(t); g.font = "700 12px Montserrat"; const lb = "T" + t.id; g.fillText(lb, px - g.measureText(lb).width / 2, py + 4);
     g.restore();
     if (t.heading !== null && t.heading !== undefined && t.status === "TRACKING") {   // travel direction (not the body heading)
       const a = -t.heading * Math.PI / 180;       // canvas y points down
       g.save(); g.translate(px, py); g.rotate(a); g.fillStyle = col; g.strokeStyle = "#0B0F17"; g.lineWidth = 2;
       g.beginPath(); g.moveTo(26, 0); g.lineTo(17, -7); g.lineTo(17, 7); g.closePath(); g.stroke(); g.fill(); g.restore();
     }
+  }
+  const shown = visibleTags(state).filter((t) => t.x !== null);
+  drawCards(g, shown, P, w, h);
+  if (!shown.length) {       // like the referee map's "no position data" badge
+    const msg = "NO POSITION DATA"; g.save(); g.font = "700 15px Montserrat";
+    const tw = g.measureText(msg).width, bx = w / 2 - tw / 2 - 14, by = h / 2 - 16;
+    g.beginPath(); g.roundRect(bx, by, tw + 28, 32, 8); g.fillStyle = "rgba(15,20,28,.75)"; g.fill();
+    g.strokeStyle = "rgba(255,255,255,.3)"; g.lineWidth = 1; g.stroke();
+    g.fillStyle = "#fff"; g.fillText(msg, bx + 14, by + 21); g.restore();
   }
 }
 
@@ -544,19 +763,22 @@ function draw3D(cv, w, h, g) {
     const pp = z.poly.map(([x, y]) => pr(x, y, 0)), start = z.name === "start zone", plain = z.team === "neutral", zc = plain ? C.muted : tcol(z.team);
     poly(pp, zc, start ? .16 : plain ? .03 : .07, zc, start ? .8 : plain ? .25 : .4, start ? 2 : plain ? 1 : 1.2);
   }
+  if (sigOn && sigData && sigData.cells.length) {              // received signal strength on the floor (same data as the 2D overlay)
+    const c = sigData.cell;
+    sigData.cells.forEach((row, iy) => row.forEach((v, ix) => {
+      if (v === null) return;
+      poly([[ix * c, iy * c], [(ix + 1) * c, iy * c], [(ix + 1) * c, (iy + 1) * c], [ix * c, (iy + 1) * c]].map(([x, y]) => pr(x, y, 0.002)), sigColor(v), .6, sigColor(v), .6, .5);
+    }));
+  }
   path3([[0, 0, 0], [FW, 0, 0], [FW, FH, 0], [0, FH, 0], [0, 0, 0]], C.field, 2.5);
+  if (sigOn && sigData && sigData.cells.length) drawSigBar(g);
   if (!state) return;
   $("mapSize").textContent = `${state.mode === "DUMMY" ? "DUMMY DATA  " : ""}${leagueLabel()}  ${FW} x ${FH} m  ·  3D`;
-  // trails and uncertainty circles on the floor
-  for (const t of state.tags) {
+  // trails on the floor
+  for (const t of visibleTags(state)) {
     if (t.x === null) continue;
-    const col = teamColor(t.team);
+    const col = tagColor(t);
     for (let i = 1; i < t.trail.length; i++) path3([[...t.trail[i - 1], 0.005], [...t.trail[i], 0.005]], col, 3, (i / t.trail.length) * .6);
-    if (t.sigma) {
-      const r = Math.max(t.sigma * 2, 0.1), ring = [];
-      for (let k = 0; k < 24; k++) ring.push(pr(t.x + r * Math.cos(k * Math.PI / 12), t.y + r * Math.sin(k * Math.PI / 12), 0.004));
-      poly(ring, col, .18, null);
-    }
   }
   // things with height, drawn far to near
   const items = [];
@@ -624,9 +846,9 @@ function draw3D(cv, w, h, g) {
       g.font = "600 13px Montserrat"; g.fillStyle = r.online ? "#E8E8FF" : C.muted; g.fillText("REF", px + s2 + 6, py + 4);
     } });
   }
-  for (const t of state.tags) {
+  for (const t of visibleTags(state)) {
     if (t.x === null) continue;
-    const z = t.z || 0.5, [px, py, pd] = pr(t.x, t.y, z), col = teamColor(t.team);
+    const z = t.z || 0.5, [px, py, pd] = pr(t.x, t.y, z), col = tagColor(t);
     items.push({ d: pd, draw: () => {
       const r = Math.max(8, 0.22 * f / pd), sh = pr(t.x, t.y, 0.003);
       g.globalAlpha = t.status === "TRACKING" ? 1 : .4;
@@ -638,12 +860,15 @@ function draw3D(cv, w, h, g) {
       }
       g.shadowColor = col; g.shadowBlur = 16; g.fillStyle = col; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill();
       g.shadowBlur = 0; g.lineWidth = 2.5; g.strokeStyle = "#0B0F17"; g.stroke();
-      g.fillStyle = "#0B0F17"; g.font = "700 12px Montserrat"; const lb = "T" + t.id; g.fillText(lb, px - g.measureText(lb).width / 2, py + 4);
+      g.fillStyle = tagInk(t); g.font = "700 12px Montserrat"; const lb = "T" + t.id; g.fillText(lb, px - g.measureText(lb).width / 2, py + 4);
+      const lg = teamLogo(t);
+      if (lg) { const s = Math.max(40, 1.0 * f / pd); g.drawImage(lg, px - s / 2, py - r - s - 4, s, s); }   // big team logo just above the dot
       g.globalAlpha = 1;
     } });
   }
   items.sort((u, v) => v.d - u.d);
   for (const it of items) it.draw();
+  { const vt = visibleTags(state).filter((t) => t.x !== null); g.textAlign = "left"; drawCards(g, vt, (x, y) => { const q = pr(x, y, 0.5); return [q[0], q[1]]; }, w, h, true); }   // the same robot cards as the 2D map (logo, name, MOVING/STOPPED, HP)
   g.font = "600 11px Montserrat"; g.fillStyle = C.muted; g.globalAlpha = 1;
   g.textAlign = "right"; g.fillText("Tag height = configured antenna height (not measured)", w - 8, h - 6); g.textAlign = "left";
 }
@@ -776,6 +1001,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(
 
 /* ---- SYSTEM panel: opens by itself when something is wrong. A click overrides it until the set of problems changes ---- */
 let sysManual = null, sysKey = "", sysOpen = false;
+let sysProbAt = null, sysClearAt = null;
 function setSysOpen(open) { sysOpen = open; $("sysPanel").classList.toggle("open", open); $("sysHead").setAttribute("aria-expanded", open ? "true" : "false"); }
 $("sysHead").addEventListener("click", () => { sysManual = { open: !sysOpen, key: sysKey }; setSysOpen(!sysOpen); if (state) render(); });
 
@@ -874,16 +1100,20 @@ function render() {
   if ($("statusPop").classList.contains("open")) $("statusPop").innerHTML = statusPopHtml(st, h);
 
   // tags
-  const shown = st.tags.filter((t) => t.status !== "NO DATA");
-  $("tagCount").textContent = `${h.tTrack} TRACKING`;
+  const shown = visibleTags(st).filter((t) => t.status !== "NO DATA" || keptAfterReset(t));
+  renderTagSel(st);
+  { const nOn = st.tags.filter((t) => t.dist).length; $("sendAllBtn").hidden = !st.dist_filter; $("sendAllBtn").textContent = `SENDING ${nOn} OF ${st.tags.length} · SEND ALL`; }
+  $("tagCount").textContent = `${shown.filter((t) => t.status === "TRACKING").length} TRACKING` + (shown.length < h.tSeen ? ` / ${h.tSeen}` : "");
   $("tags").innerHTML = shown.length ? shown.map((t) => {
     const pill = t.status === "TRACKING" ? "ok" : t.status === "STALE" ? "err" : "warn";
     const xy = t.x === null ? "acquiring..." : `X <b>${t.x.toFixed(2)}</b>  Y <b>${t.y.toFixed(2)}</b> m` + (t.sigma ? `  &plusmn;${(t.sigma * 100).toFixed(0)} cm` : "");
-    return `<div class="tag ${t.status === "TRACKING" ? "" : "stale"}">
-      <div class="badge" style="background:${teamColor(t.team)};color:#0B0F17">T${t.id}</div>
-      <div class="name">${esc(t.robot || "TAG " + t.id)}</div>
+    const nd = state && state.dist_filter && t.dist === false, last = state && state.tags.filter((x) => x.dist).length <= 1 && t.dist;
+    return `<div class="tag ${t.status === "TRACKING" ? "" : "stale"} ${nd ? "nodist" : ""}">
+      <div class="badge" style="background:${tagColor(t)};color:${tagInk(t)}">T${t.id}</div>
+      <div class="name">${teamLogo(t) ? `<img src="/team-logo/${teamCode(t)}.png" alt="" style="height:34px;width:34px;object-fit:contain;vertical-align:middle;margin-right:8px">` : ""}${esc(t.robot || "TAG " + t.id)}</div>
       <span class="pill ${pill}">${t.status === "TRACKING" ? t.rate.toFixed(0) + " HZ" : t.status}</span>
-      <div class="xy">${xy}</div></div>`;
+      <div class="xy">${xy}</div>
+      <div class="acts"><button type="button" class="send ${t.dist ? "" : "off"}" data-did="${t.id}" ${last && state.dist_filter ? "disabled" : ""} title="${t.dist ? "This robot is sent to the distribution. Click to stop sending it" : "This robot is NOT sent. Click to send it"}">${t.dist ? "SEND ON" : "SEND OFF"}</button><button type="button" class="rst" data-rid="${t.id}" title="Reset the positioning of this robot only (its position is found again from scratch)">RESET POSITION</button></div></div>`;
   }).join("") : `<div class="empty">NO TAG DATA YET</div>`;
 
   // SYSTEM: the folded summary line, and (when open) the anchors and receivers with the problems first
@@ -897,7 +1127,14 @@ function render() {
   $("sysSum").innerHTML = segs.join("");
   sysKey = h.sysKey;
   if (sysManual && sysManual.key !== h.sysKey) sysManual = null;      // a different set of problems: decide by itself again
-  const want = sysManual ? sysManual.open : h.sys.length > 0;
+  // auto open/close with a delay, so a warning that flickers (e.g. "A2 no sync" on and off) does not make the panel, and with it the map, jump up and down:
+  // open once a problem has lasted 3 s (an ERROR opens it at once), close after 10 s without any problem
+  const nowMs = Date.now();
+  if (h.sys.length) { sysClearAt = null; if (sysProbAt === null) sysProbAt = nowMs; } else { sysProbAt = null; if (sysClearAt === null) sysClearAt = nowMs; }
+  let want = sysOpen;
+  if (sysManual) want = sysManual.open;
+  else if (h.sys.length && (h.sysWorst >= 2 || nowMs - sysProbAt >= 3000)) want = true;
+  else if (!h.sys.length && nowMs - sysClearAt >= 10000) want = false;
   if (want !== sysOpen) setSysOpen(want);
   if (sysOpen) {
     const an = h.as.map((a) => ({ a, i: anchorIssue(a) })).sort((x, y) => (y.i ? y.i.sev : 0) - (x.i ? x.i.sev : 0) || x.a.id - y.a.id);
@@ -936,7 +1173,7 @@ function render() {
 
 function connect() {
   const es = new EventSource("/events");
-  es.onmessage = (e) => { state = JSON.parse(e.data); $("offline").style.display = "none"; render(); };
+  es.onmessage = (e) => { state = JSON.parse(e.data); applyAlliances(state); trackSortie(state); $("offline").style.display = "none"; render(); };
   es.onerror = () => { $("offline").style.display = "grid"; es.close(); setTimeout(connect, 2000); };
 }
 window.addEventListener("resize", drawField);

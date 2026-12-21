@@ -13,6 +13,7 @@ Server は、この 4 つをつなぐだけ（監視用の数え上げと、保�
 from __future__ import annotations
 
 import collections
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -66,11 +67,21 @@ class TagEKF:
         self.lag = float(cfg.get("output_lag_s", 0.0))
         self.hist = collections.deque()
 
+    def _limit_speed(self):
+        """推定する速さに上限をかける（solver.max_speed_mps。0 や未設定は上限なし）。上限をこえた速度は、向きを保ったまま上限の速さにする。
+        加速度の想定（accel_sigma）は速度の変わりやすさで、これは速さそのものの上限。動いている間に設定を変えても、次の予測からすぐ効く"""
+        cap = float(self.cfg.get("max_speed_mps", 0.0) or 0.0)
+        if cap > 0.0 and self.x is not None:
+            sp = math.hypot(self.x[2], self.x[3])
+            if sp > cap:
+                self.x[2:] *= cap / sp
+
     # 予測
     def predict(self, t):
         dt = t - self.t
         if dt <= 0:
             return
+        self._limit_speed()
         F = np.eye(4)
         F[0, 2] = F[1, 3] = dt
         q = self.cfg["accel_sigma"] ** 2
@@ -165,6 +176,7 @@ class TagEKF:
         self.rejects = 0
         self.recent.append(False)
         self.n_upd += 1
+        self._limit_speed()
         self._record_update()
         return "ok"
 
@@ -371,6 +383,19 @@ class Server:
         if ns is not None and (ns.ekf is None or changed):
             ns.ekf = TagEKF(z, self.s, self.anc)
             ns.next_out = None
+
+    def reset_tag(self, tag_id: int) -> bool:
+        """その Tag の測位をやり直す（推定器 TagEKF を作り直し、出力の記録を捨てる）。高さ・登録はそのまま。
+        基準点バイアス・Anchor の校正には触らない。推定器のない Tag（未登録・使わない）は何もせず False"""
+        tag_id = int(tag_id)
+        z = self.tag_z.get(tag_id)
+        ns = self.nodes.get((P.NODE_TAG, tag_id))
+        if z is None or ns is None or ns.ekf is None:
+            return False
+        ns.ekf = TagEKF(z, self.s, self.anc)
+        ns.next_out = None
+        self.outputs.pop(tag_id, None)
+        return True
 
     # ---- 入力 -------------------------------------------------------------
     def feed(self, server_t: float, data: bytes):

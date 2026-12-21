@@ -124,6 +124,7 @@ textarea { width: 100%; height: 110px; margin-top: 10px; background: var(--card)
 .pill.err { color: var(--red-l); border-color: var(--red-l); }
 .meter { height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin-top: 10px; }
 .meter > div { height: 100%; border-radius: 4px; background: var(--orange); transition: width .4s; }
+ol.how, ul.how { margin: 4px 0 0 18px; padding: 0; } .how li { margin: 3px 0; }
 .bias { position: relative; width: 160px; height: 10px; background: var(--card); border-radius: 5px; display: inline-block; vertical-align: middle; }
 .bias::after { content: ""; position: absolute; left: 50%; top: -2px; width: 1px; height: 14px; background: var(--dim); }
 .bias > i { position: absolute; top: 0; height: 10px; border-radius: 5px; }
@@ -299,7 +300,21 @@ a.card:hover { border-color: var(--orange); }
       </div>
       <div class="panel">
         <h2>基準点バイアス <small>Anchor の順序つきペアごとの b<sub>ij</sub></small><span class="right" id="refSaved"></span></h2>
-        <div class="note">順序つきペア (i, j) ごとに、測った TDoA と基準点の位置で期待される TDoA の差を求め、すべての Tag の TDoA から引きます。ペアは <b id="minBias">20</b> 回の標本が集まってから使います。</div>
+        <div class="note"><b>どうバイアスをかけているか</b>（順序つきペア (i, j) ごと）
+          <ol class="how">
+            <li><b>基準点で学ぶ</b>: 基準点（位置が分かっている RPi）が測った TDoA から、その位置で本来あるべき TDoA（<code>|基準点−Anchor j| − |基準点−Anchor i|</code>）を引いた差が、そのペアのずれ b<sub>ij</sub> です。
+              平滑化して（新しい値を約 2% ずつ反映）溜めます。いまの値から 500 mm 以上離れた測定は外れ値として捨て、NLOS の疑いがある測定は使いません。</li>
+            <li><b>基準点が複数なら合わせる</b>: 使える基準点どうしを標本数で重みを付けて平均します（1 台の重みは 200 まで）。</li>
+            <li><b>Tag の測定から引く</b>: Tag が測った TDoA から b<sub>ij</sub> を引いてから、位置の計算に渡します（<code>補正後 = 測定 − b<sub>ij</sub></code>）。引くのは、標本が <b id="minBias">20</b> 回以上集まったペアだけで、補正が ON のときだけです。表の「Tag の測定への適用」の列に、いま実際に引いている量を出します。</li>
+          </ol>
+          <b>重み</b>（基準点が複数のとき）: 各基準点の重み = 標本数（200 を上限）。標本が <b>使える回数に満たない</b>基準点は、使える基準点が 1 台でもあれば重み 0（無視）。1 台も使えなければ、全部を平均します。
+          例: #100 が 300 回、#101 が 100 回 → 重みは 200 : 100 なので、合わせた値 = (200×#100 + 100×#101) ÷ 300。
+          <br><b>学習のリセット</b>: 学習した b<sub>ij</sub> は「消す」まで残り、保存されて次の起動でも読み込まれます（座標が同じときだけ）。消えるのは次のときです。
+          <ul class="how">
+            <li>「バイアスを消す」ボタン: 基準点ごとの行のボタンはその基準点の分だけ、パネルのボタンはすべて。消すと標本数 0 から学び直し、溜まるまで（<span class="minb">20</span> 回）そのペアは補正しません。</li>
+            <li>基準点の<b>位置</b>を変えて適用: その基準点の学習値だけ消えます（位置が同じなら残る）。測位は止まりません。</li>
+            <li>Anchor の座標を変えて適用: 測位を作り直し、すべて消えます。古い座標で学んだ値は使えないためです。</li>
+          </ul></div>
         <div class="stat" id="refStat"></div>
         <div class="row">
           <button class="btn" id="corrBtn"></button>
@@ -1227,7 +1242,7 @@ const dirtyRef = {};      // 打ちかけの位置（適用するまで、サー
 const refVal = (x, f, i) => (dirtyRef[x.id + ":" + f] !== undefined ? dirtyRef[x.id + ":" + f] : x.pos[i]);
 function renderReference() {
   const r = calib.reference, refs = r.refs, ready = r.bias.filter((b) => b.ready).length;
-  $("minBias").textContent = r.min_samples;
+  $("minBias").textContent = r.min_samples; document.querySelectorAll(".minb").forEach((e) => (e.textContent = r.min_samples));
   $("refSaved").textContent = r.persistent ? (r.saved_at ? "保存: " + r.saved_at : "まだ保存していません") : "保存しません（再生中、またはログの保存先なし）";
   $("refOverride").innerHTML = r.override ? `<span class="pill warn">校正ページで決めた基準点を使用中</span>` : `<span class="pill">設定ファイルの基準点を使用中</span>`;
   $("refRevert").style.display = r.override ? "" : "none";
@@ -1252,14 +1267,17 @@ function renderReference() {
   const mx = Math.max(0.1, ...r.bias.map((b) => Math.abs(b.m)));
   const multi = refs.length > 1;
   $("biasTable").innerHTML = r.bias.length ? `<table><tr><th>ペア (i &rarr; j)</th><th>${multi ? "合わせた " : ""}b<sub>ij</sub> [mm]</th><th></th>` +
-    (multi ? refs.map((x) => `<th>#${x.id} [mm]</th>`).join("") + `<th>食い違い [mm]</th>` : "") + `<th>標本数</th><th>状態</th></tr>` +
+    (multi ? refs.map((x) => `<th>#${x.id} [mm]</th>`).join("") + `<th>食い違い [mm]</th>` : "") + `<th>標本数</th><th>Tag の測定への適用</th></tr>` +
     r.bias.map((b) => {
       const w = Math.min(Math.abs(b.m) / mx, 1) * 50;
       return `<tr><td>${A(b.i)} &rarr; ${A(b.j)}</td><td>${smm(b.m)}</td>
         <td><span class="bias"><i style="${b.m >= 0 ? "left:50%" : `left:${50 - w}%`};width:${w}%;background:${b.ready ? COL.orange : "#5D6878"}"></i></span></td>` +
-        (multi ? refs.map((x) => { const e = b.by_ref[x.id]; return `<td class="${e && e.ready ? "" : "dim"}">${e ? smm(e.m) + ` <small class="dim">(${e.n})</small>` : "-"}</td>`; }).join("") +
+        (multi ? refs.map((x) => { const e = b.by_ref[x.id]; const wt = (v) => (v && v.ready ? Math.min(v.n, 200) : 0);
+          const tot = Object.values(b.by_ref).reduce((a, v) => a + wt(v), 0);
+          return `<td class="${e && e.ready ? "" : "dim"}">${e ? smm(e.m) + ` <small class="dim">(${e.n}回${tot ? "・重み " + Math.round(100 * wt(e) / tot) + "%" : ""})</small>` : "-"}</td>`; }).join("") +
           `<td class="${b.spread === null ? "dim" : b.spread > 0.1 ? "bad" : b.spread > 0.03 ? "warnc" : "good"}">${b.spread === null ? "-" : mm(b.spread, 0)}</td>` : "") +
-        `<td>${b.n}</td><td>${b.ready ? `<span class="pill ok">使用中</span>` : `<span class="pill">学習中</span>`}</td></tr>`;
+        `<td>${b.n}</td><td>${!b.ready ? `<span class="pill">引かない（学習中 ${b.n} / ${r.min_samples}）</span>` :
+          r.correction ? `<span class="pill ok">測定 ${smm(-b.m)} mm</span>` : `<span class="pill warn">引かない（補正 OFF）</span>`}</td></tr>`;
     }).join("") + `</table><div class="note">グラフの目盛り: &plusmn;${(mx * 1000).toFixed(0)} mm。` +
     (multi ? `食い違い = 使える基準点どうしの b<sub>ij</sub> の最大の差。大きいときは、その基準点の位置の測り間違い、または遮られている（NLOS）ことを疑ってください。` : "") + `</div>` :
     `<div class="empty">まだ学習していません。基準点ノード（node_type = ref）が報告する必要があります。</div>`;

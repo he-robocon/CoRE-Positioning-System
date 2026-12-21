@@ -131,6 +131,22 @@ def req(path, body=None, ctype="application/json"):
 code, body, ctype = req("/core-logo.png")
 check(code == 200 and ctype == "image/png" and body[:8] == b"\x89PNG\r\n\x1a\n", "GET /core-logo.png で CoRE のロゴ（PNG）が返る")
 code, body, _ = req("/")
+code, body, ctype = req("/team-logo/NOSUCH.png")
+check(code == 404, "ロゴのないチームは /team-logo/<コード>.png が 404（画面はロゴなしで描く）")
+code, body, ctype = req("/team-logo/..%2Flive_server.py")
+check(code == 404, "/team-logo/ はフォルダの外のファイルを返さない")
+_tp = os.path.join(HERE, "web", "teams", "ZZTEST.png")
+open(_tp, "wb").write(b"\x89PNG\r\n\x1a\n")
+try:
+    code, body, ctype = req("/team-logo/zztest.png")
+    check(code == 200 and ctype == "image/png", "web/teams/<コード>.png があれば /team-logo/<コード>.png で返る（大文字小文字は問わない）")
+finally:
+    os.remove(_tp)
+code, body, ctype = req("/api/team-alliances")
+_al = json.loads(body) if code == 200 else {}
+check(code == 200 and _al.get("RKGR", {}).get("side") == "blue" and _al.get("FLBR", {}).get("side") == "red", "/api/team-alliances が、チームコードごとの同盟とサイド（赤/青）を返す")
+code, body, ctype = req("/")
+check(b"/team-logo/" in body and b"teamLogo" in body, "ダッシュボードが地図・一覧にチームのロゴを出す")
 check(code == 200 and b"core-logo.png" in body and b"leagueBtns" in body, "ダッシュボードにロゴと CoRE-1 / CoRE-2 の切り替えがある")
 code, body, _ = req("/calibration")
 check(code == 200 and b"core-logo.png" in body, "校正ページにもロゴがある")

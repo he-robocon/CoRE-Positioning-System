@@ -99,6 +99,11 @@ ok "multiple references"
 echo "== self-calibration in the server (calibration page)"; python3 server/test_autocal.py >/tmp/t_autocal.log 2>&1 || { tail -40 /tmp/t_autocal.log; exit 1; }
 ok "server self-calibration"
 
+echo "== robot speed limit"; python3 simulator/test_speed_limit.py >/tmp/t_spd.log 2>&1 || { tail -40 /tmp/t_spd.log; exit 1; }
+echo "== change robot acceleration etc. keeps tracking"; python3 server/test_hot_solver.py simulator/out/raw.log >/tmp/t_hot.log 2>&1 || { tail -40 /tmp/t_hot.log; exit 1; }
+echo "== reload settings from files"; python3 server/test_reload_settings.py >/tmp/t_reload.log 2>&1 || { tail -40 /tmp/t_reload.log; exit 1; }
+echo "== reset positioning of selected tags"; python3 server/test_reset_tags.py simulator/out/raw.log >/tmp/t_reset.log 2>&1 || { tail -40 /tmp/t_reset.log; exit 1; }
+echo "== distribution robot filter"; python3 server/test_publish_filter.py >/tmp/t_pubf.log 2>&1 || { tail -40 /tmp/t_pubf.log; exit 1; }
 echo "== distribution API (UDP / WebSocket / HTTP)"; python3 server/test_publish.py simulator/out/raw.log >/tmp/t_pub.log 2>&1 || { tail -40 /tmp/t_pub.log; exit 1; }
 ok "distribution API"
 echo "== bridge to the referee system (send-only MQTT; fake broker and mosquitto)"; python3 server/test_aref_bridge.py simulator/out/raw.log >/tmp/t_aref.log 2>&1 || { tail -40 /tmp/t_aref.log; exit 1; }

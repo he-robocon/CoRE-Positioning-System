@@ -282,6 +282,7 @@ SOLVER_SPECS = [
     _spec("nlos_db_threshold", "noise", "NLOS と見なす電力差", "dB", "float", 6.0, 1.0, 20.0, 0.5, "全体の受信電力と最初の到来波の電力の差がこれ以上なら、遮られた疑い"),  # ja: 設定ページに出す文
     _spec("gate_chi2", "noise", "外れ値のゲート", "", "float", 9.0, 3.0, 30.0, 0.5, "予想から大きく外れた測定を捨てる基準（χ²）。小さいほど厳しい"),  # ja: 設定ページに出す文
     _spec("accel_sigma", "motion", "ロボットの加速度の想定", "m/s²", "float", 6.0, 0.5, 20.0, 0.5, "大きいと速い動きに追いつくが、止まっているときの揺れが増える"),  # ja: 設定ページに出す文
+    _spec("max_speed_mps", "motion", "ロボットの移動速度の上限", "m/s", "float", 0.0, 0.0, 20.0, 0.5, "推定する速さの上限。これをこえる速さは、向きを保ったままこの速さにする。0 は上限なし。加速度の想定は速度の変わりやすさで、これは速さそのものの上限"),  # ja: 設定ページに出す文
     _spec("bound_margin_m", "motion", "Anchor の外に許す幅", "m", "float", 1.0, 0.0, 5.0, 0.1, "位置として受け入れる範囲は、Anchor を囲む四角形にこの幅を足したもの"),  # ja: 設定ページに出す文
     _spec("link_correction", "correction", "Anchor 間リンクの補正", "", "bool", True, None, None, None, "Anchor 同士の DS-TWR 距離で、リンクの偏りを TDoA から引く。変えると基準点の学習値は使えなくなる"),  # ja: 設定ページに出す文
     _spec("reference_correction", "correction", "基準点補正", "", "bool", True, None, None, None, "基準点で学習したペアごとのバイアスを引く。比べるときは校正ページの切り替えで一時的に変えられる"),  # ja: 設定ページに出す文

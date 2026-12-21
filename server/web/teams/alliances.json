@@ -1,0 +1,42 @@
+{
+ "RKGR": {
+  "alliance": "洛北ギアーズ同盟",
+  "side": "blue"
+ },
+ "RKMS": {
+  "alliance": "洛北ギアーズ同盟",
+  "side": "blue"
+ },
+ "FLBR": {
+  "alliance": "Front Line Breakers同盟",
+  "side": "red"
+ },
+ "KTTM": {
+  "alliance": "Front Line Breakers同盟",
+  "side": "red"
+ },
+ "FRCI": {
+  "alliance": "Front Line Breakers同盟",
+  "side": "red"
+ },
+ "FRRO": {
+  "alliance": "FRENTE-Rosa同盟",
+  "side": "blue"
+ },
+ "VXGA": {
+  "alliance": "FRENTE-Rosa同盟",
+  "side": "blue"
+ },
+ "VXZE": {
+  "alliance": "VERTEX-Zeta同盟",
+  "side": "red"
+ },
+ "KSU": {
+  "alliance": "VERTEX-Zeta同盟",
+  "side": "red"
+ },
+ "GRRL": {
+  "alliance": "VERTEX-Zeta同盟",
+  "side": "red"
+ }
+}

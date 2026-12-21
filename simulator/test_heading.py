@@ -72,6 +72,20 @@ out = run([(8, 0.1, 0.0)])
 check(sum(r["heading_deg"] is not None for t, tr, r in out if t > 2) < 0.3 * len([1 for t, *_ in out if t > 2]),
       "0.1 m/s ではほとんど向きを出さない（雑音で向きがばらばらになるため）")
 
+print("[止まっているのに動いて見える（配信する速さを 0 にする）]")
+out = run([(30, 0.0, 0.0)])
+st = [r for t, tr, r in out if t > 2]
+check(np.mean([r["speed_mps"] == 0.0 and r["vx"] == 0.0 and r["vy"] == 0.0 for r in st]) > 0.98,
+      f"位置の雑音（6 cm）だけで止まっているロボットは、速さ 0 を出す（{100 * np.mean([r['speed_mps'] == 0.0 for r in st]):.1f}%）")
+check(all(r["still"] for r in st[:5]), "止まっているときは still = True")
+out = run([(8, 1.0, 0.0)])
+check(all(r["speed_mps"] > 0.5 and not r["still"] for t, tr, r in out if t > 2.5), "1 m/s で動いているときは still = False で、速さを下げない")
+out = run([(6, 0.0, 0.0), (6, 0.6, 0.0)])
+mv = [r for t, tr, r in out if t > 6 + 2.0]
+check(all(not r["still"] and r["speed_mps"] > 0.3 for r in mv), "止まっていたロボットが動き出したら、2 秒以内に still が外れて速さが出る")
+out = run([(5, 1.0, 0.0), (8, 0.0, 0.0)])
+check(all(r["still"] and r["speed_mps"] == 0.0 for t, tr, r in out if t > 5 + 3.0), "動いていたロボットが止まったら、3 秒以内に still になり速さ 0")
+
 print("[曲がる]")
 out = run([(4, 1.0, 0.0), (4, 0.0, 1.0)])
 e = [abs(angdiff(r["heading_deg"], 90.0)) for t, tr, r in out if t > 4.0 + 1.4 and r["heading_deg"] is not None]

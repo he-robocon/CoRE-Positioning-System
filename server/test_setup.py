@@ -225,7 +225,7 @@ live7 = L.Live(cfg, None, "TEST", calib_file=os.path.join(tmp, "solver.json"))
 live7.note = lambda text: None
 rows = live7.calib_state()["setup"]["solver"]
 keys = ["output_hz", "output_lag_s", "meas_sigma_m", "nlos_sigma_scale", "nlos_db_threshold", "gate_chi2", "accel_sigma",
-        "bound_margin_m", "link_correction", "reference_correction"]
+        "max_speed_mps", "bound_margin_m", "link_correction", "reference_correction"]
 check([r["key"] for r in rows] == keys, f"項目と並び: {[r['key'] for r in rows]}")
 check(all({"key", "group", "label", "unit", "kind", "value", "default", "min", "max", "step", "changed", "help"} <= set(r) for r in rows), "各項目に必要なキーがある")
 by = {r["key"]: r for r in rows}
